@@ -1,4 +1,11 @@
-import type { BotGroup, BotGroupTurnPolicy, BotProfile, BotWorkspaceFile } from '@phasor/protocol';
+import type {
+  BotGroup,
+  BotGroupTurnPolicy,
+  BotMessage,
+  BotProfile,
+  BotWorkspaceFile,
+  GroupReplyQuote
+} from '@phasor/protocol';
 import {
   AlertCircle,
   ArrowUp,
@@ -14,8 +21,11 @@ import {
   FileText,
   FolderGit2,
   FolderOpen,
+  GitBranch,
   Home,
+  ListPlus,
   Loader2,
+  MessageCircle,
   PanelRightClose,
   PanelRightOpen,
   Plug,
@@ -29,7 +39,8 @@ import {
   Square,
   Trash2,
   Users,
-  Wand2
+  Wand2,
+  X
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
@@ -52,6 +63,7 @@ import { BotConnectorGalleryModal } from './BotModals';
 import { BotModelDropdown } from './BotModelDropdown';
 import { BotSkillsModal } from './BotSkillsModal';
 import { ConnectorBrandIcon } from './ConnectorBrandIcon';
+import { GroupWorktreeSpawnModal } from './GroupWorktreeSpawnModal';
 
 type RightTab = 'home' | 'connectors' | 'files';
 
@@ -80,6 +92,12 @@ const BOT_SLASH_COMMANDS: SlashCommandItem[] = [
     labelZh: '写入长期偏好记忆 (MEMORY.md)',
     labelEn: 'Save preference to MEMORY.md',
     insertText: '/remember '
+  },
+  {
+    cmd: '/remember-group',
+    labelZh: '写入本群共享记忆与置顶共识 (GROUP_MEMORY.md)',
+    labelEn: 'Save consensus to GROUP_MEMORY.md',
+    insertText: '/remember-group '
   },
   {
     cmd: '/reset',
@@ -140,6 +158,12 @@ export function BotFleetWorkspace() {
     dismissBotInboxItem,
     updateBotGroup,
     deleteBotGroup,
+    continueBotGroupDiscussion,
+    removeQueuedBotGroupMessage,
+    pinBotGroupDecision,
+    unpinBotGroupDecision,
+    spawnBotGroupWorktree,
+    toggleBotMessageReaction,
     generateBotBriefing
   } = usePhasorStore();
   const { t, locale } = useI18n();
@@ -165,6 +189,14 @@ export function BotFleetWorkspace() {
   const [savingFile, setSavingFile] = useState(false);
   const [fileSavedTick, setFileSavedTick] = useState(false);
   const [runningAutoId, setRunningAutoId] = useState<string | null>(null);
+  const [pendingQuote, setPendingQuote] = useState<GroupReplyQuote | null>(null);
+  const [continuingGroup, setContinuingGroup] = useState(false);
+  const [worktreeSpawnDraft, setWorktreeSpawnDraft] = useState<{
+    botId: string;
+    title: string;
+    prompt: string;
+    sourceMessageId?: string | null;
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -214,8 +246,11 @@ export function BotFleetWorkspace() {
       ? 1
       : 0;
 
+  const groupPresence = activeGroup ? botState.groupPresences?.[activeGroup.id] : undefined;
+  const hasActiveGroupPresence = Boolean(groupPresence && groupPresence.phase !== 'idle');
   const hasStreamingMessage = channelMessages.some((m) => m.streaming || m.status === 'streaming');
-  const isBusyHere = activeWorkingCount > 0 || hasStreamingMessage || sending;
+  const isBusyHere =
+    activeWorkingCount > 0 || hasActiveGroupPresence || hasStreamingMessage || sending;
 
   const pendingInboxCount = useMemo(() => {
     if (!activeBot) return 0;
@@ -270,6 +305,7 @@ export function BotFleetWorkspace() {
     setShowAutonomyMenu(false);
     setShowProjectMenu(false);
     setShowPolicyMenu(false);
+    setPendingQuote(null);
   }, [channelId]);
 
   useEffect(() => {
@@ -375,14 +411,16 @@ export function BotFleetWorkspace() {
     setShowProjectMenu(false);
   };
 
-  const handleSend = async (overrideText?: string) => {
+  const handleSend = async (overrideText?: string, busyBehavior: 'steer' | 'queue' = 'steer') => {
     const text = (overrideText ?? input).trim();
     if ((!text && attachments.length === 0) || sending) return;
     const fullMessage = `${formatAttachmentsForPrompt(attachments)}${
       text || (isZh ? '请查看上述附件内容。' : 'Please inspect the attached files.')
     }`;
+    const quoteSnapshot = pendingQuote;
     if (!overrideText) setInput('');
     setAttachments([]);
+    setPendingQuote(null);
     setShowMentionMenu(false);
     setShowSlashMenu(false);
     setSending(true);
@@ -393,7 +431,11 @@ export function BotFleetWorkspace() {
           channelKind: 'group',
           groupId: activeGroup.id,
           defaultReplyBotId: activeGroup.defaultReplyBotId,
-          repoPath: effectiveRepo
+          repoPath: effectiveRepo,
+          ...(quoteSnapshot
+            ? { replyToMessageId: quoteSnapshot.messageId, replyQuote: quoteSnapshot }
+            : {}),
+          busyBehavior
         });
       } else if (activeBot) {
         await sendBotChannelMessage({
@@ -503,6 +545,7 @@ export function BotFleetWorkspace() {
   );
 
   const policyShortLabel = (policy: BotGroupTurnPolicy) => {
+    if (policy === 'roundtable') return isZh ? '圆桌闲聊' : 'Roundtable';
     if (policy === 'coordinator') return isZh ? '智能协调' : 'Coordinator';
     if (policy === 'parallel_broadcast') return isZh ? '全员并行' : 'Parallel';
     if (policy === 'ordered_pipeline') return isZh ? '顺序接力' : 'Pipeline';
@@ -618,7 +661,7 @@ export function BotFleetWorkspace() {
               <>
                 <BotGroupAvatar members={groupMembers} size="sm" />
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <span className="truncate text-[13.5px] font-semibold text-slate-900">
                       {activeGroup.name}
                     </span>
@@ -630,6 +673,43 @@ export function BotFleetWorkspace() {
                       <span>{policyShortLabel(activeGroup.turnPolicy)}</span>
                       <span className="text-slate-400">· {groupMembers.length}</span>
                     </button>
+                    {activeGroup.turnPolicy === 'roundtable' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void updateBotGroup(activeGroup.id, {
+                              roundMode:
+                                (activeGroup.roundMode ?? 'parallel_burst') === 'parallel_burst'
+                                  ? 'rolling_roundtable'
+                                  : 'parallel_burst'
+                            })
+                          }
+                          title={t.botFleet.group.roundModeLabel}
+                          className="hidden shrink-0 items-center gap-1 rounded-md border border-slate-200/80 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 transition hover:border-sky-300 hover:text-sky-700 sm:inline-flex"
+                        >
+                          <span>
+                            {(activeGroup.roundMode ?? 'parallel_burst') === 'parallel_burst'
+                              ? t.botFleet.group.roundModeParallel
+                              : t.botFleet.group.roundModeRolling}
+                          </span>
+                        </button>
+                        <select
+                          value={activeGroup.banterMode ?? 'smart_pick'}
+                          onChange={(e) =>
+                            void updateBotGroup(activeGroup.id, {
+                              banterMode: e.target.value as 'all_chime_in' | 'smart_pick' | 'off'
+                            })
+                          }
+                          title={t.botFleet.group.banterModeLabel}
+                          className="hidden rounded-md border border-slate-200/80 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 outline-none transition hover:border-violet-300 sm:inline-block"
+                        >
+                          <option value="smart_pick">💬 {t.botFleet.group.banterModeSmart}</option>
+                          <option value="all_chime_in">💬 {t.botFleet.group.banterModeAll}</option>
+                          <option value="off">{t.botFleet.group.banterModeOff}</option>
+                        </select>
+                      </>
+                    )}
                   </div>
                   <div className="truncate text-[11px] text-slate-400">
                     {activeGroup.description || groupMembers.map((m) => m.name).join(' · ')}
@@ -790,14 +870,60 @@ export function BotFleetWorkspace() {
                       isGroup={Boolean(activeGroup)}
                       isLatestAssistant={msg.id === latestAssistantMsgId}
                       activeBotMood={activeBotMood}
+                      tasks={tasks}
                       onRetry={async (id) => {
                         await retryBotMessage(id);
                       }}
                       onOpenSettings={() => openSettings('agents')}
                       onOpenTask={(taskId) => {
-                        selectTask(taskId);
+                        void selectTask(taskId);
                         setSidebarTab('tasks');
                         setViewMode('chat');
+                      }}
+                      onQuoteReply={(targetMsg, targetBot) => {
+                        setPendingQuote({
+                          messageId: targetMsg.id,
+                          senderName: targetMsg.senderName || targetBot?.name || 'Bot',
+                          senderHandle: targetBot?.handle ?? null,
+                          senderId: targetMsg.senderBotId ?? null,
+                          excerpt: targetMsg.content.replace(/\s+/g, ' ').slice(0, 200)
+                        });
+                        textareaRef.current?.focus();
+                      }}
+                      onPinDecision={(targetMsg, targetBot) => {
+                        if (!activeGroup) return;
+                        void pinBotGroupDecision(activeGroup.id, {
+                          content: targetMsg.content.replace(/\s+/g, ' ').slice(0, 280),
+                          sourceMessageId: targetMsg.id,
+                          authorName: targetMsg.senderName || targetBot?.name || null
+                        });
+                      }}
+                      onToggleReaction={(messageId, emoji) => {
+                        void toggleBotMessageReaction(messageId, emoji);
+                      }}
+                      onSpawnWorktree={(targetMsg, targetBot) => {
+                        const chosenBotId =
+                          targetBot?.id ||
+                          targetMsg.senderBotId ||
+                          activeGroup?.defaultReplyBotId ||
+                          groupMembers[0]?.id ||
+                          '';
+                        if (!chosenBotId) return;
+                        const headline = targetMsg.content
+                          .split('\n')[0]
+                          .replace(/^[#*>\-\s]+/, '')
+                          .slice(0, 48);
+                        setWorktreeSpawnDraft({
+                          botId: chosenBotId,
+                          title: `${targetBot?.name || 'Bot'}: ${headline || (isZh ? '群聊方案实现' : 'Group task')}`,
+                          prompt: isZh
+                            ? `请基于群聊中讨论的以下内容，在独立 Git Worktree 中完成代码落地并验证：\n\n${targetMsg.content.slice(0, 3000)}`
+                            : `Implement and verify the following group discussion item in this isolated Git Worktree:\n\n${targetMsg.content.slice(0, 3000)}`,
+                          sourceMessageId: targetMsg.id
+                        });
+                      }}
+                      onMergeWorktreeTask={async (taskId) => {
+                        await api.mergeWorktreeToTarget(taskId, { autoCommitDirty: true });
                       }}
                       onExecuteAction={async (payload) => {
                         await executeBotAction(payload);
@@ -813,6 +939,111 @@ export function BotFleetWorkspace() {
         {/* Bottom Floating Minimalist Composer */}
         <div className="shrink-0 bg-white px-6 pt-2 pb-3.5">
           <div className="relative mx-auto w-full max-w-[760px]">
+            {/* Live Group Presence / Queued Messages / +1 Continue Round Strip */}
+            {activeGroup && (
+              <div className="mb-2 space-y-1.5">
+                {groupPresence && groupPresence.queuedMessages.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-1.5 text-[11px] text-amber-900">
+                    <span className="font-semibold">
+                      {t.botFleet.group.queuedLabel} ({groupPresence.queuedMessages.length}):
+                    </span>
+                    {groupPresence.queuedMessages.map((q) => (
+                      <span
+                        key={q.id}
+                        className="inline-flex max-w-[220px] items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10.5px] text-slate-700 ring-1 ring-amber-200"
+                      >
+                        <span className="truncate">{q.content}</span>
+                        <button
+                          type="button"
+                          onClick={() => void removeQueuedBotGroupMessage(activeGroup.id, q.id)}
+                          className="rounded-full p-0.5 text-slate-400 hover:text-rose-600"
+                        >
+                          <X className="h-2.5 w-2.5" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {isBusyHere ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-full border border-sky-200/80 bg-sky-50/75 px-3 py-1 text-[11px] text-sky-900">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                      <Loader2 className="h-3 w-3 shrink-0 animate-spin text-sky-600" />
+                      {groupPresence && groupPresence.speakingBots.length > 0 ? (
+                        <span className="truncate font-medium">
+                          {groupPresence.speakingBots
+                            .map(
+                              (s) =>
+                                `${s.name} ${
+                                  s.turnRole === 'banter'
+                                    ? t.botFleet.group.speakingBanter
+                                    : s.turnRole === 'roundtable'
+                                      ? t.botFleet.group.speakingRoundtable
+                                      : t.botFleet.group.speakingPrimary
+                                }${s.activity ? ` (${s.activity})` : ''}`
+                            )
+                            .join(' · ')}
+                        </span>
+                      ) : (
+                        <span className="font-medium">{t.botFleet.replying}</span>
+                      )}
+                      {groupPresence && groupPresence.listeningBots.length > 0 && (
+                        <span className="truncate text-[10.5px] text-slate-500">
+                          · {groupPresence.listeningBots.map((l) => l.name).join('、')}{' '}
+                          {t.botFleet.group.listeningSuffix}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleCancel()}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-rose-600 ring-1 ring-rose-200 hover:bg-rose-50"
+                    >
+                      <Square className="h-2.5 w-2.5 fill-current" />
+                      <span>{t.botFleet.group.stopAll}</span>
+                    </button>
+                  </div>
+                ) : channelMessages.length > 0 ? (
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const chosenBot =
+                          groupMembers.find((m) => m.id === activeGroup.defaultReplyBotId) ??
+                          groupMembers[0];
+                        if (!chosenBot) return;
+                        setWorktreeSpawnDraft({
+                          botId: chosenBot.id,
+                          title: `${activeGroup.name}: ${isZh ? '独立分支任务' : 'Isolated Worktree Task'}`,
+                          prompt: ''
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-200/90 bg-white px-2.5 py-1 text-[10.5px] font-medium text-slate-600 shadow-2xs transition hover:border-emerald-300 hover:text-emerald-700"
+                    >
+                      <GitBranch className="h-3 w-3 text-emerald-600" />
+                      <span>{t.botFleet.group.spawnWorktreeBtn}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={continuingGroup}
+                      onClick={async () => {
+                        setContinuingGroup(true);
+                        try {
+                          await continueBotGroupDiscussion(activeGroup.id);
+                        } finally {
+                          setContinuingGroup(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-200/90 bg-white px-3 py-1 text-[10.5px] font-semibold text-slate-700 shadow-2xs transition hover:border-sky-300 hover:bg-sky-50/50 hover:text-sky-700 disabled:opacity-50"
+                    >
+                      <MessageCircle className="h-3 w-3 text-sky-500" />
+                      <span>{t.botFleet.group.continueRound}</span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            )}
+
             {/* @ Mention Popover (Group) */}
             {activeGroup && showMentionMenu && (
               <div className="absolute bottom-full left-0 z-30 mb-2 w-64 overflow-hidden rounded-xl border border-slate-200/90 bg-white py-1 shadow-xl">
@@ -889,6 +1120,26 @@ export function BotFleetWorkspace() {
                   }
                 }}
               />
+              {pendingQuote && (
+                <div className="mb-2 flex items-start justify-between gap-2 rounded-xl border border-sky-200/80 bg-sky-50/60 px-3 py-1.5 text-[11.5px] text-slate-700">
+                  <div className="min-w-0 flex-1 border-l-2 border-sky-500 pl-2">
+                    <div className="font-semibold text-sky-800">
+                      {t.botFleet.agentGroup.replyingTo} {pendingQuote.senderName}
+                      {pendingQuote.senderHandle ? ` (@${pendingQuote.senderHandle})` : ''}
+                    </div>
+                    <div className="truncate text-[11px] text-slate-500">
+                      {pendingQuote.excerpt}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPendingQuote(null)}
+                    className="rounded-md p-0.5 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
               <AttachmentStrip
                 attachments={attachments}
                 onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
@@ -1035,6 +1286,11 @@ export function BotFleetWorkspace() {
                             {(
                               [
                                 [
+                                  'roundtable',
+                                  t.botFleet.group.policyRoundtable,
+                                  t.botFleet.group.policyDescRoundtable
+                                ],
+                                [
                                   'coordinator',
                                   t.botFleet.group.policyCoordinator,
                                   t.botFleet.group.policyDescCoordinator
@@ -1133,14 +1389,38 @@ export function BotFleetWorkspace() {
                   )}
 
                   {isBusyHere ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleCancel()}
-                      title={activeGroup ? t.botFleet.group.stopAll : t.botDock.stopBtn}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-rose-600 text-white shadow-xs transition hover:bg-rose-700 active:scale-95"
-                    >
-                      <Square className="h-3 w-3 fill-current" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      {activeGroup && (input.trim() || attachments.length > 0) && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleSend(undefined, 'queue')}
+                            title={t.botFleet.group.queueMessageBtn}
+                            className="inline-flex h-8 items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100"
+                          >
+                            <ListPlus className="h-3.5 w-3.5 text-amber-600" />
+                            <span>{t.botFleet.group.queueMessageBtn}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleSend(undefined, 'steer')}
+                            title={t.botFleet.group.steerMessageBtn}
+                            className="inline-flex h-8 items-center gap-1 rounded-full bg-slate-900 px-2.5 text-[11px] font-semibold text-white transition hover:bg-slate-800"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                            <span>{t.botFleet.group.steerMessageBtn}</span>
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleCancel()}
+                        title={activeGroup ? t.botFleet.group.stopAll : t.botDock.stopBtn}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-rose-600 text-white shadow-xs transition hover:bg-rose-700 active:scale-95"
+                      >
+                        <Square className="h-3 w-3 fill-current" />
+                      </button>
+                    </div>
                   ) : (
                     <button
                       type="button"
@@ -1385,6 +1665,15 @@ export function BotFleetWorkspace() {
                     }}
                     onClearGroup={async () => {
                       await clearBotMessages('group', activeGroup.id);
+                    }}
+                    onPinDecision={async (content) => {
+                      await pinBotGroupDecision(activeGroup.id, {
+                        content,
+                        authorName: 'You'
+                      });
+                    }}
+                    onUnpinDecision={async (pinId) => {
+                      await unpinBotGroupDecision(activeGroup.id, pinId);
                     }}
                     onQuickPrompt={(text) => {
                       setInput(text);
@@ -2032,6 +2321,30 @@ export function BotFleetWorkspace() {
           onClose={() => setShowSkillsModal(false)}
           onOpenFile={(relPath) => void openBotFileInInspector(relPath)}
           onSkillsChanged={(count) => setBotSkillsCount(count)}
+        />
+      )}
+      {worktreeSpawnDraft && activeGroup && (
+        <GroupWorktreeSpawnModal
+          assignees={groupMembers.map((m) => ({
+            id: m.id,
+            name: m.name,
+            handle: m.handle,
+            agentId: m.agentId,
+            model: m.model
+          }))}
+          defaultAssigneeId={worktreeSpawnDraft.botId}
+          initialTitle={worktreeSpawnDraft.title}
+          initialPrompt={worktreeSpawnDraft.prompt}
+          onClose={() => setWorktreeSpawnDraft(null)}
+          onSubmit={async (payload) => {
+            await spawnBotGroupWorktree(activeGroup.id, {
+              botId: payload.assigneeId,
+              title: payload.title,
+              prompt: payload.prompt,
+              sourceMessageId: worktreeSpawnDraft.sourceMessageId,
+              repoPath: effectiveRepo
+            });
+          }}
         />
       )}
     </div>

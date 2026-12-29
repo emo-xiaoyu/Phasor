@@ -138,7 +138,11 @@ export function ComposerBox({
     setShowTerminal,
     refreshAgents,
     refreshTaskFiles,
-    stopRun
+    stopRun,
+    stopAgentGroupRound,
+    pendingReplyQuote,
+    setPendingReplyQuote,
+    groupPresence
   } = usePhasorStore(
     useShallow((s) => {
       const tNodes = s.nodesByTask[task.id];
@@ -169,12 +173,20 @@ export function ComposerBox({
         setShowTerminal: s.setShowTerminal,
         refreshAgents: s.refreshAgents,
         refreshTaskFiles: s.refreshTaskFiles,
-        stopRun: s.stopRun
+        stopRun: s.stopRun,
+        stopAgentGroupRound: s.stopAgentGroupRound,
+        pendingReplyQuote: s.pendingReplyQuoteByTask[task.id] ?? null,
+        setPendingReplyQuote: s.setPendingReplyQuote,
+        groupPresence: s.agentGroupPresences[task.id]
       };
     })
   );
   const { t, locale } = useI18n();
   const pickedElements = rawPickedElements ?? [];
+  const isGroupChat = Boolean(task.groupConfig?.enabled && task.groupConfig.members.length > 0);
+  const isGroupRoundBusy = Boolean(
+    isGroupChat && ((groupPresence && groupPresence.phase !== 'idle') || activeRun)
+  );
 
   const [prompt, setPrompt] = useState('');
   const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
@@ -456,6 +468,14 @@ export function ComposerBox({
   const prevFocusNonceRef = useRef(composerFocusNonce);
 
   useEffect(() => {
+    if (!isGroupChat) return;
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(140, Math.max(24, el.scrollHeight))}px`;
+  }, [prompt, isGroupChat, isMobileComposer]);
+
+  useEffect(() => {
     if (composerFocusNonce !== prevFocusNonceRef.current) {
       prevFocusNonceRef.current = composerFocusNonce;
       if (pickedElements.length > 0 && variant === 'full') {
@@ -633,31 +653,85 @@ export function ComposerBox({
     };
   }, [task.activeAgentId, task.id]);
 
-  const { commandItems, agentItems, fileItems, snippetItems } = useMemo(
-    () =>
-      buildMentionItems({
-        query: mentionRange?.query ?? '',
-        activeAgentId: task.activeAgentId,
-        commands: agentSlashCommands,
-        specialists,
-        agents,
-        quotas,
-        files,
-        changedFiles,
-        snippets: settings.snippets ?? []
-      }),
-    [
-      mentionRange?.query,
-      task.activeAgentId,
-      agentSlashCommands,
+  const { commandItems, agentItems, fileItems, snippetItems } = useMemo(() => {
+    const base = buildMentionItems({
+      query: mentionRange?.query ?? '',
+      activeAgentId: task.activeAgentId,
+      commands: agentSlashCommands,
       specialists,
       agents,
       quotas,
       files,
       changedFiles,
-      settings.snippets
-    ]
-  );
+      snippets: settings.snippets ?? []
+    });
+    if (!task.groupConfig?.enabled || task.groupConfig.members.length === 0) {
+      return base;
+    }
+    const q = (mentionRange?.query ?? '').trim().toLowerCase();
+    const allGroupCandidates: MentionItem[] = [
+      {
+        kind: 'group_member',
+        id: 'grp-everyone',
+        handle: 'everyone',
+        label: locale === 'zh' ? '全员 (@everyone)' : 'Everyone (@everyone)',
+        subtitle:
+          locale === 'zh'
+            ? '让群内所有成员共同圆桌回复'
+            : 'Ask every group member to reply',
+        agentId: task.activeAgentId
+      },
+      ...task.groupConfig.members.map(
+        (m): MentionItem => ({
+          kind: 'group_member',
+          id: `grp-mbr-${m.id}`,
+          handle: m.handle,
+          label: `${m.name} (@${m.handle})`,
+          subtitle:
+            m.roleSummary ||
+            (locale === 'zh'
+              ? `${m.agentId} · 被 @ 主答，其余成员围观接话`
+              : `${m.agentId} · Primary reply, others chime in`),
+          agentId: m.agentId
+        })
+      )
+    ];
+    const groupMentionItems = allGroupCandidates.filter(
+      (item) =>
+        item.kind === 'group_member' &&
+        (!q ||
+          item.label.toLowerCase().includes(q) ||
+          item.handle.toLowerCase().includes(q) ||
+          item.subtitle.toLowerCase().includes(q))
+    );
+
+    const existingHandles = new Set(
+      groupMentionItems.map((item) =>
+        item.kind === 'group_member' ? item.handle.toLowerCase() : ''
+      )
+    );
+    const dedupedOthers = base.agentItems.filter((item) => {
+      if (item.kind === 'agent') return !existingHandles.has(item.agent.id.toLowerCase());
+      if (item.kind === 'specialist') return !existingHandles.has(item.preset.handle.toLowerCase());
+      return true;
+    });
+    return {
+      ...base,
+      agentItems: [...groupMentionItems, ...dedupedOthers]
+    };
+  }, [
+    mentionRange?.query,
+    task.activeAgentId,
+    task.groupConfig,
+    locale,
+    agentSlashCommands,
+    specialists,
+    agents,
+    quotas,
+    files,
+    changedFiles,
+    settings.snippets
+  ]);
 
   // Close dropdown menus when clicking outside
   useEffect(() => {
@@ -759,13 +833,15 @@ export function ComposerBox({
     }
 
     const token =
-      item.kind === 'specialist'
-        ? `@${item.preset.handle} `
-        : item.kind === 'agent'
-          ? `@${item.agent.id} `
-          : item.kind === 'snippet'
-            ? item.snippet.content
-            : `@${item.path} `;
+      item.kind === 'group_member'
+        ? `@${item.handle} `
+        : item.kind === 'specialist'
+          ? `@${item.preset.handle} `
+          : item.kind === 'agent'
+            ? `@${item.agent.id} `
+            : item.kind === 'snippet'
+              ? item.snippet.content
+              : `@${item.path} `;
 
     let nextPrompt: string;
     let nextCursor: number;
@@ -874,7 +950,8 @@ export function ComposerBox({
           ? '请查看上述附件内容。'
           : 'Please inspect the attached files.';
     const fullPrompt = `${formatAttachmentsForPrompt(attachments)}${pickedContextPrefix}${trimmed || fallbackPrompt}`;
-    const isDelegationPrompt = /^@[a-z0-9_-]+\s+/i.test(trimmed);
+    const isDelegationPrompt = !isGroupChat && /^@[a-z0-9_-]+\s+/i.test(trimmed);
+    const quoteSnapshot = pendingReplyQuote;
     try {
       await api.startRun(task.id, {
         prompt: fullPrompt,
@@ -888,10 +965,16 @@ export function ComposerBox({
               executionMode: task.executionMode ?? 'full-auto',
               reasoningEffort: currentEffort
             }),
-        ...(activeRun ? { activeTurnBehavior: behaviorOverride ?? 'steer' } : {})
+        ...(quoteSnapshot ? { replyQuote: quoteSnapshot } : {}),
+        ...(activeRun || isGroupRoundBusy
+          ? { activeTurnBehavior: behaviorOverride ?? 'steer' }
+          : {})
       });
       setPrompt('');
       setAttachments([]);
+      if (quoteSnapshot) {
+        setPendingReplyQuote(task.id, null);
+      }
       if (pickedElements.length > 0) {
         clearPickedBrowserElements(task.id);
       }
@@ -1607,8 +1690,12 @@ export function ComposerBox({
                 compositionEndAtRef.current = Date.now();
               }}
               onKeyDown={handleKeyDown}
-              rows={2}
-              placeholder={t.chat.inputPlaceholder}
+              rows={isGroupChat ? 1 : 2}
+              placeholder={
+                isGroupChat
+                  ? t.botFleet.agentGroup.groupInputPlaceholder
+                  : t.chat.inputPlaceholder
+              }
               className="nodrag nowheel w-full resize-none bg-transparent text-[13px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
             />
 
@@ -1626,24 +1713,27 @@ export function ComposerBox({
                 <button
                   type="button"
                   onClick={triggerAtButton}
-                  title={t.composer.atTriggerTip}
+                  title={isGroupChat ? t.botFleet.agentGroup.atMemberTip : t.composer.atTriggerTip}
                   className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-sky-600"
                 >
                   <AtSign className="h-3.5 w-3.5" />
                 </button>
-                <button
-                  type="button"
-                  onClick={triggerSlashButton}
-                  title={
-                    locale === 'zh'
-                      ? `打开 ${activeAgent?.label ?? task.activeAgentId} 斜杠命令（/compact、/clear 等）`
-                      : `Open ${activeAgent?.label ?? task.activeAgentId} slash commands`
-                  }
-                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-sky-600"
-                >
-                  <Slash className="h-3.5 w-3.5" />
-                </button>
-                {!selectedProvider &&
+                {!isGroupChat && (
+                  <button
+                    type="button"
+                    onClick={triggerSlashButton}
+                    title={
+                      locale === 'zh'
+                        ? `打开 ${activeAgent?.label ?? task.activeAgentId} 斜杠命令（/compact、/clear 等）`
+                        : `Open ${activeAgent?.label ?? task.activeAgentId} slash commands`
+                    }
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-sky-600"
+                  >
+                    <Slash className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                {!isGroupChat &&
+                  !selectedProvider &&
                   activeAgent &&
                   (activeAgent.authStatus === 'unauthenticated' ||
                     activeAgent.authStatus === 'proxy_offline') && (
@@ -1659,44 +1749,52 @@ export function ComposerBox({
               </div>
 
               <div className="flex min-w-0 shrink-0 items-center gap-1">
-                <ContextUsageRing usage={contextUsage} variant="composer" compact />
-                <div className="relative min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => setOpenMenu((m) => (m === 'model' ? null : 'model'))}
-                    className="inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-950"
-                  >
-                    <ModelBrandIcon
-                      modelId={currentModelId ?? activeAgent?.defaultModel}
-                      fallbackAgentId={task.activeAgentId}
-                      size={12}
-                    />
-                    <span className="max-w-[115px] truncate">{currentModelLabel}</span>
-                    <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
-                  </button>
-                  {renderModelMenu()}
-                </div>
+                {!isGroupChat && (
+                  <>
+                    <ContextUsageRing usage={contextUsage} variant="composer" compact />
+                    <div className="relative min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setOpenMenu((m) => (m === 'model' ? null : 'model'))}
+                        className="inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-950"
+                      >
+                        <ModelBrandIcon
+                          modelId={currentModelId ?? activeAgent?.defaultModel}
+                          fallbackAgentId={task.activeAgentId}
+                          size={12}
+                        />
+                        <span className="max-w-[115px] truncate">{currentModelLabel}</span>
+                        <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+                      </button>
+                      {renderModelMenu()}
+                    </div>
 
-                {supportedEfforts.length > 0 && (
-                  <div className="relative">
-                    <button
-                      type="button"
-                      title={t.composer.effortTip}
-                      onClick={() => setOpenMenu((m) => (m === 'effort' ? null : 'effort'))}
-                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-950"
-                    >
-                      <Brain className="h-3 w-3 shrink-0 text-violet-500" />
-                      <span>{t.composer.shortEfforts[currentEffort]}</span>
-                    </button>
-                    {renderEffortMenu()}
-                  </div>
+                    {supportedEfforts.length > 0 && (
+                      <div className="relative">
+                        <button
+                          type="button"
+                          title={t.composer.effortTip}
+                          onClick={() => setOpenMenu((m) => (m === 'effort' ? null : 'effort'))}
+                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-950"
+                        >
+                          <Brain className="h-3 w-3 shrink-0 text-violet-500" />
+                          <span>{t.composer.shortEfforts[currentEffort]}</span>
+                        </button>
+                        {renderEffortMenu()}
+                      </div>
+                    )}
+                  </>
                 )}
 
-                {activeRun ? (
+                {activeRun || isGroupRoundBusy ? (
                   <button
                     type="button"
-                    onClick={() => void stopRun(activeRun.id, task.id)}
-                    title={t.chat.stopBtn}
+                    onClick={() =>
+                      isGroupChat
+                        ? void stopAgentGroupRound(task.id)
+                        : activeRun && void stopRun(activeRun.id, task.id)
+                    }
+                    title={isGroupChat ? t.botFleet.group.stopAll : t.chat.stopBtn}
                     className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100"
                   >
                     <Square className="h-2.5 w-2.5" />
@@ -1723,69 +1821,71 @@ export function ComposerBox({
             </div>
           </form>
 
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1 text-[11px] text-slate-500">
-            <div className="flex min-w-0 max-w-full items-center gap-1.5 truncate font-mono">
-              <span className="truncate font-sans font-medium text-slate-600">{repoBasename}</span>
-              <span className="shrink-0 text-slate-300">·</span>
-              <span className="truncate">{task.branchName}</span>
+          {!isGroupChat && (
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1 text-[11px] text-slate-500">
+              <div className="flex min-w-0 max-w-full items-center gap-1.5 truncate font-mono">
+                <span className="truncate font-sans font-medium text-slate-600">{repoBasename}</span>
+                <span className="shrink-0 text-slate-300">·</span>
+                <span className="truncate">{task.branchName}</span>
+              </div>
+
+              <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-1">
+                <div className="relative min-w-0 max-w-full">
+                  <button
+                    type="button"
+                    onClick={() => setOpenMenu((m) => (m === 'agent' ? null : 'agent'))}
+                    className="inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+                  >
+                    <AgentBrandIcon agentId={task.activeAgentId} size={12} />
+                    <span className="max-w-[88px] truncate">
+                      {activeAgent?.label ?? task.activeAgentId}
+                    </span>
+                  </button>
+                  {renderAgentMenu('right')}
+                </div>
+
+                <div className="relative min-w-0 max-w-full">
+                  <button
+                    type="button"
+                    onClick={() => setOpenMenu((m) => (m === 'profile' ? null : 'profile'))}
+                    className={`inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] transition hover:bg-slate-100 hover:text-slate-900 ${
+                      selectedProvider ? 'font-medium text-sky-700' : 'text-slate-500'
+                    }`}
+                  >
+                    {selectedProvider ? (
+                      <ProviderBrandIcon
+                        presetId={selectedProvider.presetId}
+                        name={selectedProvider.name}
+                        baseUrl={selectedProvider.baseUrl}
+                        size={12}
+                      />
+                    ) : (
+                      <UserCheck className="h-3 w-3 shrink-0 text-slate-400" />
+                    )}
+                    <span className="max-w-[76px] truncate">
+                      {selectedProvider?.name ??
+                        activeProfile?.name ??
+                        activeAgent?.activeAccountLabel ??
+                        t.composer.defaultAccount}
+                    </span>
+                  </button>
+                  {renderProfileMenu('right')}
+                </div>
+
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setOpenMenu((m) => (m === 'mode' ? null : 'mode'))}
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+                  >
+                    <Shield className="h-3 w-3 shrink-0 text-slate-400" />
+                    <span>{t.composer.modes[task.executionMode ?? 'full-auto']}</span>
+                  </button>
+                  {renderModeMenu('right')}
+                </div>
+              </div>
             </div>
-
-            <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-1">
-              <div className="relative min-w-0 max-w-full">
-                <button
-                  type="button"
-                  onClick={() => setOpenMenu((m) => (m === 'agent' ? null : 'agent'))}
-                  className="inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
-                >
-                  <AgentBrandIcon agentId={task.activeAgentId} size={12} />
-                  <span className="max-w-[88px] truncate">
-                    {activeAgent?.label ?? task.activeAgentId}
-                  </span>
-                </button>
-                {renderAgentMenu('right')}
-              </div>
-
-              <div className="relative min-w-0 max-w-full">
-                <button
-                  type="button"
-                  onClick={() => setOpenMenu((m) => (m === 'profile' ? null : 'profile'))}
-                  className={`inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] transition hover:bg-slate-100 hover:text-slate-900 ${
-                    selectedProvider ? 'font-medium text-sky-700' : 'text-slate-500'
-                  }`}
-                >
-                  {selectedProvider ? (
-                    <ProviderBrandIcon
-                      presetId={selectedProvider.presetId}
-                      name={selectedProvider.name}
-                      baseUrl={selectedProvider.baseUrl}
-                      size={12}
-                    />
-                  ) : (
-                    <UserCheck className="h-3 w-3 shrink-0 text-slate-400" />
-                  )}
-                  <span className="max-w-[76px] truncate">
-                    {selectedProvider?.name ??
-                      activeProfile?.name ??
-                      activeAgent?.activeAccountLabel ??
-                      t.composer.defaultAccount}
-                  </span>
-                </button>
-                {renderProfileMenu('right')}
-              </div>
-
-              <div className="relative shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setOpenMenu((m) => (m === 'mode' ? null : 'mode'))}
-                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
-                >
-                  <Shield className="h-3 w-3 shrink-0 text-slate-400" />
-                  <span>{t.composer.modes[task.executionMode ?? 'full-auto']}</span>
-                </button>
-                {renderModeMenu('right')}
-              </div>
-            </div>
-          </div>
+          )}
         </div>
       </div>
     );
@@ -1796,7 +1896,7 @@ export function ComposerBox({
       ref={containerRef}
       className="@container bg-gradient-to-t from-white via-white/96 to-white/0 px-2.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3 md:pb-3 @[560px]:px-6 @[560px]:pb-4"
     >
-      <div className="relative mx-auto max-w-4xl">
+      <div className={`relative mx-auto ${isGroupChat ? 'max-w-3xl' : 'max-w-4xl'}`}>
         <MentionPopover
           open={mentionOpen}
           tab={mentionTab}
@@ -1962,7 +2062,11 @@ export function ComposerBox({
                 onKeyDown={handleKeyDown}
                 rows={1}
                 placeholder={
-                  locale === 'zh' ? '发送指令给桌面 Agent...' : 'Send prompt to desktop agent...'
+                  isGroupChat
+                    ? t.botFleet.agentGroup.groupInputPlaceholder
+                    : locale === 'zh'
+                      ? '发送指令给桌面 Agent...'
+                      : 'Send prompt to desktop agent...'
                 }
                 className="max-h-28 min-h-[36px] flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-snug text-slate-900 outline-none placeholder:text-slate-400"
               />
@@ -1989,10 +2093,14 @@ export function ComposerBox({
                 </button>
               )}
 
-              {activeRun ? (
+              {activeRun || isGroupRoundBusy ? (
                 <button
                   type="button"
-                  onClick={() => void stopRun(activeRun.id, task.id)}
+                  onClick={() =>
+                    isGroupChat
+                      ? void stopAgentGroupRound(task.id)
+                      : activeRun && void stopRun(activeRun.id, task.id)
+                  }
                   aria-label={t.chat.stopBtn}
                   className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rose-600 text-white shadow-xs transition active:scale-95"
                 >
@@ -2533,8 +2641,232 @@ export function ComposerBox({
           )}
         </AnimatePresence>
 
-        {/* DESKTOP COMPOSER (Unchanged for >= md) */}
-        {!isMobileComposer && (
+        {/* DEDICATED MINIMAL DESKTOP COMPOSER FOR AGENT GROUP CHAT */}
+        {!isMobileComposer && isGroupChat && (
+          <form
+            onSubmit={handleSend}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (e.dataTransfer.files?.length) void handleAttachFiles(e.dataTransfer.files);
+            }}
+            className={`rounded-[22px] border border-[var(--border-subtle)] bg-[var(--surface-card)] shadow-[0_2px_6px_rgba(31,29,26,0.035),0_12px_28px_-10px_rgba(31,29,26,0.08)] transition duration-200 focus-within:border-[var(--border-strong)] focus-within:shadow-[0_4px_12px_rgba(31,29,26,0.05),0_16px_34px_-10px_rgba(31,29,26,0.1)] ${
+              isGroupRoundBusy ? 'phasor-composer-running' : ''
+            }`}
+          >
+            {(pendingReplyQuote || attachments.length > 0 || pickedElements.length > 0) && (
+              <div className="px-3 pt-2.5 pb-0.5">
+                {pendingReplyQuote && (
+                  <div className="mb-1.5 flex items-start justify-between gap-2 rounded-xl border border-sky-200/80 bg-sky-50/60 px-3 py-1.5 text-[11.5px] text-slate-700">
+                    <div className="min-w-0 flex-1 border-l-2 border-sky-500 pl-2">
+                      <div className="font-semibold text-sky-800">
+                        {t.botFleet.agentGroup.replyingTo} {pendingReplyQuote.senderName}
+                        {pendingReplyQuote.senderHandle
+                          ? ` (@${pendingReplyQuote.senderHandle})`
+                          : ''}
+                      </div>
+                      <div className="truncate text-[11px] text-slate-500">
+                        {pendingReplyQuote.excerpt}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPendingReplyQuote(task.id, null)}
+                      className="rounded-md p-0.5 text-slate-400 transition hover:bg-slate-200/60 hover:text-slate-700"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+                <AttachmentStrip
+                  attachments={attachments}
+                  onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+                />
+                <SmoothCollapse open={pickedElements.length > 0}>
+                  <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                    {pickedElements.map((el) => {
+                      const sourceLoc = formatSourceLocation(el.frameworkSource);
+                      return (
+                        <span
+                          key={el.id}
+                          title={`${el.selector} (${el.rect.width}×${el.rect.height})`}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 py-0.5 pr-1 pl-2 text-[11px] font-medium text-slate-800"
+                        >
+                          <Crosshair className="h-3 w-3 shrink-0 text-slate-500" />
+                          <span className="truncate font-mono text-[10.5px]">
+                            {formatPickedElementSummary(el)}
+                          </span>
+                          {sourceLoc && (
+                            <button
+                              type="button"
+                              onClick={() => void openFileInInspector(task.id, sourceLoc)}
+                              title={t.inspector.pickedOpenSourceTip}
+                              className="max-w-[160px] truncate rounded bg-white px-1 py-0.2 font-mono text-[10px] text-slate-700 underline decoration-slate-300 transition hover:text-slate-950"
+                            >
+                              {sourceLoc.split(/[/\\]/).pop()}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => removePickedBrowserElement(task.id, el.id)}
+                            className="rounded p-0.5 text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700"
+                          >
+                            <X className="h-2.5 w-2.5" />
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </SmoothCollapse>
+              </div>
+            )}
+
+            <div className="flex items-end gap-1.5 px-2.5 py-2">
+              <div className="flex shrink-0 items-center gap-0.5 pb-0.5">
+                <button
+                  type="button"
+                  disabled={uploadingAtt}
+                  onClick={() => fileInputRef.current?.click()}
+                  title={
+                    locale === 'zh'
+                      ? '添加文件或图片（支持粘贴截图/拖拽）'
+                      : 'Attach files or images (paste/drop supported)'
+                  }
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <Paperclip className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={triggerAtButton}
+                  title={t.botFleet.agentGroup.atMemberTip}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-sky-600"
+                >
+                  <AtSign className="h-4 w-4" />
+                </button>
+              </div>
+
+              <textarea
+                ref={textareaRef}
+                value={prompt}
+                onChange={handleTextChange}
+                onPaste={(e) => {
+                  const pasted = Array.from(e.clipboardData?.items ?? [])
+                    .filter((it) => it.kind === 'file')
+                    .map((it) => it.getAsFile())
+                    .filter((f): f is File => Boolean(f));
+                  if (pasted.length > 0) {
+                    e.preventDefault();
+                    void handleAttachFiles(pasted);
+                  }
+                }}
+                onCompositionEnd={() => {
+                  compositionEndAtRef.current = Date.now();
+                }}
+                onKeyDown={handleKeyDown}
+                rows={1}
+                placeholder={t.botFleet.agentGroup.groupInputPlaceholder}
+                className="phasor-smooth-textarea max-h-[140px] min-h-[24px] flex-1 resize-none bg-transparent py-1.5 text-[13.5px] leading-relaxed text-slate-800 outline-none placeholder:text-slate-400"
+              />
+
+              <div className="flex shrink-0 items-center gap-1 pb-0.5">
+                {(voice.listening || voice.transcribing || voiceToast || voice.error) && (
+                  <span
+                    className={`hidden max-w-[160px] items-center gap-1.5 truncate rounded-full border px-2 py-0.5 text-[10.5px] sm:inline-flex ${
+                      voice.error
+                        ? 'border-rose-200 bg-rose-50 text-rose-700'
+                        : voice.listening
+                          ? 'border-sky-200 bg-sky-50 text-sky-700'
+                          : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    }`}
+                  >
+                    <span className="truncate">
+                      {voice.error
+                        ? voice.error
+                        : voice.transcribing
+                          ? locale === 'zh'
+                            ? '转写中...'
+                            : 'Transcribing...'
+                          : voice.listening
+                            ? voice.interimText || (locale === 'zh' ? '聆听中...' : 'Listening...')
+                            : voiceToast}
+                    </span>
+                  </span>
+                )}
+                {settings.voice?.enabled !== false && (
+                  <button
+                    type="button"
+                    disabled={voice.transcribing}
+                    onClick={() => voice.toggle()}
+                    title={
+                      voice.listening
+                        ? locale === 'zh'
+                          ? '停止语音听写'
+                          : 'Stop voice dictation'
+                        : locale === 'zh'
+                          ? `语音输入 (${settings.voice?.pushToTalkKey || 'Alt+Space'})`
+                          : `Voice input (${settings.voice?.pushToTalkKey || 'Alt+Space'})`
+                    }
+                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition ${
+                      voice.listening
+                        ? 'bg-rose-50 text-rose-600 ring-1 ring-rose-200'
+                        : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
+                    }`}
+                  >
+                    {voice.transcribing ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-slate-600" />
+                    ) : voice.listening ? (
+                      <MicOff className="h-4 w-4" />
+                    ) : (
+                      <Mic className="h-4 w-4" />
+                    )}
+                  </button>
+                )}
+
+                {isGroupRoundBusy ? (
+                  <>
+                    {(prompt.trim() || attachments.length > 0 || pickedElements.length > 0) && (
+                      <button
+                        type="submit"
+                        disabled={sending}
+                        className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--control-primary)] px-3 text-[11.5px] font-semibold text-[var(--control-primary-fg)] shadow-2xs transition hover:opacity-92 disabled:opacity-50"
+                      >
+                        {t.botFleet.agentGroup.interruptSend}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void stopAgentGroupRound(task.id)}
+                      title={t.botFleet.group.stopAll}
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-rose-200/90 bg-rose-50 text-rose-600 transition hover:bg-rose-100"
+                    >
+                      <Square className="h-3 w-3 fill-current" />
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={
+                      sending ||
+                      (!prompt.trim() && attachments.length === 0 && pickedElements.length === 0)
+                    }
+                    title={t.chat.runBtn}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--control-primary)] text-[var(--control-primary-fg)] shadow-2xs transition hover:opacity-92 active:scale-[0.96] disabled:bg-[var(--surface-subtle)] disabled:text-slate-300 disabled:shadow-none"
+                  >
+                    {sending ? (
+                      <Bot className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <CornerDownLeft className="h-4 w-4" />
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+          </form>
+        )}
+
+        {/* DESKTOP COMPOSER (Standard single-agent sessions & tasks) */}
+        {!isMobileComposer && !isGroupChat && (
           <form
             onSubmit={handleSend}
             onDragOver={(e) => e.preventDefault()}
@@ -2548,6 +2880,26 @@ export function ComposerBox({
           >
             {/* Pure Input Zone */}
             <div className="px-3 pt-2.5 pb-1 sm:px-4 sm:pt-3">
+              {pendingReplyQuote && (
+                <div className="mb-2 flex items-start justify-between gap-2 rounded-xl border border-sky-200/80 bg-sky-50/60 px-3 py-1.5 text-[11.5px] text-slate-700">
+                  <div className="min-w-0 flex-1 border-l-2 border-sky-500 pl-2">
+                    <div className="font-semibold text-sky-800">
+                      {t.botFleet.agentGroup.replyingTo} {pendingReplyQuote.senderName}
+                      {pendingReplyQuote.senderHandle ? ` (@${pendingReplyQuote.senderHandle})` : ''}
+                    </div>
+                    <div className="truncate text-[11px] text-slate-500">
+                      {pendingReplyQuote.excerpt}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPendingReplyQuote(task.id, null)}
+                    className="rounded-md p-0.5 text-slate-400 transition hover:bg-slate-200/60 hover:text-slate-700"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
               <AttachmentStrip
                 attachments={attachments}
                 onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}

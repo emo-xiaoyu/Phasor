@@ -13,12 +13,15 @@ import {
   LayoutGrid,
   Loader2,
   Merge,
+  MessageCircle,
   MoreHorizontal,
   Pencil,
   Play,
   Plus,
   Square,
-  Trash2
+  Trash2,
+  Users,
+  X
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
@@ -33,6 +36,7 @@ import {
 } from '../lib/motion';
 import { usePhasorStore } from '../store';
 import { AgentBrandIcon, ModelBrandIcon } from './AgentBrandIcon';
+import { AgentGroupAvatar } from './AgentGroupAvatar';
 import { MergeWorktreeModal } from './MergeWorktreeModal';
 import { PhasorLogo } from './PhasorLogo';
 import { SessionConversationPane } from './SessionConversationPane';
@@ -56,7 +60,13 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
     stopRun,
     promoteSessionToTask,
     mergeSubTopicToParent,
-    openTopicTreeOnCanvas
+    openTopicTreeOnCanvas,
+    insertTextIntoComposer,
+    openAgentGroupLobby,
+    agentGroupEligibility,
+    refreshAgentGroupEligibility,
+    settings,
+    quotas
   } = usePhasorStore(
     useShallow((s) => ({
       tasks: s.tasks,
@@ -75,7 +85,13 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
       stopRun: s.stopRun,
       promoteSessionToTask: s.promoteSessionToTask,
       mergeSubTopicToParent: s.mergeSubTopicToParent,
-      openTopicTreeOnCanvas: s.openTopicTreeOnCanvas
+      openTopicTreeOnCanvas: s.openTopicTreeOnCanvas,
+      insertTextIntoComposer: s.insertTextIntoComposer,
+      openAgentGroupLobby: s.openAgentGroupLobby,
+      agentGroupEligibility: s.agentGroupEligibility,
+      refreshAgentGroupEligibility: s.refreshAgentGroupEligibility,
+      settings: s.settings,
+      quotas: s.quotas
     }))
   );
   const { t, locale } = useI18n();
@@ -113,6 +129,10 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
   const [subTopicModalOpen, setSubTopicModalOpen] = useState(false);
   const [forkFromNodeId, setForkFromNodeId] = useState<string | null>(null);
   const [mergingBack, setMergingBack] = useState(false);
+  const [showAddGroupMemberMenu, setShowAddGroupMemberMenu] = useState(false);
+  const [addMemberError, setAddMemberError] = useState<string | null>(null);
+
+  const eligibilityByAgentId = new Map(agentGroupEligibility.map((e) => [e.agentId, e]));
 
   const handleWelcomeQuickStart = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -229,7 +249,23 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
           </form>
 
           {/* Quiet Quick Actions */}
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            <button
+              type="button"
+              onClick={() => openAgentGroupLobby()}
+              className="group flex flex-col items-start rounded-xl border border-sky-200/90 bg-sky-50/55 p-3.5 text-left transition hover:border-sky-300 hover:bg-sky-50 hover:shadow-xs"
+            >
+              <span className="mb-2 flex h-7 w-7 items-center justify-center rounded-lg bg-sky-600 text-white shadow-2xs transition group-hover:bg-sky-700">
+                <Users className="h-3.5 w-3.5" />
+              </span>
+              <div className="text-[12.5px] font-semibold text-sky-950">
+                {t.botFleet.agentGroup.newGroupLongBtn}
+              </div>
+              <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-relaxed text-sky-800/75">
+                {t.botFleet.agentGroup.lobbySubtitle}
+              </p>
+            </button>
+
             <button
               disabled={bootingQuick}
               onClick={() => void launchQuickDemo('tree')}
@@ -282,11 +318,13 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
     );
   }
 
-  const hasSecondaryMenuActions =
-    task.kind === 'session' ||
-    (!parentTask && childSubTopics.length > 0) ||
-    (!parentTask && task.useWorktree) ||
-    !task.archived;
+  const isAgentGroup = Boolean(task.groupConfig?.enabled);
+  const hasSecondaryMenuActions = isAgentGroup
+    ? !task.archived
+    : task.kind === 'session' ||
+      (!parentTask && childSubTopics.length > 0) ||
+      (!parentTask && task.useWorktree) ||
+      !task.archived;
 
   const activeAgentObj = agents.find((a) => a.id === task.activeAgentId);
   const activeModelId = task.activeModel ?? activeAgentObj?.defaultModel ?? null;
@@ -388,7 +426,7 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
                   className="fixed inset-0 z-40 cursor-default"
                 />
                 <div className="phasor-animate-in absolute top-full right-0 z-50 mt-1 w-52 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-xl">
-                  {!parentTask && (
+                  {!parentTask && !isAgentGroup && (
                     <button
                       type="button"
                       onClick={() => {
@@ -402,17 +440,19 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
                       <span>{t.sidebar.newSubTopic}</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowMoreMenu(false);
-                      setShowHandover((v) => !v);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-700 active:bg-slate-100"
-                  >
-                    <ArrowRightLeft className="h-3.5 w-3.5 text-violet-600" />
-                    <span>{t.chat.handoverBtn}</span>
-                  </button>
+                  {!isAgentGroup && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setShowHandover((v) => !v);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-700 active:bg-slate-100"
+                    >
+                      <ArrowRightLeft className="h-3.5 w-3.5 text-violet-600" />
+                      <span>{t.chat.handoverBtn}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -513,9 +553,13 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
               title={locale === 'zh' ? '点击修改标题' : 'Click to rename'}
               className="group/title inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left transition hover:bg-slate-100/80 sm:max-w-[280px]"
             >
-              <span className="shrink-0 sm:hidden">
-                <AgentBrandIcon agentId={task.activeAgentId} size={14} />
-              </span>
+              {task.groupConfig?.enabled && task.groupConfig.members.length > 0 ? (
+                <AgentGroupAvatar members={task.groupConfig.members} size="xs" />
+              ) : (
+                <span className="shrink-0 sm:hidden">
+                  <AgentBrandIcon agentId={task.activeAgentId} size={14} />
+                </span>
+              )}
               <span className="truncate text-[13.5px] font-semibold tracking-tight text-slate-900">
                 {task.title}
               </span>
@@ -546,13 +590,17 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
                 <span className="truncate">{task.branchName}</span>
               </span>
             )}
-            <span className="text-slate-300">·</span>
-            <span className="inline-flex shrink-0 items-center gap-1 text-slate-500">
-              <AgentBrandIcon agentId={task.activeAgentId} size={12} />
-              <span>
-                {agents.find((a) => a.id === task.activeAgentId)?.label ?? task.activeAgentId}
-              </span>
-            </span>
+            {!isAgentGroup && (
+              <>
+                <span className="text-slate-300">·</span>
+                <span className="inline-flex shrink-0 items-center gap-1 text-slate-500">
+                  <AgentBrandIcon agentId={task.activeAgentId} size={12} />
+                  <span>
+                    {agents.find((a) => a.id === task.activeAgentId)?.label ?? task.activeAgentId}
+                  </span>
+                </span>
+              </>
+            )}
           </div>
 
           {activeRun && (
@@ -599,7 +647,7 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
                 </button>
               );
             })()
-          ) : (
+          ) : !isAgentGroup ? (
             <>
               <button
                 type="button"
@@ -637,20 +685,22 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
                 </button>
               )}
             </>
-          )}
+          ) : null}
 
-          <button
-            type="button"
-            onClick={() => setShowHandover((v) => !v)}
-            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11.5px] font-medium transition ${
-              showHandover
-                ? 'bg-slate-100 text-slate-900'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-            }`}
-          >
-            <ArrowRightLeft className="h-3.5 w-3.5 text-slate-400" />
-            <span className="hidden sm:inline">{t.chat.handoverBtn}</span>
-          </button>
+          {!isAgentGroup && (
+            <button
+              type="button"
+              onClick={() => setShowHandover((v) => !v)}
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11.5px] font-medium transition ${
+                showHandover
+                  ? 'bg-slate-100 text-slate-900'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <ArrowRightLeft className="h-3.5 w-3.5 text-slate-400" />
+              <span className="hidden sm:inline">{t.chat.handoverBtn}</span>
+            </button>
+          )}
 
           {hasSecondaryMenuActions && (
             <div className="relative">
@@ -671,7 +721,7 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
                     className="fixed inset-0 z-40 cursor-default"
                   />
                   <div className="phasor-animate-in absolute top-full right-0 z-50 mt-1 w-48 rounded-xl border border-slate-200/90 bg-white p-1 shadow-xl">
-                    {task.kind === 'session' && (
+                    {task.kind === 'session' && !isAgentGroup && (
                       <button
                         type="button"
                         onClick={() => {
@@ -775,6 +825,243 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
         </div>
       )}
 
+      {/* Agent Group Chat Roster & Rhythm Bar */}
+      {task.groupConfig?.enabled && task.groupConfig.members.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 bg-slate-50/75 px-3.5 py-1.5 text-[11px]">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 rounded-md bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700">
+              <Users className="h-3 w-3" />
+              <span>{locale === 'zh' ? 'Agent 群聊' : 'Agent Group'}</span>
+            </span>
+            {task.groupConfig.members.map((m) => (
+              <span
+                key={m.id}
+                className="group/mbr inline-flex items-center gap-1 rounded-full border border-slate-200/90 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 shadow-2xs transition hover:border-sky-300"
+              >
+                <button
+                  type="button"
+                  onClick={() => insertTextIntoComposer(task.id, `@${m.handle} `)}
+                  title={
+                    locale === 'zh'
+                      ? `点击 @${m.handle}（${m.name}）定向提问，其余成员自由抢麦接话`
+                      : `Click to @${m.handle} (${m.name}); others chime in freely`
+                  }
+                  className="inline-flex items-center gap-1.5"
+                >
+                  <AgentBrandIcon agentId={m.agentId} size={15} />
+                  <span className="max-w-[100px] truncate font-semibold text-slate-800">
+                    {m.name}
+                  </span>
+                </button>
+                {task.groupConfig!.members.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextMembers = task.groupConfig!.members.filter((x) => x.id !== m.id);
+                      void api.updateTask(task.id, {
+                        groupConfig: { ...task.groupConfig!, members: nextMembers }
+                      });
+                    }}
+                    title={locale === 'zh' ? '移出此群聊' : 'Remove from group'}
+                    className="hidden rounded-full p-0.5 text-slate-400 group-hover/mbr:inline-flex hover:bg-rose-50 hover:text-rose-600"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                )}
+              </span>
+            ))}
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showAddGroupMemberMenu;
+                  setShowAddGroupMemberMenu(next);
+                  setAddMemberError(null);
+                  if (next) void refreshAgentGroupEligibility(false);
+                }}
+                className="inline-flex items-center gap-0.5 rounded-full border border-dashed border-slate-300 bg-white/70 px-2 py-0.5 text-[10.5px] font-medium text-slate-500 transition hover:border-sky-300 hover:bg-white hover:text-sky-700"
+              >
+                <Plus className="h-3 w-3" />
+                <span>{t.botFleet.group.addMember}</span>
+              </button>
+              {showAddGroupMemberMenu && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Close add member menu"
+                    onClick={() => setShowAddGroupMemberMenu(false)}
+                    className="fixed inset-0 z-40 cursor-default"
+                  />
+                  <div className="absolute top-full left-0 z-50 mt-1 max-h-64 w-64 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+                    {agents.map((ag) => {
+                      const count = task.groupConfig!.members.filter(
+                        (m) => m.agentId === ag.id
+                      ).length;
+                      const elig = eligibilityByAgentId.get(ag.id);
+                      const isEligible = elig ? elig.eligible : ag.available && ag.authStatus === 'ready';
+                      const statusLabel = elig
+                        ? locale === 'zh'
+                          ? elig.quotaLabelZh
+                          : elig.quotaLabelEn
+                        : ag.available
+                          ? locale === 'zh'
+                            ? '可用'
+                            : 'Ready'
+                          : locale === 'zh'
+                            ? '未安装'
+                            : 'Not installed';
+                      return (
+                        <button
+                          key={ag.id}
+                          type="button"
+                          disabled={!isEligible}
+                          title={elig ? (locale === 'zh' ? elig.reasonZh : elig.reasonEn) : ag.label}
+                          onClick={async () => {
+                            if (!isEligible) return;
+                            setShowAddGroupMemberMenu(false);
+                            setAddMemberError(null);
+                            const existingHandles = new Set(
+                              task.groupConfig!.members.map((m) => m.handle.toLowerCase())
+                            );
+                            let handle = ag.id.toLowerCase();
+                            let idx = 2;
+                            while (existingHandles.has(handle)) {
+                              handle = `${ag.id.toLowerCase()}-${idx}`;
+                              idx += 1;
+                            }
+                            const defaultProfile = elig?.viaProviderId
+                              ? `provider:${elig.viaProviderId}`
+                              : (quotas.find((q) => q.agentId === ag.id && q.isDefault)?.id ??
+                                quotas.find((q) => q.agentId === ag.id)?.id ??
+                                null);
+                            const nextMember = {
+                              id: `mbr-${ag.id}-${Date.now().toString(36)}`,
+                              agentId: ag.id,
+                              profileId: defaultProfile,
+                              model: ag.defaultModel ?? null,
+                              reasoningEffort:
+                                settings.engines[ag.id]?.reasoningEffort ?? ('medium' as const),
+                              name: count === 0 ? ag.label : `${ag.label} #${count + 1}`,
+                              handle,
+                              roleSummary: '',
+                              enabled: true
+                            };
+                            try {
+                              await api.updateTask(task.id, {
+                                groupConfig: {
+                                  ...task.groupConfig!,
+                                  members: [...task.groupConfig!.members, nextMember]
+                                }
+                              });
+                            } catch (err) {
+                              setAddMemberError(err instanceof Error ? err.message : String(err));
+                            }
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] transition ${
+                            isEligible
+                              ? 'text-slate-700 hover:bg-sky-50'
+                              : 'cursor-not-allowed text-slate-400 opacity-60'
+                          }`}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <AgentBrandIcon agentId={ag.id} size={13} />
+                            <span className="truncate font-medium">{ag.label}</span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1">
+                            {statusLabel && (
+                              <span
+                                className={`rounded-full px-1.5 py-0 text-[9.5px] font-medium ${
+                                  isEligible
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : elig?.reasonCode === 'quota_exhausted'
+                                      ? 'bg-rose-50 text-rose-700'
+                                      : 'bg-slate-100 text-slate-500'
+                                }`}
+                              >
+                                {statusLabel}
+                              </span>
+                            )}
+                            {count > 0 && (
+                              <span className="rounded bg-slate-100 px-1.5 text-[10px] text-slate-500">
+                                +{count}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+            {addMemberError && (
+              <span className="rounded-md bg-rose-50 px-2 py-0.5 text-[10.5px] font-medium text-rose-700">
+                {addMemberError}
+              </span>
+            )}
+          </div>
+
+          {/* Quick Rhythm & Banter Toggles */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const currentMode = task.groupConfig!.roundMode ?? 'parallel_burst';
+                const nextMode =
+                  currentMode === 'parallel_burst' ? 'rolling_roundtable' : 'parallel_burst';
+                void api.updateTask(task.id, {
+                  groupConfig: { ...task.groupConfig!, roundMode: nextMode }
+                });
+              }}
+              title={t.botFleet.group.roundModeLabel}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-slate-700 shadow-2xs transition hover:border-sky-300 hover:text-sky-700"
+            >
+              <Users className="h-3 w-3 text-sky-500" />
+              <span>
+                {(task.groupConfig.roundMode ?? 'parallel_burst') === 'parallel_burst'
+                  ? t.botFleet.group.roundModeParallel
+                  : t.botFleet.group.roundModeRolling}
+              </span>
+            </button>
+
+            <select
+              value={task.groupConfig.banterMode ?? 'smart_pick'}
+              onChange={(e) => {
+                const val = e.target.value as 'all_chime_in' | 'smart_pick' | 'off';
+                void api.updateTask(task.id, {
+                  groupConfig: { ...task.groupConfig!, banterMode: val }
+                });
+              }}
+              title={t.botFleet.group.banterModeLabel}
+              className="rounded-lg border border-slate-200/90 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-slate-700 shadow-2xs outline-none transition hover:border-violet-300"
+            >
+              <option value="smart_pick">💬 {t.botFleet.group.banterModeSmart}</option>
+              <option value="all_chime_in">💬 {t.botFleet.group.banterModeAll}</option>
+              <option value="off">{t.botFleet.group.banterModeOff}</option>
+            </select>
+
+            {(task.groupConfig.banterMode ?? 'smart_pick') !== 'off' && (
+              <select
+                value={task.groupConfig.depthMode ?? 'natural'}
+                onChange={(e) => {
+                  const val = e.target.value as 'concise' | 'natural' | 'deep';
+                  void api.updateTask(task.id, {
+                    groupConfig: { ...task.groupConfig!, depthMode: val }
+                  });
+                }}
+                title={t.botFleet.group.depthModeLabel}
+                className="rounded-lg border border-slate-200/90 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-slate-700 shadow-2xs outline-none transition hover:border-sky-300"
+              >
+                <option value="concise">{t.botFleet.group.depthModeConcise}</option>
+                <option value="natural">{t.botFleet.group.depthModeNatural}</option>
+                <option value="deep">{t.botFleet.group.depthModeDeep}</option>
+              </select>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Workspace Multi-Agent Tab Bar (when coordinator + workers share this topic) */}
       {rootTopic && childSubTopics.length > 0 && (
         <div className="flex items-center gap-1.5 overflow-x-auto border-b border-slate-200/75 bg-slate-50/80 px-3.5 py-1.5 text-[11px]">
@@ -858,12 +1145,16 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
               <SessionConversationPane
                 task={primaryTask}
                 variant="full"
-                showHandoverExternal={showHandover}
+                showHandoverExternal={isAgentGroup ? false : showHandover}
                 onCloseHandoverExternal={() => setShowHandover(false)}
-                onForkToSubTopic={(nodeId) => {
-                  setForkFromNodeId(nodeId);
-                  setSubTopicModalOpen(true);
-                }}
+                onForkToSubTopic={
+                  isAgentGroup
+                    ? undefined
+                    : (nodeId) => {
+                        setForkFromNodeId(nodeId);
+                        setSubTopicModalOpen(true);
+                      }
+                }
               />
             </motion.div>
 

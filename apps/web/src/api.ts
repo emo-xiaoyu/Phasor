@@ -37,6 +37,8 @@ import type {
   AdoptArenaWinnerInput,
   AdoptArenaWinnerResponse,
   AgentDetection,
+  AgentGroupEligibility,
+  AgentGroupPresence,
   AgentId,
   AgentInstallJob,
   AgentLoginMode,
@@ -50,6 +52,7 @@ import type {
   BotActionKind,
   BotChatInput,
   BotGroup,
+  BotGroupPresence,
   BotInboxItem,
   BotJob,
   BotMemoryItem,
@@ -130,6 +133,8 @@ import type {
   RuntimeTargetListResponse,
   SandboxDesktopStatus,
   ScaffoldPluginInput,
+  SpawnAgentGroupWorktreeInput,
+  SpawnBotGroupWorktreeInput,
   SpecialistPreset,
   StartRunInput,
   SystemDiagnostics,
@@ -139,6 +144,8 @@ import type {
   TerminalHostStatus,
   TestProviderInput,
   TestProviderResult,
+  ToggleBotMessageReactionInput,
+  ToggleTaskNodeReactionInput,
   UpdateBotGroupInput,
   UpdateBotProfileInput,
   UpdatePluginStateInput,
@@ -602,6 +609,33 @@ export const api = {
   listRuns: (taskId: string) => request<Run[]>(`/api/tasks/${taskId}/runs`),
   startRun: (taskId: string, input: StartRunInput) =>
     request<Run>(`/api/tasks/${taskId}/runs`, { method: 'POST', body: JSON.stringify(input) }),
+  getAgentGroupPresence: (taskId: string) =>
+    request<AgentGroupPresence>(`/api/tasks/${encodeURIComponent(taskId)}/group/presence`),
+  stopAgentGroupRound: (taskId: string) =>
+    request<{ ok: boolean }>(`/api/tasks/${encodeURIComponent(taskId)}/group/stop`, {
+      method: 'POST'
+    }),
+  continueAgentGroupRound: (taskId: string, prompt?: string) =>
+    request<Run>(`/api/tasks/${encodeURIComponent(taskId)}/group/continue`, {
+      method: 'POST',
+      body: JSON.stringify(prompt ? { prompt } : {})
+    }),
+  spawnAgentGroupWorktree: (taskId: string, input: SpawnAgentGroupWorktreeInput) =>
+    request<{ worker: Task; run: Run | null }>(
+      `/api/tasks/${encodeURIComponent(taskId)}/group/spawn-worktree`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input)
+      }
+    ),
+  toggleTaskNodeReaction: (taskId: string, nodeId: string, input: ToggleTaskNodeReactionInput) =>
+    request<Task>(
+      `/api/tasks/${encodeURIComponent(taskId)}/nodes/${encodeURIComponent(nodeId)}/react`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input)
+      }
+    ),
   cancelRun: (runId: string) =>
     request<{ ok: boolean; run?: Run | null }>(`/api/runs/${runId}/cancel`, { method: 'POST' }),
   retryDelegationRun: (runId: string) =>
@@ -654,6 +688,10 @@ export const api = {
   listAgentSlashCommands: (agentId: AgentId, taskId?: string) =>
     request<{ agentId: AgentId; commands: AgentSlashCommand[] }>(
       `/api/agents/${encodeURIComponent(agentId)}/commands${taskId ? `?taskId=${encodeURIComponent(taskId)}` : ''}`
+    ),
+  listAgentGroupEligibility: (refresh = false) =>
+    request<AgentGroupEligibility[]>(
+      `/api/agents/group-eligibility${refresh ? '?refresh=1' : ''}`
     ),
   executeSlashCommand: (taskId: string, input: ExecuteSlashCommandInput) =>
     request<ExecuteSlashCommandResult>(`/api/tasks/${taskId}/slash`, {
@@ -1239,6 +1277,56 @@ export const api = {
     }),
   deleteBotGroup: (id: string) =>
     request<{ ok: boolean }>(`/api/bot/groups/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getBotGroupPresence: (groupId: string) =>
+    request<BotGroupPresence>(`/api/bot/groups/${encodeURIComponent(groupId)}/presence`),
+  removeQueuedBotGroupMessage: (groupId: string, queueId: string) =>
+    request<{ ok: boolean }>(
+      `/api/bot/groups/${encodeURIComponent(groupId)}/queue/${encodeURIComponent(queueId)}`,
+      { method: 'DELETE' }
+    ),
+  continueBotGroupDiscussion: (groupId: string, prompt?: string) =>
+    request<BotMessage[]>(`/api/bot/groups/${encodeURIComponent(groupId)}/continue`, {
+      method: 'POST',
+      body: JSON.stringify(prompt ? { prompt } : {})
+    }),
+  readBotGroupMemory: (groupId: string) =>
+    request<{ groupId: string; content: string }>(
+      `/api/bot/groups/${encodeURIComponent(groupId)}/memory`
+    ),
+  writeBotGroupMemory: (groupId: string, content: string) =>
+    request<{ groupId: string; content: string }>(
+      `/api/bot/groups/${encodeURIComponent(groupId)}/memory`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ content })
+      }
+    ),
+  pinBotGroupDecision: (
+    groupId: string,
+    input: { content: string; sourceMessageId?: string | null; authorName?: string | null }
+  ) =>
+    request<BotGroup>(`/api/bot/groups/${encodeURIComponent(groupId)}/pins`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  unpinBotGroupDecision: (groupId: string, pinId: string) =>
+    request<BotGroup>(
+      `/api/bot/groups/${encodeURIComponent(groupId)}/pins/${encodeURIComponent(pinId)}`,
+      { method: 'DELETE' }
+    ),
+  spawnBotGroupWorktree: (groupId: string, input: SpawnBotGroupWorktreeInput) =>
+    request<{ task: Task; run: Run; message: BotMessage }>(
+      `/api/bot/groups/${encodeURIComponent(groupId)}/spawn-worktree`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input)
+      }
+    ),
+  toggleBotMessageReaction: (messageId: string, input: ToggleBotMessageReactionInput) =>
+    request<BotMessage>(`/api/bot/messages/${encodeURIComponent(messageId)}/react`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
   uploadAttachment: (input: { name: string; mimeType: string; dataBase64: string }) =>
     request<{
       id: string;

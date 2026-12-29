@@ -2,6 +2,13 @@ import { Check, Copy, ExternalLink, Loader2 } from 'lucide-react';
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { buildRawMediaUrl } from '../api';
 import { useI18n } from '../i18n';
+import {
+  type CompiledMentionMatcher,
+  compileAgentMentionMatcher,
+  matchExactInlineAgentMention,
+  renderAgentMentionChip,
+  renderTextWithAgentMentionIcons
+} from '../lib/agent-mention-render';
 import { isLikelyCodeFileRef, parseFileReference } from '../lib/file-ref';
 import { isGfmHtmlBlockStart, sanitizeGfmHtmlSnippet } from '../lib/markdown-html';
 import {
@@ -12,7 +19,11 @@ import {
 } from '../lib/previewUtils';
 import { useHighlightedCode } from '../lib/syntaxHighlight';
 import { usePhasorStore } from '../store';
+import { LatentMatrixLoader, LatentRevealShock } from './LatentMatrixLoader';
 
+const LazyCsvTablePreview = lazy(() =>
+  import('./RichMediaBlocks').then((m) => ({ default: m.CsvTablePreview }))
+);
 const LazyHtmlWidgetPreviewBlock = lazy(() =>
   import('./RichMediaBlocks').then((m) => ({ default: m.HtmlWidgetPreviewBlock }))
 );
@@ -119,6 +130,8 @@ interface InlineRenderCtx {
   workspaceFiles?: string[];
   mediaCacheVersion?: string;
   isZh?: boolean;
+  mentionMatcher?: CompiledMentionMatcher | null;
+  onClickMention?: (handle: string) => void;
 }
 
 function renderInlineSegment(
@@ -126,7 +139,7 @@ function renderInlineSegment(
   ctx: InlineRenderCtx,
   keyPrefix = 'seg'
 ): React.ReactNode[] {
-  const { onOpenFile, taskId, isZh = true } = ctx;
+  const { onOpenFile, taskId, isZh = true, mentionMatcher, onClickMention } = ctx;
   const tokens: React.ReactNode[] = [];
   const pattern =
     /(`[^`]+`|\*\*[^*]+\*\*|(?<!\*)\*(?!\s)[^*\n]+?(?<!\s)\*(?!\*)|!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|(?<![\\$\w])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d))/g;
@@ -135,10 +148,25 @@ function renderInlineSegment(
   let key = 0;
   let lastFileBasePath: string | null = null;
 
+  const pushPlainText = (plain: string) => {
+    if (!plain) return;
+    if (!mentionMatcher) {
+      tokens.push(plain);
+      return;
+    }
+    const parts = renderTextWithAgentMentionIcons(
+      plain,
+      mentionMatcher,
+      `${keyPrefix}-p-${key++}`,
+      onClickMention
+    );
+    tokens.push(...parts);
+  };
+
   const pushPlainTextWithLineRefs = (plain: string) => {
     if (!plain) return;
     if (!onOpenFile || !lastFileBasePath) {
-      tokens.push(plain);
+      pushPlainText(plain);
       return;
     }
     const lineRefRe = /#L(\d+)(?:-L?(\d+))?/g;
@@ -146,7 +174,7 @@ function renderInlineSegment(
     for (const lm of plain.matchAll(lineRefRe)) {
       const lmIdx = lm.index ?? 0;
       if (lmIdx > cursor) {
-        tokens.push(plain.slice(cursor, lmIdx));
+        pushPlainText(plain.slice(cursor, lmIdx));
       }
       const lineTok = lm[0];
       const targetHref = `${lastFileBasePath}${lineTok}`;
@@ -164,7 +192,7 @@ function renderInlineSegment(
       cursor = lmIdx + lineTok.length;
     }
     if (cursor < plain.length) {
-      tokens.push(plain.slice(cursor));
+      pushPlainText(plain.slice(cursor));
     }
   };
 
@@ -176,7 +204,12 @@ function renderInlineSegment(
     const token = match[0];
     if (token.startsWith('`') && token.endsWith('`')) {
       const inner = token.slice(1, -1);
-      if (onOpenFile && /^#L\d+(?:-L?\d+)?$/i.test(inner) && lastFileBasePath) {
+      const exactMention = matchExactInlineAgentMention(inner, mentionMatcher);
+      if (exactMention) {
+        tokens.push(
+          renderAgentMentionChip(exactMention, `${keyPrefix}-cm-${key++}`, onClickMention)
+        );
+      } else if (onOpenFile && /^#L\d+(?:-L?\d+)?$/i.test(inner) && lastFileBasePath) {
         const targetHref = `${lastFileBasePath}${inner}`;
         tokens.push(
           <button
@@ -214,9 +247,17 @@ function renderInlineSegment(
         );
       }
     } else if (token.startsWith('**') && token.endsWith('**')) {
+      const innerBold = token.slice(2, -2);
       tokens.push(
         <strong key={`${keyPrefix}-${key++}`} className="font-semibold text-slate-900">
-          {token.slice(2, -2)}
+          {mentionMatcher
+            ? renderTextWithAgentMentionIcons(
+                innerBold,
+                mentionMatcher,
+                `${keyPrefix}-b-${key++}`,
+                onClickMention
+              )
+            : innerBold}
         </strong>
       );
     } else if (token.startsWith('*') && token.endsWith('*') && token.length >= 3) {
@@ -227,11 +268,13 @@ function renderInlineSegment(
       );
     } else if (token.startsWith('![') && match[2] !== undefined && match[3] !== undefined) {
       const alt = match[2];
-      const rawHref = match[3];
-      const isRemoteOrData = /^(https?:\/\/|data:|blob:)/i.test(rawHref.trim());
+      const rawHref = match[3].trim();
+      const isRemoteOrData = /^(https?:\/\/|data:|blob:)/i.test(rawHref);
+      const normalizedHref = isRemoteOrData ? rawHref : rawHref.replace(/\\/g, '/');
       const resolvedHref = isRemoteOrData
-        ? rawHref
-        : parseFileReference(rawHref, { workspaceFiles: ctx.workspaceFiles }).path || rawHref;
+        ? normalizedHref
+        : parseFileReference(normalizedHref, { workspaceFiles: ctx.workspaceFiles }).path ||
+          normalizedHref;
       const mediaSrc = buildRawMediaUrl(resolvedHref, taskId, ctx.mediaCacheVersion);
       const mediaKind = classifyMediaUrlKind(resolvedHref);
       if (mediaKind === 'video') {
@@ -256,7 +299,16 @@ function renderInlineSegment(
         );
       } else if (isInlineDocumentKind(mediaKind)) {
         tokens.push(
-          <Suspense key={`${keyPrefix}-doc-${key++}`} fallback={null}>
+          <Suspense
+            key={`${keyPrefix}-doc-${key++}`}
+            fallback={
+              mediaKind === 'excel' || mediaKind === 'csv' ? (
+                <LatentMatrixLoader kind="excel" framed isZh={isZh} heightClass="h-[190px]" />
+              ) : mediaKind === 'html' ? (
+                <LatentMatrixLoader kind="html" framed isZh={isZh} heightClass="h-[200px]" />
+              ) : null
+            }
+          >
             <LazyInlineDocumentPreviewCard
               src={mediaSrc}
               kind={mediaKind}
@@ -269,7 +321,10 @@ function renderInlineSegment(
         );
       } else {
         tokens.push(
-          <Suspense key={`${keyPrefix}-img-${key++}`} fallback={null}>
+          <Suspense
+            key={`${keyPrefix}-img-${key++}`}
+            fallback={<LatentMatrixLoader kind="image" framed isZh={isZh} heightClass="h-[200px]" />}
+          >
             <LazyInlineImageCard
               src={mediaSrc}
               alt={alt}
@@ -712,6 +767,20 @@ export function MarkdownView({
   const workspaceFiles = usePhasorStore((s) =>
     resolvedTaskId ? s.filesByTask[resolvedTaskId] : undefined
   );
+  const groupMembers = usePhasorStore((s) => {
+    if (!resolvedTaskId) return null;
+    const tk = s.tasks.find((item) => item.id === resolvedTaskId);
+    return tk?.groupConfig?.enabled ? tk.groupConfig.members : null;
+  });
+  const insertTextIntoComposer = usePhasorStore((s) => s.insertTextIntoComposer);
+  const mentionMatcher = useMemo(() => compileAgentMentionMatcher(groupMembers), [groupMembers]);
+  const handleMentionClick = useMemo(
+    () =>
+      resolvedTaskId
+        ? (handle: string) => insertTextIntoComposer(resolvedTaskId, `@${handle} `)
+        : undefined,
+    [resolvedTaskId, insertTextIntoComposer]
+  );
   const mediaCacheVersion = usePhasorStore((s) => {
     if (!resolvedTaskId) return '';
     const runs = s.runsByTask[resolvedTaskId];
@@ -729,15 +798,32 @@ export function MarkdownView({
       taskId: resolvedTaskId,
       workspaceFiles,
       mediaCacheVersion,
-      isZh
+      isZh,
+      mentionMatcher,
+      onClickMention: handleMentionClick
     }),
-    [onOpenFile, resolvedTaskId, workspaceFiles, mediaCacheVersion, isZh]
+    [
+      onOpenFile,
+      resolvedTaskId,
+      workspaceFiles,
+      mediaCacheVersion,
+      isZh,
+      mentionMatcher,
+      handleMentionClick
+    ]
   );
 
   const sanitizedContent = useMemo(
     () =>
       content
         .replace(/<phasor_delegation_plan>[\s\S]*?(?:<\/phasor_delegation_plan>|$)/gi, '')
+        .replace(/<phasor-floor\b[^>]*(?:\/>|>[\s\S]*?<\/phasor-floor>)/gi, '')
+        .replace(/<phasor-(?:react|silent|floor)[^>]*$/i, '')
+        .replace(/\uE200[\s\S]*?\uE201/g, '')
+        .replace(/\uE200cite[^\r\n]*/gi, '')
+        .replace(/[\uE200-\uE20F]/g, '')
+        .replace(/(?:^|\n)\s*::(?:browser|computer|cua)-[a-z0-9_-]+\{[^\r\n]*\}\s*(?=\n|$)/gi, '\n')
+        .replace(/::(?:browser|computer|cua)-[a-z0-9_-]+\{[^\r\n]*\}/gi, '')
         .trimEnd(),
     [content]
   );
@@ -852,10 +938,20 @@ export function MarkdownView({
             </Suspense>
           );
         }
-        if (lowerLang === 'svg') {
+        if (
+          lowerLang === 'svg' ||
+          (lowerLang === 'xml' && /^\s*(?:<\?xml[\s\S]*?\?>\s*)?<svg[\s>]/i.test(seg.body))
+        ) {
           return (
-            <Suspense key={idx} fallback={null}>
-              <LazySvgPreviewBlock code={seg.body} isZh={isZh} />
+            <Suspense
+              key={idx}
+              fallback={<LatentMatrixLoader kind="svg" framed isZh={isZh} heightClass="h-[190px]" />}
+            >
+              <LazySvgPreviewBlock
+                code={seg.body}
+                isStreaming={Boolean(seg.unclosed)}
+                isZh={isZh}
+              />
             </Suspense>
           );
         }
@@ -869,12 +965,7 @@ export function MarkdownView({
           return (
             <Suspense
               key={idx}
-              fallback={
-                <div className="my-2 flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-3 text-xs text-slate-400">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>{isZh ? '正在加载交互预览…' : 'Loading preview…'}</span>
-                </div>
-              }
+              fallback={<LatentMatrixLoader kind="html" framed isZh={isZh} heightClass="h-[200px]" />}
             >
               <LazyHtmlWidgetPreviewBlock
                 code={seg.body}
@@ -894,12 +985,7 @@ export function MarkdownView({
           return (
             <Suspense
               key={idx}
-              fallback={
-                <div className="my-2 flex items-center gap-2 rounded-2xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-4 text-xs text-slate-400">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>{isZh ? '正在加载组件预览…' : 'Loading component preview…'}</span>
-                </div>
-              }
+              fallback={<LatentMatrixLoader kind="html" framed isZh={isZh} heightClass="h-[200px]" />}
             >
               <LazyJsxWidgetPreview
                 code={seg.body}
@@ -930,13 +1016,51 @@ export function MarkdownView({
             </div>
           );
         }
-        if (lowerLang === 'html') {
+        if (lowerLang === 'csv' || lowerLang === 'tsv') {
+          if (seg.unclosed) {
+            return (
+              <LatentMatrixLoader
+                key={idx}
+                kind="excel"
+                framed
+                isZh={isZh}
+                heightClass="h-[190px]"
+              />
+            );
+          }
           return (
-            <Suspense key={idx} fallback={<CodeBlock lang="html" code={seg.body} />}>
+            <Suspense
+              key={idx}
+              fallback={<LatentMatrixLoader kind="excel" framed isZh={isZh} heightClass="h-[190px]" />}
+            >
+              <div className="phasor-latent-reveal relative my-2 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
+                <LazyCsvTablePreview
+                  content={seg.body}
+                  filePath={lowerLang === 'tsv' ? 'table.tsv' : 'table.csv'}
+                  isZh={isZh}
+                />
+                <LatentRevealShock kind="excel" />
+              </div>
+            </Suspense>
+          );
+        }
+        if (lowerLang === 'html') {
+          const autoPreview = shouldAutoPreviewHtmlBlock(seg.body);
+          return (
+            <Suspense
+              key={idx}
+              fallback={
+                autoPreview ? (
+                  <LatentMatrixLoader kind="html" framed isZh={isZh} heightClass="h-[200px]" />
+                ) : (
+                  <CodeBlock lang="html" code={seg.body} />
+                )
+              }
+            >
               <LazyHtmlWidgetPreviewBlock
                 code={seg.body}
                 lang="html"
-                defaultPreview={shouldAutoPreviewHtmlBlock(seg.body)}
+                defaultPreview={autoPreview}
                 isStreaming={Boolean(seg.unclosed)}
                 isZh={isZh}
               />

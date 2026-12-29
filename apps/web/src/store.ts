@@ -1,6 +1,9 @@
 import {
   type AccountBalanceInfo,
   type AgentDetection,
+  type AgentGroupConfig,
+  type AgentGroupEligibility,
+  type AgentGroupPresence,
   type AgentId,
   type AgentInstallJob,
   type AgentLoginMode,
@@ -29,6 +32,7 @@ import {
   type DanmakuSkin,
   type DiffResponse,
   type EventNode,
+  type GroupReplyQuote,
   type MergeSubTopicBackInput,
   type PhasorSettings,
   type QuotaProfile,
@@ -36,6 +40,8 @@ import {
   type Run,
   type RuntimeTargetConnectionState,
   type RuntimeTargetEntry,
+  type SpawnAgentGroupWorktreeInput,
+  type SpawnBotGroupWorktreeInput,
   type SpecialistPreset,
   type Task,
   type UpdateBotGroupInput,
@@ -306,19 +312,92 @@ export function playPhasorChime(
   }
 }
 
+const DESKTOP_NOTIFICATION_COOLDOWN_MS = 12_000;
+const URGENT_NOTIFICATION_COOLDOWN_MS = 4_000;
+const SOUND_CHIME_COOLDOWN_MS = 4_000;
+const BOT_ALERT_TOAST_COOLDOWN_MS = 15_000;
+
+let lastDesktopNotificationAtMs = 0;
+let lastChimeAtMs = 0;
+let lastBotAlertToastAtMs = 0;
+
+function isAppWindowFocused(): boolean {
+  if (typeof document === 'undefined') return false;
+  if (document.visibilityState !== 'visible') return false;
+  return typeof document.hasFocus === 'function' ? document.hasFocus() : true;
+}
+
+export function shouldTriggerDesktopNotification(opts: {
+  kind: DanmakuItem['kind'];
+  isWindowFocused: boolean;
+  isViewingSameTask?: boolean;
+  urgent?: boolean;
+  nowMs?: number;
+  lastDesktopNotifAtMs?: number;
+}): boolean {
+  const now = opts.nowMs ?? Date.now();
+  const lastAt = opts.lastDesktopNotifAtMs ?? lastDesktopNotificationAtMs;
+
+  // Routine completion / info notices never pop OS bottom-right toasts while Phasor is actively focused
+  if (!opts.urgent && opts.isWindowFocused) {
+    return false;
+  }
+  // Even urgent notices skip OS toast if the user is literally staring at that exact task in the foreground
+  if (opts.urgent && opts.isWindowFocused && opts.isViewingSameTask) {
+    return false;
+  }
+  const cooldown = opts.urgent ? URGENT_NOTIFICATION_COOLDOWN_MS : DESKTOP_NOTIFICATION_COOLDOWN_MS;
+  return now - lastAt >= cooldown;
+}
+
+export function shouldTriggerInAppRunToast(opts: {
+  run: Pick<Run, 'taskId' | 'status' | 'groupMemberId'>;
+  selectedTaskId: string | null;
+  isWindowFocused: boolean;
+}): boolean {
+  // Never spam per-member completion notifications inside a multi-agent group chat
+  if (opts.run.groupMemberId && opts.run.status === 'completed') {
+    return false;
+  }
+  // When watching the active chat in the foreground, routine completion needs no extra toast
+  if (
+    opts.run.status === 'completed' &&
+    opts.isWindowFocused &&
+    opts.run.taskId === opts.selectedTaskId
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function maybeNotifyUser(
   title: string,
   body: string,
   gen: PhasorSettings['general'],
   notif?: PhasorSettings['notifications'],
-  kind: DanmakuItem['kind'] = 'info'
+  kind: DanmakuItem['kind'] = 'info',
+  opts?: { urgent?: boolean; isViewingSameTask?: boolean }
 ): void {
+  const now = Date.now();
+  const isWindowFocused = isAppWindowFocused();
   const soundOn = notif?.soundEnabled ?? gen.soundEffects;
   const desktopOn = notif?.desktopEnabled ?? gen.desktopNotifications;
-  if (soundOn) {
+  if (soundOn && now - lastChimeAtMs >= SOUND_CHIME_COOLDOWN_MS) {
+    lastChimeAtMs = now;
     playPhasorChime(notif?.chimePreset ?? 'crystal', kind);
   }
-  if (desktopOn) {
+  if (
+    desktopOn &&
+    shouldTriggerDesktopNotification({
+      kind,
+      isWindowFocused,
+      isViewingSameTask: opts?.isViewingSameTask,
+      urgent: opts?.urgent,
+      nowMs: now,
+      lastDesktopNotifAtMs: lastDesktopNotificationAtMs
+    })
+  ) {
+    lastDesktopNotificationAtMs = now;
     if (window.phasorDesktop?.showNotification) {
       void window.phasorDesktop.showNotification(title, body);
     } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
@@ -355,8 +434,18 @@ const CANVAS_DEFAULT_ACCENTS: CanvasAccent[] = ['slate', 'slate', 'violet', 'sag
 const inFlightHydrations = new Set<string>();
 const inFlightFileFetches = new Map<string, Promise<string[]>>();
 const TASK_PAYLOAD_LRU_LIMIT = 6;
-const openedAuthUrls = new Set<string>();
+const openedLoginSessionIds = new Set<string>();
 const taskWsVersion = new Map<string, number>();
+
+export function shouldAutoOpenLoginBrowser(
+  session: Pick<AgentLoginSession, 'id' | 'authUrl' | 'browserOpenedByCli'>,
+  alreadyOpenedIds: Set<string> = openedLoginSessionIds
+): boolean {
+  if (!session.authUrl) return false;
+  if (session.browserOpenedByCli) return false;
+  if (alreadyOpenedIds.has(session.id)) return false;
+  return true;
+}
 
 function bumpTaskWsVersion(taskId: string): void {
   taskWsVersion.set(taskId, (taskWsVersion.get(taskId) ?? 0) + 1);
@@ -872,6 +961,10 @@ interface PhasorUiState {
   showQuotaModal: boolean;
   showCreateModal: boolean;
   createModalDefaultRepo: string | null;
+  showAgentGroupLobby: boolean;
+  agentGroupLobbyDefaultRepo: string | null;
+  agentGroupEligibility: AgentGroupEligibility[];
+  loadingGroupEligibility: boolean;
   pendingDeleteTaskId: string | null;
   showSettingsModal: boolean;
   settingsTab: SettingsTab;
@@ -893,6 +986,8 @@ interface PhasorUiState {
   resourceSnapshot: ResourceSnapshot | null;
   inspectorWidth: number;
   inspectorMaximized: boolean;
+  agentGroupPresences: Record<string, AgentGroupPresence>;
+  pendingReplyQuoteByTask: Record<string, GroupReplyQuote | null>;
 
   botState: BotStateSnapshot;
   showBotDock: boolean;
@@ -920,6 +1015,19 @@ interface PhasorUiState {
   setViewMode: (mode: MainViewMode) => void;
   setSidebarTab: (tab: SidebarTab) => void;
   createQuickSession: (repoPath?: string) => Promise<Task>;
+  createAgentGroupSession: (input: {
+    title: string;
+    repoPath: string;
+    groupConfig: AgentGroupConfig;
+  }) => Promise<Task>;
+  setPendingReplyQuote: (taskId: string, quote: GroupReplyQuote | null) => void;
+  continueAgentGroupRound: (taskId: string, prompt?: string) => Promise<void>;
+  stopAgentGroupRound: (taskId: string) => Promise<void>;
+  spawnAgentGroupWorktree: (
+    taskId: string,
+    input: SpawnAgentGroupWorktreeInput
+  ) => Promise<{ worker: Task; run: Run | null }>;
+  toggleTaskNodeReaction: (taskId: string, nodeId: string, emoji: string) => Promise<void>;
   promoteSessionToTask: (taskId: string) => Promise<void>;
   createSubTopic: (parentId: string, input?: Partial<CreateSubTopicInput>) => Promise<Task>;
   mergeSubTopicToParent: (
@@ -950,6 +1058,9 @@ interface PhasorUiState {
   openTaskReviewInInspector: (taskId: string) => Promise<void>;
   setShowQuotaModal: (open: boolean) => void;
   setShowCreateModal: (open: boolean, defaultRepoPath?: string | null) => void;
+  openAgentGroupLobby: (defaultRepoPath?: string | null) => void;
+  closeAgentGroupLobby: () => void;
+  refreshAgentGroupEligibility: (refresh?: boolean) => Promise<void>;
   requestDeleteTask: (taskId: string) => void;
   closeDeleteTaskDialog: () => void;
   openSettings: (tab?: SettingsTab) => void;
@@ -1092,6 +1203,18 @@ interface PhasorUiState {
   createBotGroup: (input: CreateBotGroupInput) => Promise<BotGroup>;
   updateBotGroup: (id: string, patch: UpdateBotGroupInput) => Promise<BotGroup>;
   deleteBotGroup: (id: string) => Promise<void>;
+  continueBotGroupDiscussion: (groupId: string, prompt?: string) => Promise<void>;
+  removeQueuedBotGroupMessage: (groupId: string, queueId: string) => Promise<void>;
+  pinBotGroupDecision: (
+    groupId: string,
+    input: { content: string; sourceMessageId?: string | null; authorName?: string | null }
+  ) => Promise<void>;
+  unpinBotGroupDecision: (groupId: string, pinId: string) => Promise<void>;
+  spawnBotGroupWorktree: (
+    groupId: string,
+    input: SpawnBotGroupWorktreeInput
+  ) => Promise<{ task: Task; run: Run }>;
+  toggleBotMessageReaction: (messageId: string, emoji: string) => Promise<void>;
   executeBotAction: (input: {
     messageId?: string;
     actionId?: string;
@@ -1229,6 +1352,10 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   showQuotaModal: false,
   showCreateModal: false,
   createModalDefaultRepo: null,
+  showAgentGroupLobby: false,
+  agentGroupLobbyDefaultRepo: null,
+  agentGroupEligibility: [],
+  loadingGroupEligibility: false,
   pendingDeleteTaskId: null,
   showSettingsModal: false,
   settingsTab: 'agents',
@@ -1238,6 +1365,8 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   authModalState: null,
   previewFile: null,
   pickedBrowserElementsByTask: {},
+  agentGroupPresences: {},
+  pendingReplyQuoteByTask: {},
   browserControlByTask: {},
   browserActivityByTask: {},
   browserTimelineByTask: {},
@@ -1313,11 +1442,13 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     set({ locale });
   },
   setConnected: (connected) => set({ connected }),
-  setViewMode: (viewMode) => set({ viewMode }),
+  setViewMode: (viewMode) => set({ viewMode, showAgentGroupLobby: false }),
   setSidebarTab: (sidebarTab) =>
     set((_state) => ({
       sidebarTab,
-      ...(sidebarTab === 'bot' ? { viewMode: 'chat' as const, showBotDock: false } : {})
+      ...(sidebarTab === 'bot'
+        ? { viewMode: 'chat' as const, showBotDock: false, showAgentGroupLobby: false }
+        : {})
     })),
   async createQuickSession(repoPathOverride) {
     const state = get();
@@ -1354,6 +1485,61 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     await get().selectTask(created.id);
     set({ sidebarTab: 'sessions', viewMode: 'chat' });
     return created;
+  },
+  async createAgentGroupSession(input) {
+    const state = get();
+    const lead = input.groupConfig.members[0];
+    const resolved = resolveAgentSelectionDefaults(
+      lead.agentId,
+      state.settings,
+      state.agents,
+      state.quotas
+    );
+    const created = await api.createTask({
+      title: input.title.trim(),
+      description: input.groupConfig.systemPrompt || '',
+      repoPath: input.repoPath.trim(),
+      useWorktree: false,
+      worktreeMode: 'shared_parent',
+      kind: 'session',
+      activeAgentId: lead.agentId,
+      activeProfileId: lead.profileId ?? resolved.profileId,
+      activeModel: lead.model ?? resolved.model,
+      executionMode: state.settings.permissions.defaultExecutionMode ?? 'full-auto',
+      reasoningEffort: lead.reasoningEffort ?? resolved.reasoningEffort,
+      previewUrl: null,
+      groupConfig: input.groupConfig
+    });
+    await get().selectTask(created.id);
+    set({ sidebarTab: 'sessions', viewMode: 'chat' });
+    return created;
+  },
+  setPendingReplyQuote(taskId, quote) {
+    set((state) => ({
+      pendingReplyQuoteByTask: {
+        ...state.pendingReplyQuoteByTask,
+        [taskId]: quote
+      }
+    }));
+  },
+  async continueAgentGroupRound(taskId, prompt) {
+    await api.continueAgentGroupRound(taskId, prompt);
+  },
+  async stopAgentGroupRound(taskId) {
+    await api.stopAgentGroupRound(taskId);
+  },
+  async spawnAgentGroupWorktree(taskId, input) {
+    return api.spawnAgentGroupWorktree(taskId, input);
+  },
+  async toggleTaskNodeReaction(taskId, nodeId, emoji) {
+    const updated = await api.toggleTaskNodeReaction(taskId, nodeId, {
+      emoji,
+      actorId: 'user',
+      actorName: 'You'
+    });
+    set((state) => ({
+      tasks: state.tasks.map((t) => (t.id === updated.id ? { ...t, ...updated } : t))
+    }));
   },
   async promoteSessionToTask(taskId) {
     await api.updateTask(taskId, { kind: 'task' });
@@ -1537,6 +1723,36 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       showCreateModal,
       createModalDefaultRepo: showCreateModal ? (defaultRepoPath ?? null) : null
     }),
+  openAgentGroupLobby: (defaultRepoPath = null) => {
+    set((state) => ({
+      showAgentGroupLobby: true,
+      agentGroupLobbyDefaultRepo: defaultRepoPath ?? null,
+      viewMode: 'chat',
+      sidebarTab: state.sidebarTab === 'bot' ? 'sessions' : state.sidebarTab
+    }));
+    void get().refreshAgentGroupEligibility(false);
+  },
+  closeAgentGroupLobby: () =>
+    set({
+      showAgentGroupLobby: false,
+      agentGroupLobbyDefaultRepo: null
+    }),
+  async refreshAgentGroupEligibility(refresh = false) {
+    set({ loadingGroupEligibility: true });
+    try {
+      const list = await api.listAgentGroupEligibility(refresh);
+      set({ agentGroupEligibility: list });
+      if (refresh) {
+        const agents = await api.getAgents(false);
+        const quotas = await api.listQuotas();
+        set({ agents, quotas });
+      }
+    } catch {
+      // Keep existing eligibility snapshot if daemon request fails transiently
+    } finally {
+      set({ loadingGroupEligibility: false });
+    }
+  },
   requestDeleteTask: (taskId) => set({ pendingDeleteTaskId: taskId }),
   closeDeleteTaskDialog: () => set({ pendingDeleteTaskId: null }),
   openSettings: (tab) => {
@@ -1624,12 +1840,9 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       labelHint: input.labelHint
     });
     set({ activeLoginSession: session });
-    if (session.authUrl) {
-      const key = `${session.id}:${session.authUrl}`;
-      if (!openedAuthUrls.has(key)) {
-        openedAuthUrls.add(key);
-        void openExternalBrowserUrl(session.authUrl);
-      }
+    if (shouldAutoOpenLoginBrowser(session, openedLoginSessionIds) && session.authUrl) {
+      openedLoginSessionIds.add(session.id);
+      void openExternalBrowserUrl(session.authUrl);
     }
     return session;
   },
@@ -1951,12 +2164,14 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     const quotas = await api.listQuotas();
     set({ agents, quotas });
     void get().refreshProviderBalances(true);
+    void get().refreshAgentGroupEligibility(false);
   },
 
   async selectTask(taskId) {
     const isSwitchingTask = taskId !== get().selectedTaskId;
     set({
       selectedTaskId: taskId,
+      showAgentGroupLobby: false,
       highlightedNodeId: null,
       ...(isSwitchingTask
         ? {
@@ -2212,12 +2427,26 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     }
     if (evt.event === 'browser.origin_approval_requested') {
       const req = evt.payload;
-      set((state) => ({
-        browserOriginApprovals: [
-          ...state.browserOriginApprovals.filter((item) => item.requestId !== req.requestId),
-          req
-        ]
-      }));
+      set((state) => {
+        const matchesActiveTask =
+          !state.selectedTaskId || req.taskId === state.selectedTaskId || req.taskId === 'global';
+        const nextPanels: InspectorTab[] = state.inspectorPanels.includes('preview')
+          ? state.inspectorPanels
+          : [...state.inspectorPanels, 'preview'];
+        return {
+          browserOriginApprovals: [
+            ...state.browserOriginApprovals.filter((item) => item.requestId !== req.requestId),
+            req
+          ],
+          ...(matchesActiveTask
+            ? {
+                showInspector: true,
+                inspectorTab: 'preview' as const,
+                inspectorPanels: nextPanels
+              }
+            : {})
+        };
+      });
       return;
     }
     if (evt.event === 'browser.origin_approval_resolved') {
@@ -2326,10 +2555,14 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       // Downstream Canvas Pipeline triggers are executed authoritatively by Daemon's CanvasPipelineRunner.
       if (run.status === 'completed' || run.status === 'failed' || run.status === 'rate_limited') {
         const s = get().settings;
+        const isGroupMemberCompleted = Boolean(run.groupMemberId && run.status === 'completed');
+        const isViewingSameTask = run.taskId === get().selectedTaskId;
+        const isFocused = isAppWindowFocused();
         const shouldNotify =
-          (run.status === 'completed' && s.notifications.notifyOnComplete) ||
-          (run.status === 'rate_limited' && s.notifications.notifyOnRateLimit) ||
-          run.status === 'failed';
+          !isGroupMemberCompleted &&
+          ((run.status === 'completed' && s.notifications.notifyOnComplete) ||
+            (run.status === 'rate_limited' && s.notifications.notifyOnRateLimit) ||
+            run.status === 'failed');
         if (shouldNotify) {
           maybeNotifyUser(
             `Phasor · ${run.status === 'completed' ? 'Run Completed' : run.status === 'rate_limited' ? 'Quota Rate Limited' : 'Run Failed'}`,
@@ -2340,10 +2573,14 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
               ? 'milestone'
               : run.status === 'rate_limited'
                 ? 'warning'
-                : 'crit'
+                : 'crit',
+            {
+              urgent: run.status === 'rate_limited' || run.status === 'failed',
+              isViewingSameTask
+            }
           );
         }
-        if (s.voice?.ttsEngine === 'browser-tts') {
+        if (!isGroupMemberCompleted && s.voice?.ttsEngine === 'browser-tts') {
           const taskTitle = get().tasks.find((t) => t.id === run.taskId)?.title ?? '';
           if (run.status === 'completed' && s.voice.announceOnComplete) {
             speakPhasorNotice(
@@ -2363,7 +2600,12 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
         }
         if (
           s.notifications.danmakuEnabled &&
-          (s.notifications.danmakuScope === 'all' || run.taskId === get().selectedTaskId)
+          (s.notifications.danmakuScope === 'all' || isViewingSameTask) &&
+          shouldTriggerInAppRunToast({
+            run,
+            selectedTaskId: get().selectedTaskId,
+            isWindowFocused: isFocused
+          })
         ) {
           const isWitty = s.notifications.danmakuStyle === 'witty';
           const durSec =
@@ -2448,7 +2690,8 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
           req.title,
           s.general,
           s.notifications,
-          'warning'
+          'warning',
+          { urgent: true, isViewingSameTask: req.taskId === get().selectedTaskId }
         );
       }
       if (s.voice?.ttsEngine === 'browser-tts' && s.voice.announceOnApproval) {
@@ -2530,12 +2773,9 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
     } else if (evt.event === 'agent.login.updated') {
       const session = evt.payload;
       set({ activeLoginSession: session });
-      if (session.authUrl) {
-        const key = `${session.id}:${session.authUrl}`;
-        if (!openedAuthUrls.has(key)) {
-          openedAuthUrls.add(key);
-          void openExternalBrowserUrl(session.authUrl);
-        }
+      if (shouldAutoOpenLoginBrowser(session, openedLoginSessionIds) && session.authUrl) {
+        openedLoginSessionIds.add(session.id);
+        void openExternalBrowserUrl(session.authUrl);
       }
       if (session.status === 'completed') {
         void get().refreshAgents();
@@ -2558,7 +2798,12 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
       if (msg.role === 'assistant' && !msg.streaming) {
         scheduleLiveQuotaRefresh(() => get().refreshAgents());
       }
-      if (msg.role === 'alert' && get().settings.notifications.danmakuEnabled) {
+      if (
+        msg.role === 'alert' &&
+        get().settings.notifications.danmakuEnabled &&
+        Date.now() - lastBotAlertToastAtMs >= BOT_ALERT_TOAST_COOLDOWN_MS
+      ) {
+        lastBotAlertToastAtMs = Date.now();
         get().pushDanmaku({
           badge: 'Bot 巡检',
           text: msg.content.replace(/[*#`]/g, '').slice(0, 72),
@@ -2657,6 +2902,58 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
           activeBotTarget
         };
       });
+    } else if (evt.event === 'bot.group.presence') {
+      const presence = evt.payload;
+      set((state) => ({
+        botState: {
+          ...state.botState,
+          groupPresences: {
+            ...(state.botState.groupPresences ?? {}),
+            [presence.groupId]: presence
+          }
+        }
+      }));
+    } else if (evt.event === 'task.group.presence') {
+      const presence = evt.payload;
+      const prevPresence = get().agentGroupPresences[presence.taskId];
+      set((state) => ({
+        agentGroupPresences: {
+          ...state.agentGroupPresences,
+          [presence.taskId]: presence
+        }
+      }));
+      // Consolidated single notification when an entire group discussion round finishes while user is away
+      if (prevPresence && prevPresence.phase !== 'idle' && presence.phase === 'idle') {
+        const s = get().settings;
+        const isViewingSameTask = presence.taskId === get().selectedTaskId;
+        const isFocused = isAppWindowFocused();
+        const groupTask = get().tasks.find((t) => t.id === presence.taskId);
+        if (s.notifications.notifyOnComplete && !isFocused) {
+          maybeNotifyUser(
+            get().locale === 'zh' ? 'Phasor · 群聊本轮讨论完成' : 'Phasor · Group Discussion Finished',
+            groupTask?.title || (get().locale === 'zh' ? 'Agent 群聊有新回复' : 'New group replies'),
+            s.general,
+            s.notifications,
+            'milestone',
+            { urgent: false, isViewingSameTask }
+          );
+        }
+        if (
+          s.notifications.danmakuEnabled &&
+          s.notifications.danmakuScope === 'all' &&
+          !isViewingSameTask
+        ) {
+          get().pushDanmaku({
+            badge: get().locale === 'zh' ? '群聊' : 'Group',
+            text:
+              get().locale === 'zh'
+                ? `${groupTask?.title || 'Agent 群聊'} 本轮讨论已结束`
+                : `${groupTask?.title || 'Agent Group'} finished this round`,
+            kind: 'milestone',
+            taskId: presence.taskId
+          });
+        }
+      }
     } else if (evt.event === 'bot.item.updated') {
       const item = evt.payload;
       set((state) => {
@@ -2827,6 +3124,47 @@ export const usePhasorStore = create<PhasorUiState>((set, get) => ({
   async deleteBotGroup(id) {
     await api.deleteBotGroup(id);
     await get().refreshBotState();
+  },
+  async continueBotGroupDiscussion(groupId, prompt) {
+    await api.continueBotGroupDiscussion(groupId, prompt);
+  },
+  async removeQueuedBotGroupMessage(groupId, queueId) {
+    await api.removeQueuedBotGroupMessage(groupId, queueId);
+  },
+  async pinBotGroupDecision(groupId, input) {
+    const updated = await api.pinBotGroupDecision(groupId, input);
+    set((state) => ({
+      botState: {
+        ...state.botState,
+        groups: state.botState.groups.map((g) => (g.id === groupId ? updated : g))
+      }
+    }));
+  },
+  async unpinBotGroupDecision(groupId, pinId) {
+    const updated = await api.unpinBotGroupDecision(groupId, pinId);
+    set((state) => ({
+      botState: {
+        ...state.botState,
+        groups: state.botState.groups.map((g) => (g.id === groupId ? updated : g))
+      }
+    }));
+  },
+  async spawnBotGroupWorktree(groupId, input) {
+    const res = await api.spawnBotGroupWorktree(groupId, input);
+    return { task: res.task, run: res.run };
+  },
+  async toggleBotMessageReaction(messageId, emoji) {
+    const updated = await api.toggleBotMessageReaction(messageId, {
+      emoji,
+      actorId: 'user',
+      actorName: 'You'
+    });
+    set((state) => ({
+      botState: {
+        ...state.botState,
+        messages: state.botState.messages.map((m) => (m.id === updated.id ? updated : m))
+      }
+    }));
   },
   async executeBotAction(input) {
     const res = await api.executeBotAction(input);

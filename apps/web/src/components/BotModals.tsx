@@ -4,7 +4,9 @@ import type {
   BotGroupTurnPolicy,
   BotPersonaStyle,
   BotProfile,
-  CanvasAccent
+  CanvasAccent,
+  GroupBanterMode,
+  GroupRoundMode
 } from '@phasor/protocol';
 import {
   Check,
@@ -881,12 +883,14 @@ export function CreateBotGroupModal({ onClose }: { onClose: () => void }) {
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [memberIds, setMemberIds] = useState<string[]>(activeBots.slice(0, 2).map((b) => b.id));
+  const [memberIds, setMemberIds] = useState<string[]>(activeBots.slice(0, 3).map((b) => b.id));
   const [defaultReplyBotId, setDefaultReplyBotId] = useState<string>(activeBots[0]?.id ?? '');
-  const [turnPolicy, setTurnPolicy] = useState<BotGroupTurnPolicy>('coordinator');
+  const [turnPolicy, setTurnPolicy] = useState<BotGroupTurnPolicy>('roundtable');
+  const [roundMode, setRoundMode] = useState<GroupRoundMode>('parallel_burst');
+  const [banterMode, setBanterMode] = useState<GroupBanterMode>('smart_pick');
   const [boundProjectPath, setBoundProjectPath] = useState('');
   const [systemPrompt, setSystemPrompt] = useState('');
-  const [autoSynthesize, setAutoSynthesize] = useState(true);
+  const [autoSynthesize, setAutoSynthesize] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const toggleMember = (id: string) => {
@@ -910,6 +914,8 @@ export function CreateBotGroupModal({ onClose }: { onClose: () => void }) {
         memberBotIds: memberIds,
         defaultReplyBotId: defaultReplyBotId || memberIds[0],
         turnPolicy,
+        roundMode,
+        banterMode,
         maxBotHops: 2,
         boundProjectPath: boundProjectPath || null,
         systemPrompt: systemPrompt.trim(),
@@ -1058,11 +1064,70 @@ export function CreateBotGroupModal({ onClose }: { onClose: () => void }) {
                   onChange={(e) => setTurnPolicy(e.target.value as BotGroupTurnPolicy)}
                   className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-slate-900 outline-none focus:border-sky-400"
                 >
+                  <option value="roundtable">{t.botFleet.group.policyRoundtable}</option>
                   <option value="coordinator">{t.botFleet.group.policyCoordinator}</option>
                   <option value="parallel_broadcast">{t.botFleet.group.policyParallel}</option>
                   <option value="ordered_pipeline">{t.botFleet.group.policyPipeline}</option>
                   <option value="mention_or_default">{t.botFleet.group.policyMention}</option>
                 </select>
+              </div>
+            </div>
+          )}
+
+          {turnPolicy === 'roundtable' && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-2.5">
+                <div className="mb-1 text-[11px] font-semibold text-slate-700">
+                  {t.botFleet.group.roundModeLabel}
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  {(
+                    [
+                      ['parallel_burst', t.botFleet.group.roundModeParallel],
+                      ['rolling_roundtable', t.botFleet.group.roundModeRolling]
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setRoundMode(id)}
+                      className={`truncate rounded-lg px-2 py-1 text-[10.5px] font-semibold transition ${
+                        roundMode === id
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-white text-slate-600 ring-1 ring-slate-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-2.5">
+                <div className="mb-1 text-[11px] font-semibold text-slate-700">
+                  {t.botFleet.group.banterModeLabel}
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      ['smart_pick', t.botFleet.group.banterModeSmart],
+                      ['all_chime_in', t.botFleet.group.banterModeAll],
+                      ['off', t.botFleet.group.banterModeOff]
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setBanterMode(id)}
+                      className={`truncate rounded-lg px-1.5 py-1 text-[10px] font-semibold transition ${
+                        banterMode === id
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-white text-slate-600 ring-1 ring-slate-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           )}

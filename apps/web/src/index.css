@@ -2013,6 +2013,7 @@ body,
     animation-duration: 1ms !important;
   }
 
+  .phasor-p3d-anim,
   .phasor-latent-tile,
   .phasor-latent-reveal,
   .phasor-latent-shock {
@@ -2027,6 +2028,273 @@ body,
   .phasor-smooth-textarea {
     transition: none !important;
   }
+}
+
+/* ==========================================================================
+   Porcelain 3D Animated Group Reaction Emojis (60fps GPU-composited SVG)
+   ========================================================================== */
+.phasor-p3d-g {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.phasor-p3d-gb {
+  transform-box: fill-box;
+  transform-origin: 50% 88%;
+}
+
+.phasor-p3d-thumb {
+  animation: phasor-p3d-thumb-pump 1.9s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+  transform-origin: 25% 82%;
+}
+.phasor-p3d-spark1 {
+  animation: phasor-p3d-spark-pop 1.9s ease-in-out infinite;
+}
+.phasor-p3d-spark2 {
+  animation: phasor-p3d-spark-pop 1.9s ease-in-out 0.35s infinite;
+}
+@keyframes phasor-p3d-thumb-pump {
+  0%, 100% { transform: rotate(0deg) translateY(0) scale(1); }
+  22% { transform: rotate(8deg) translateY(1.2px) scale(1.04, 0.95); }
+  48% { transform: rotate(-14deg) translateY(-2.4px) scale(0.97, 1.07); }
+  72% { transform: rotate(3deg) translateY(0) scale(1.02, 0.99); }
+}
+@keyframes phasor-p3d-spark-pop {
+  0%, 32%, 100% { transform: scale(0.3) rotate(0deg); opacity: 0; }
+  52% { transform: scale(1.2) rotate(25deg); opacity: 1; }
+  75% { transform: scale(0.8) rotate(45deg); opacity: 0; }
+}
+
+.phasor-p3d-dart {
+  animation: phasor-p3d-dart-fly 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.phasor-p3d-target {
+  animation: phasor-p3d-target-hit 2.2s ease-out infinite;
+}
+@keyframes phasor-p3d-dart-fly {
+  0% { transform: translate(8px, -8px) scale(1.1); opacity: 0; }
+  18% { opacity: 1; }
+  38% { transform: translate(0, 0) scale(1); opacity: 1; }
+  46% { transform: translate(-0.8px, 0.8px) rotate(-6deg); }
+  54% { transform: translate(0, 0) rotate(3deg); }
+  62%, 88% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
+  100% { transform: translate(0, 0); opacity: 0; }
+}
+@keyframes phasor-p3d-target-hit {
+  0%, 36%, 100% { transform: scale(1); }
+  43% { transform: scale(0.92, 1.06); }
+  52% { transform: scale(1.05, 0.96); }
+  62% { transform: scale(1); }
+}
+
+.phasor-p3d-flame-out {
+  animation: phasor-p3d-flame-outer 1.3s ease-in-out infinite;
+}
+.phasor-p3d-flame-in {
+  animation: phasor-p3d-flame-inner 0.95s ease-in-out infinite;
+}
+.phasor-p3d-ember1 {
+  animation: phasor-p3d-ember-up 1.5s ease-out infinite;
+}
+.phasor-p3d-ember2 {
+  animation: phasor-p3d-ember-up 1.5s ease-out 0.65s infinite;
+}
+@keyframes phasor-p3d-flame-outer {
+  0%, 100% { transform: scale(1, 1) skewX(0deg); }
+  35% { transform: scale(0.96, 1.07) skewX(-3.5deg); }
+  70% { transform: scale(1.05, 0.96) skewX(3.5deg); }
+}
+@keyframes phasor-p3d-flame-inner {
+  0%, 100% { transform: scale(1, 1) translateY(0); }
+  50% { transform: scale(1.09, 1.13) translateY(-1.2px); }
+}
+@keyframes phasor-p3d-ember-up {
+  0% { transform: translate(0, 4px) scale(0.5); opacity: 0; }
+  35% { opacity: 1; }
+  100% { transform: translate(2px, -9px) scale(0.15); opacity: 0; }
+}
+
+.phasor-p3d-lol-face {
+  animation: phasor-p3d-lol-rock 1.1s ease-in-out infinite;
+}
+.phasor-p3d-tear-l {
+  animation: phasor-p3d-tear-left 1.1s ease-out infinite;
+}
+.phasor-p3d-tear-r {
+  animation: phasor-p3d-tear-right 1.1s ease-out 0.15s infinite;
+}
+@keyframes phasor-p3d-lol-rock {
+  0%, 100% { transform: rotate(0deg) translateY(0) scale(1); }
+  25% { transform: rotate(-9deg) translateY(-1.8px) scale(1.04, 0.96); }
+  50% { transform: rotate(0deg) translateY(1px) scale(0.97, 1.03); }
+  75% { transform: rotate(9deg) translateY(-1.8px) scale(1.04, 0.96); }
+}
+@keyframes phasor-p3d-tear-left {
+  0% { transform: translate(2px, -1px) scale(0.6); opacity: 0.2; }
+  45% { transform: translate(-2.5px, 2.5px) scale(1.1); opacity: 1; }
+  100% { transform: translate(-4.5px, 5px) scale(0.4); opacity: 0; }
+}
+@keyframes phasor-p3d-tear-right {
+  0% { transform: translate(-2px, -1px) scale(0.6); opacity: 0.2; }
+  45% { transform: translate(2.5px, 2.5px) scale(1.1); opacity: 1; }
+  100% { transform: translate(4.5px, 5px) scale(0.4); opacity: 0; }
+}
+
+.phasor-p3d-think-head {
+  animation: phasor-p3d-think-tilt 2.6s ease-in-out infinite;
+}
+.phasor-p3d-think-eyes {
+  animation: phasor-p3d-eye-glance 2.6s ease-in-out infinite;
+}
+.phasor-p3d-think-dot1 {
+  animation: phasor-p3d-dot-float 1.8s ease-in-out infinite;
+}
+.phasor-p3d-think-dot2 {
+  animation: phasor-p3d-dot-float 1.8s ease-in-out 0.35s infinite;
+}
+@keyframes phasor-p3d-think-tilt {
+  0%, 100% { transform: rotate(0deg); }
+  35%, 65% { transform: rotate(-7deg) translateY(-0.6px); }
+}
+@keyframes phasor-p3d-eye-glance {
+  0%, 100% { transform: translate(0, 0); }
+  30%, 60% { transform: translate(1.8px, -1.2px); }
+}
+@keyframes phasor-p3d-dot-float {
+  0%, 100% { transform: translateY(0) scale(0.9); opacity: 0.7; }
+  50% { transform: translateY(-2.5px) scale(1.18); opacity: 1; }
+}
+
+.phasor-p3d-bulb {
+  animation: phasor-p3d-bulb-bounce 2s ease-in-out infinite;
+}
+.phasor-p3d-rays {
+  animation: phasor-p3d-rays-pulse 2s ease-in-out infinite;
+}
+@keyframes phasor-p3d-bulb-bounce {
+  0%, 100% { transform: scale(1) translateY(0); }
+  45% { transform: scale(1.07) translateY(-1.5px); filter: brightness(1.08); }
+}
+@keyframes phasor-p3d-rays-pulse {
+  0%, 20%, 100% { transform: scale(0.75); opacity: 0.25; }
+  50% { transform: scale(1.15); opacity: 1; }
+}
+
+.phasor-p3d-bolt {
+  animation: phasor-p3d-bolt-strike 1.5s ease-in-out infinite;
+}
+.phasor-p3d-bolt-orb {
+  animation: phasor-p3d-orb-glow 1.5s ease-in-out infinite;
+}
+@keyframes phasor-p3d-bolt-strike {
+  0%, 100% { transform: scale(1) rotate(0deg); }
+  25% { transform: scale(1.16) rotate(-7deg); }
+  40% { transform: scale(0.95) rotate(5deg); }
+  55% { transform: scale(1.08) rotate(-2deg); }
+}
+@keyframes phasor-p3d-orb-glow {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  30% { transform: scale(1.08); opacity: 1; }
+}
+
+.phasor-p3d-check-bg {
+  animation: phasor-p3d-check-pop 2.2s ease-in-out infinite;
+}
+.phasor-p3d-check-path {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 0;
+  animation: phasor-p3d-check-draw 2.2s ease-in-out infinite;
+}
+@keyframes phasor-p3d-check-pop {
+  0%, 100% { transform: scale(1); }
+  18% { transform: scale(0.92); }
+  36% { transform: scale(1.08); }
+  52% { transform: scale(1); }
+}
+@keyframes phasor-p3d-check-draw {
+  0%, 14% { stroke-dashoffset: 28; }
+  42%, 86% { stroke-dashoffset: 0; }
+  100% { stroke-dashoffset: 28; }
+}
+
+.phasor-p3d-heart {
+  animation: phasor-p3d-heart-beat 1.5s ease-in-out infinite;
+}
+.phasor-p3d-mini-heart {
+  animation: phasor-p3d-mini-heart-up 1.5s ease-out infinite;
+}
+@keyframes phasor-p3d-heart-beat {
+  0%, 100% { transform: scale(1); }
+  16% { transform: scale(1.15); }
+  30% { transform: scale(0.96); }
+  44% { transform: scale(1.11); }
+  62% { transform: scale(1); }
+}
+@keyframes phasor-p3d-mini-heart-up {
+  0%, 20% { transform: translate(0, 3px) scale(0.4); opacity: 0; }
+  52% { transform: translate(3px, -5px) scale(1); opacity: 1; }
+  100% { transform: translate(5px, -10px) scale(0.3); opacity: 0; }
+}
+
+.phasor-p3d-clap-l {
+  animation: phasor-p3d-clap-left 0.95s ease-in-out infinite;
+  transform-origin: 45% 85%;
+}
+.phasor-p3d-clap-r {
+  animation: phasor-p3d-clap-right 0.95s ease-in-out infinite;
+  transform-origin: 55% 85%;
+}
+.phasor-p3d-clap-burst {
+  animation: phasor-p3d-clap-pop 0.95s ease-out infinite;
+}
+@keyframes phasor-p3d-clap-left {
+  0%, 100% { transform: rotate(-12deg) translateX(-1.6px); }
+  45% { transform: rotate(4deg) translateX(1.2px); }
+}
+@keyframes phasor-p3d-clap-right {
+  0%, 100% { transform: rotate(12deg) translateX(1.6px); }
+  45% { transform: rotate(-4deg) translateX(-1.2px); }
+}
+@keyframes phasor-p3d-clap-pop {
+  0%, 35%, 100% { transform: scale(0.5); opacity: 0; }
+  52% { transform: scale(1.15); opacity: 1; }
+  80% { transform: scale(1.25); opacity: 0; }
+}
+
+.phasor-p3d-cone {
+  animation: phasor-p3d-cone-pop 1.8s ease-in-out infinite;
+  transform-origin: 25% 78%;
+}
+.phasor-p3d-confetti {
+  animation: phasor-p3d-confetti-fly 1.8s ease-out infinite;
+}
+@keyframes phasor-p3d-cone-pop {
+  0%, 100% { transform: rotate(0deg) scale(1); }
+  20% { transform: rotate(-10deg) scale(0.92, 1.07); }
+  38% { transform: rotate(6deg) scale(1.06, 0.95); }
+  55% { transform: rotate(0deg) scale(1); }
+}
+@keyframes phasor-p3d-confetti-fly {
+  0%, 22% { transform: translate(-5px, 5px) scale(0.3); opacity: 0; }
+  45% { transform: translate(0, 0) scale(1.1); opacity: 1; }
+  88% { transform: translate(3px, -3px) scale(0.85); opacity: 0.7; }
+  100% { transform: translate(4px, -4px) scale(0.4); opacity: 0; }
+}
+
+.phasor-p3d-pupils {
+  animation: phasor-p3d-pupil-scan 2.6s ease-in-out infinite;
+}
+.phasor-p3d-eye-blink {
+  animation: phasor-p3d-eyes-blink 3.2s ease-in-out infinite;
+}
+@keyframes phasor-p3d-pupil-scan {
+  0%, 18%, 100% { transform: translate(-2px, 0); }
+  42%, 62% { transform: translate(2.2px, -0.8px); }
+  78% { transform: translate(0, 0.6px); }
+}
+@keyframes phasor-p3d-eyes-blink {
+  0%, 44%, 52%, 100% { transform: scaleY(1); }
+  48% { transform: scaleY(0.14); }
 }
 
 /* ==========================================================================

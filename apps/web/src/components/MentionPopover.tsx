@@ -17,6 +17,14 @@ export type MentionTab = 'commands' | 'agents' | 'files' | 'snippets';
 
 export type MentionItem =
   | { kind: 'command'; command: AgentSlashCommand }
+  | {
+      kind: 'group_member';
+      id: string;
+      handle: string;
+      label: string;
+      subtitle: string;
+      agentId: AgentId;
+    }
   | { kind: 'specialist'; preset: SpecialistPreset }
   | { kind: 'agent'; agent: AgentDetection; quotaPercent: number | null }
   | { kind: 'file'; path: string; isChanged: boolean }
@@ -368,6 +376,28 @@ export function MentionPopover({
                         </button>
                       )}
                     </div>
+                  );
+                }
+
+                if (item.kind === 'group_member') {
+                  return (
+                    <button
+                      key={`grpmbr-${item.id}`}
+                      type="button"
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onClick={() => onSelect(item)}
+                      className={`flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition ${
+                        active ? 'bg-sky-50 text-slate-900' : 'text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-sky-200 bg-white">
+                          <AgentBrandIcon agentId={item.agentId} size={15} />
+                        </span>
+                        <span className="truncate font-semibold text-slate-900">{item.label}</span>
+                      </div>
+                      <span className="truncate text-[11px] text-slate-400">{item.subtitle}</span>
+                    </button>
                   );
                 }
 

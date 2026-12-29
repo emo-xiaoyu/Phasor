@@ -1,16 +1,23 @@
-import type { BotMessage, BotProfile } from '@phasor/protocol';
+import type { BotMessage, BotProfile, Task } from '@phasor/protocol';
 import {
   AlertCircle,
+  ArrowUpRight,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  GitBranch,
+  GitMerge,
   Globe,
   Loader2,
+  MessageCircle,
   Monitor,
+  Pin,
   RefreshCw,
+  Reply,
   Settings2,
   Sparkles,
   Square,
+  Users,
   Wrench
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -19,6 +26,7 @@ import { classifyBotTraceStepDisplay } from '../lib/phasor-device-trace';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { UserMessageWithAttachments } from './AttachmentStrip';
 import { BotAvatarBadge, type BotAvatarMood } from './BotAvatarBadge';
+import { GroupReactionPills, GroupReactionQuickPicker } from './GroupReactionEmoji';
 import { MarkdownView } from './MarkdownView';
 
 export function formatBotDuration(ms: number | null | undefined): string {
@@ -53,9 +61,15 @@ interface BotMessageItemProps {
   isGroup: boolean;
   isLatestAssistant: boolean;
   activeBotMood: BotAvatarMood;
+  tasks?: Task[];
   onRetry: (messageId: string) => Promise<void>;
   onOpenSettings: () => void;
   onOpenTask: (taskId: string) => void;
+  onQuoteReply?: (msg: BotMessage, senderBot: BotProfile | null) => void;
+  onPinDecision?: (msg: BotMessage, senderBot: BotProfile | null) => void;
+  onToggleReaction?: (messageId: string, emoji: string) => void;
+  onSpawnWorktree?: (msg: BotMessage, senderBot: BotProfile | null) => void;
+  onMergeWorktreeTask?: (taskId: string) => Promise<void>;
   onExecuteAction: (input: {
     messageId: string;
     actionId: string;
@@ -70,9 +84,15 @@ export function BotMessageItem({
   isGroup,
   isLatestAssistant,
   activeBotMood,
+  tasks,
   onRetry,
   onOpenSettings,
   onOpenTask,
+  onQuoteReply,
+  onPinDecision,
+  onToggleReaction,
+  onSpawnWorktree,
+  onMergeWorktreeTask,
   onExecuteAction
 }: BotMessageItemProps) {
   const { t, locale } = useI18n();
@@ -82,6 +102,8 @@ export function BotMessageItem({
   const [traceOpen, setTraceOpen] = useState(false);
   const [errorDetailOpen, setErrorDetailOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [mergingTask, setMergingTask] = useState(false);
+  const [mergedTaskDone, setMergedTaskDone] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const isStreaming = Boolean(msg.streaming || msg.status === 'streaming');
@@ -94,11 +116,45 @@ export function BotMessageItem({
   }, [isStreaming]);
 
   if (msg.role === 'user') {
+    const userReactions = msg.reactions ?? [];
     return (
-      <div className="flex justify-end">
+      <div className="group flex flex-col items-end gap-1">
+        {msg.replyQuote && msg.replyQuote.excerpt && (
+          <div className="max-w-[78%] rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-1.5 text-[11px] text-slate-600">
+            <span className="font-semibold text-sky-700">
+              {isZh ? '回复' : 'Reply'} {msg.replyQuote.senderName}
+              {msg.replyQuote.senderHandle ? ` (@${msg.replyQuote.senderHandle})` : ''}：
+            </span>
+            <span className="line-clamp-2 text-slate-500">{msg.replyQuote.excerpt}</span>
+          </div>
+        )}
         <div className="max-w-[82%] rounded-2xl bg-[var(--user-bubble-bg)] px-4 py-2.5 text-[13.5px] leading-relaxed text-[var(--user-bubble-fg)] ring-[0.5px] ring-[var(--user-bubble-border)]">
           <UserMessageWithAttachments content={msg.content} />
         </div>
+        {userReactions.length > 0 && (
+          <GroupReactionPills
+            reactions={userReactions}
+            onToggle={(emoji) => onToggleReaction?.(msg.id, emoji)}
+            align="right"
+            className="pr-1"
+          />
+        )}
+      </div>
+    );
+  }
+
+  if (msg.senderKind === 'system' && isGroup) {
+    return (
+      <div className="flex items-center gap-3 py-1.5">
+        <div className="h-px flex-1 bg-slate-200/80" />
+        <div className="inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-slate-200/90 bg-slate-50/90 px-3 py-1 text-[11px] font-medium text-slate-600 shadow-2xs">
+          <Users className="h-3 w-3 shrink-0 text-sky-600" />
+          <span className="truncate">{msg.content}</span>
+          <span className="shrink-0 font-mono text-[10px] text-slate-400">
+            {formatMessageTimestamp(msg.createdAt, isZh)}
+          </span>
+        </div>
+        <div className="h-px flex-1 bg-slate-200/80" />
       </div>
     );
   }
@@ -148,6 +204,7 @@ export function BotMessageItem({
 
   const statusText = (() => {
     if (isStreaming) {
+      if (isGroup) return '';
       const parts: string[] = [tr.thinking];
       if (durationLabel) parts.push(durationLabel);
       if (activeStepSummary) parts.push(activeStepSummary);
@@ -162,6 +219,7 @@ export function BotMessageItem({
     if (isAborted) {
       return durationLabel ? `${tr.abortedAfter} · ${durationLabel}` : tr.abortedAfter;
     }
+    if (isGroup) return '';
     if (durationLabel) {
       const stepSuffix = toolStepsCount > 0 ? ` · ${toolStepsCount} ${tr.stepsUnit}` : '';
       return `${tr.completedIn} ${durationLabel}${stepSuffix}`;
@@ -179,72 +237,126 @@ export function BotMessageItem({
     }
   };
 
+  const isBanter = isGroup && msg.turnRole === 'banter';
+  const msgReactions = msg.reactions ?? [];
+  const linkedSpawnedTask =
+    msg.spawnedTaskId && tasks ? tasks.find((tk) => tk.id === msg.spawnedTaskId) : undefined;
+
   return (
     <div className="group flex flex-col gap-1.5">
       {/* Compact Collapsible Turn Header (Avatar + Name/Status + Chevron) */}
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => hasTraceInfo && setTraceOpen((v) => !v)}
-          className={`inline-flex max-w-full items-center gap-2 rounded-lg py-0.5 pr-1.5 text-left transition ${
-            hasTraceInfo ? 'cursor-pointer hover:bg-slate-100/80' : 'cursor-default'
-          }`}
-        >
-          <span className="shrink-0">
-            <BotAvatarBadge
-              bot={senderBot}
-              size="xs"
-              interactive={isLatestAssistant && !isFailed}
-              mood={
-                isStreaming
-                  ? 'working'
-                  : isFailed
-                    ? 'failed'
-                    : isLatestAssistant
-                      ? activeBotMood
-                      : 'idle'
-              }
-            />
-          </span>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => hasTraceInfo && setTraceOpen((v) => !v)}
+            className={`inline-flex max-w-full items-center gap-2 rounded-lg py-0.5 pr-1.5 text-left transition ${
+              hasTraceInfo ? 'cursor-pointer hover:bg-slate-100/80' : 'cursor-default'
+            }`}
+          >
+            <span className="shrink-0">
+              <BotAvatarBadge
+                bot={senderBot}
+                size={isGroup ? 'sm' : 'xs'}
+                interactive={isLatestAssistant && !isFailed}
+                mood={
+                  isStreaming
+                    ? 'working'
+                    : isFailed
+                      ? 'failed'
+                      : isLatestAssistant
+                        ? activeBotMood
+                        : 'idle'
+                }
+              />
+            </span>
 
-          <span className="flex min-w-0 items-center gap-1.5 text-[12px]">
-            {(isGroup || !statusText) && (
-              <span className="truncate font-semibold text-slate-700">{senderLabel}</span>
-            )}
-            {statusText ? (
-              <span
-                className={`truncate ${
-                  isFailed
-                    ? 'text-slate-500'
-                    : isStreaming
-                      ? 'font-medium text-sky-600'
-                      : 'text-slate-400'
-                }`}
+            <span className="flex min-w-0 items-center gap-1.5 text-[12px]">
+              {(isGroup || !statusText) && (
+                <span className="truncate font-semibold text-slate-700">{senderLabel}</span>
+              )}
+              {statusText ? (
+                <span
+                  className={`truncate ${
+                    isFailed
+                      ? 'text-slate-500'
+                      : isStreaming
+                        ? 'font-medium text-sky-600'
+                        : 'text-slate-400'
+                  }`}
+                >
+                  {isGroup ? `· ${statusText}` : statusText}
+                </span>
+              ) : !isGroup && engineId ? (
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                  <AgentBrandIcon agentId={engineId} size={12} />
+                  <span>{engineId}</span>
+                </span>
+              ) : null}
+
+              {isStreaming && !isGroup && (
+                <Loader2 className="h-3 w-3 shrink-0 animate-spin text-sky-500" />
+              )}
+
+              {hasTraceInfo &&
+                !isGroup &&
+                (traceOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                ))}
+            </span>
+          </button>
+
+          {msg.hopDepth > 0 && !isBanter && (
+            <span className="rounded-md bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">
+              {isZh ? `协同接力 #${msg.hopDepth}` : `handoff #${msg.hopDepth}`}
+            </span>
+          )}
+        </div>
+
+        {/* Hover Group Quick Actions */}
+        {isGroup && !isStreaming && msg.content.trim().length > 0 && (
+          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+            {onQuoteReply && (
+              <button
+                type="button"
+                onClick={() => onQuoteReply(msg, senderBot)}
+                title={t.botFleet.group.quoteReply}
+                className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-slate-500 hover:bg-slate-200/60 hover:text-slate-900"
               >
-                {isGroup ? `· ${statusText}` : statusText}
-              </span>
-            ) : engineId ? (
-              <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-                <AgentBrandIcon agentId={engineId} size={12} />
-                <span>{engineId}</span>
-              </span>
-            ) : null}
-
-            {isStreaming && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-sky-500" />}
-
-            {hasTraceInfo &&
-              (traceOpen ? (
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-              ))}
-          </span>
-        </button>
-
-        {msg.hopDepth > 0 && (
-          <span className="rounded-md bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">
-            {isZh ? `协同接力 #${msg.hopDepth}` : `handoff #${msg.hopDepth}`}
-          </span>
+                <Reply className="h-3 w-3" />
+                <span className="hidden sm:inline">{t.botFleet.group.quoteReply}</span>
+              </button>
+            )}
+            {onPinDecision && (
+              <button
+                type="button"
+                onClick={() => onPinDecision(msg, senderBot)}
+                title={t.botFleet.group.pinDecision}
+                className="rounded-md p-1 text-slate-400 hover:bg-amber-50 hover:text-amber-600"
+              >
+                <Pin className="h-3 w-3" />
+              </button>
+            )}
+            {onSpawnWorktree && !isBanter && !msg.spawnedTaskId && (
+              <button
+                type="button"
+                onClick={() => onSpawnWorktree(msg, senderBot)}
+                title={t.botFleet.group.spawnWorktreeBtn}
+                className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 hover:bg-emerald-50"
+              >
+                <GitBranch className="h-3 w-3" />
+                <span className="hidden sm:inline">Worktree</span>
+              </button>
+            )}
+            {onToggleReaction && (
+              <GroupReactionQuickPicker
+                popoverPlacement="bottom"
+                onSelect={(emoji) => onToggleReaction(msg.id, emoji)}
+              />
+            )}
+          </div>
         )}
       </div>
 
@@ -405,10 +517,18 @@ export function BotMessageItem({
           {msg.content ? (
             <MarkdownView content={msg.content} />
           ) : isStreaming ? (
-            <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
-              <span>{activeStepSummary || tr.thinking}</span>
-              <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />
-            </span>
+            isGroup ? (
+              <span className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-200/75 bg-slate-50/80 px-3 py-2">
+                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.2s]" />
+                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.1s]" />
+                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400" />
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+                <span>{activeStepSummary || tr.thinking}</span>
+                <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />
+              </span>
+            )
           ) : null}
         </div>
       )}
@@ -426,6 +546,96 @@ export function BotMessageItem({
             {tr.retryMsg}
           </button>
         </div>
+      )}
+
+      {/* Inline Isolated Git Worktree Task Card */}
+      {msg.spawnedTaskId && (
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-200/90 bg-emerald-50/45 px-3.5 py-2.5 text-xs">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white text-emerald-600 ring-1 ring-emerald-200">
+              <GitBranch className="h-3.5 w-3.5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate font-semibold text-slate-900">
+                  {linkedSpawnedTask?.title || (isZh ? '独立 Worktree 任务' : 'Isolated Worktree Task')}
+                </span>
+                {linkedSpawnedTask && (
+                  <span
+                    className={`shrink-0 rounded-full px-1.5 py-0 text-[9.5px] font-semibold ${
+                      linkedSpawnedTask.status === 'running'
+                        ? 'bg-sky-100 text-sky-700'
+                        : linkedSpawnedTask.status === 'failed'
+                          ? 'bg-rose-100 text-rose-700'
+                          : 'bg-emerald-100 text-emerald-700'
+                    }`}
+                  >
+                    {linkedSpawnedTask.status}
+                  </span>
+                )}
+              </div>
+              {linkedSpawnedTask?.branchName && (
+                <div className="truncate font-mono text-[10.5px] text-slate-500">
+                  {linkedSpawnedTask.branchName}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenTask(msg.spawnedTaskId!)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              <span>{isZh ? '查看任务 / Diff' : 'Open & Diff'}</span>
+              <ArrowUpRight className="h-3 w-3" />
+            </button>
+            {onMergeWorktreeTask &&
+              linkedSpawnedTask &&
+              linkedSpawnedTask.useWorktree &&
+              (linkedSpawnedTask.status === 'review' || linkedSpawnedTask.status === 'done') && (
+                <button
+                  type="button"
+                  disabled={mergingTask || mergedTaskDone}
+                  onClick={async () => {
+                    setMergingTask(true);
+                    try {
+                      await onMergeWorktreeTask(linkedSpawnedTask.id);
+                      setMergedTaskDone(true);
+                    } finally {
+                      setMergingTask(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {mergingTask ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <GitMerge className="h-3 w-3" />
+                  )}
+                  <span>
+                    {mergedTaskDone
+                      ? isZh
+                        ? '已合并'
+                        : 'Merged'
+                      : isZh
+                        ? '合并回主分支'
+                        : 'Merge to Main'}
+                  </span>
+                </button>
+              )}
+          </div>
+        </div>
+      )}
+
+      {/* Porcelain 3D Animated Emoji Reactions Bar */}
+      {msgReactions.length > 0 && (
+        <GroupReactionPills
+          reactions={msgReactions}
+          onToggle={(emoji) => onToggleReaction?.(msg.id, emoji)}
+          className="mt-0.5"
+        />
       )}
 
       {/* Action Cards */}

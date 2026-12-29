@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { usePhasorStore } from '../store';
+import {
+  shouldAutoOpenLoginBrowser,
+  shouldTriggerDesktopNotification,
+  shouldTriggerInAppRunToast,
+  usePhasorStore
+} from '../store';
 
 describe('Settings & AgentAuthModal state lifecycle', () => {
   beforeEach(() => {
@@ -126,5 +131,102 @@ describe('Settings & AgentAuthModal state lifecycle', () => {
     });
 
     expect(refreshSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('suppresses duplicate auto-open when CLI already opened the browser or session already opened once', () => {
+    const opened = new Set<string>();
+    expect(
+      shouldAutoOpenLoginBrowser(
+        {
+          id: 'sess-omp',
+          authUrl: 'https://accounts.google.com/o/oauth2/v2/auth?x=1',
+          browserOpenedByCli: true
+        },
+        opened
+      )
+    ).toBe(false);
+
+    expect(
+      shouldAutoOpenLoginBrowser(
+        {
+          id: 'sess-cb',
+          authUrl: 'https://www.codebuddy.cn/login?state=1',
+          browserOpenedByCli: false
+        },
+        opened
+      )
+    ).toBe(true);
+
+    opened.add('sess-cb');
+    expect(
+      shouldAutoOpenLoginBrowser(
+        {
+          id: 'sess-cb',
+          authUrl: 'https://www.codebuddy.cn/login?state=1',
+          browserOpenedByCli: false
+        },
+        opened
+      )
+    ).toBe(false);
+  });
+
+  it('suppresses noisy OS notifications while focused, suppresses per-member group toasts, and enforces cooldown', () => {
+    // Focused foreground window never pops routine OS bottom-right notifications
+    expect(
+      shouldTriggerDesktopNotification({
+        kind: 'milestone',
+        isWindowFocused: true,
+        nowMs: 50_000,
+        lastDesktopNotifAtMs: 0
+      })
+    ).toBe(false);
+
+    // Unfocused window allows notification once cooldown elapsed, then throttles bursts
+    expect(
+      shouldTriggerDesktopNotification({
+        kind: 'milestone',
+        isWindowFocused: false,
+        nowMs: 50_000,
+        lastDesktopNotifAtMs: 0
+      })
+    ).toBe(true);
+    expect(
+      shouldTriggerDesktopNotification({
+        kind: 'milestone',
+        isWindowFocused: false,
+        nowMs: 55_000,
+        lastDesktopNotifAtMs: 50_000
+      })
+    ).toBe(false);
+
+    // Individual group-chat member completions never spam toasts; active focused task skips routine completion toast
+    expect(
+      shouldTriggerInAppRunToast({
+        run: { taskId: 't1', status: 'completed', groupMemberId: 'mbr-1' },
+        selectedTaskId: 't2',
+        isWindowFocused: true
+      })
+    ).toBe(false);
+    expect(
+      shouldTriggerInAppRunToast({
+        run: { taskId: 't1', status: 'completed', groupMemberId: null },
+        selectedTaskId: 't1',
+        isWindowFocused: true
+      })
+    ).toBe(false);
+    expect(
+      shouldTriggerInAppRunToast({
+        run: { taskId: 't1', status: 'completed', groupMemberId: null },
+        selectedTaskId: 't2',
+        isWindowFocused: true
+      })
+    ).toBe(true);
+    expect(
+      shouldTriggerInAppRunToast({
+        run: { taskId: 't1', status: 'failed', groupMemberId: 'mbr-1' },
+        selectedTaskId: 't1',
+        isWindowFocused: true
+      })
+    ).toBe(true);
   });
 });

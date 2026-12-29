@@ -137,7 +137,7 @@ export function CreateTaskModal() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !repoPath.trim()) return;
+    if (!repoPath.trim()) return;
     setSubmitting(true);
     try {
       const resolved = resolveAgentSelectionDefaults(agentId, settings, agents, quotas);
@@ -232,16 +232,22 @@ export function CreateTaskModal() {
             >
               <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
                 <div>
-                  <label className="mb-1.5 block font-medium text-slate-700">
-                    {t.createModal.taskTitleLabel}
+                  <label className="mb-1.5 flex items-center justify-between font-medium text-slate-700">
+                    <span>{t.createModal.taskTitleLabel}</span>
+                    <span className="text-[10.5px] font-normal text-slate-400">
+                      {isZh ? '可选 · 留空将自动生成' : 'Optional · Auto-generated'}
+                    </span>
                   </label>
                   <input
                     autoFocus={shouldAutoFocusTitle}
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder={t.createModal.taskTitlePlaceholder}
+                    placeholder={
+                      isZh
+                        ? '留空将根据任务描述或首条指令自动生成（随时可编辑）'
+                        : 'Leave blank to auto-generate from description or first prompt'
+                    }
                     className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-500/10"
-                    required
                   />
                 </div>
 

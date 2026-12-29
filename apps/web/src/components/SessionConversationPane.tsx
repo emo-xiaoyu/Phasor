@@ -3,6 +3,9 @@ import {
   type AgentId,
   classifyAgentError,
   type EventNode,
+  type GroupMessageReaction,
+  type GroupReplyQuote,
+  type GroupTurnRole,
   type ReasoningEffort,
   type Run,
   resolveProviderEndpointForAgent,
@@ -25,13 +28,17 @@ import {
   GripVertical,
   LayoutGrid,
   Loader2,
+  MessageCircle,
   MessageSquarePlus,
   Pin,
+  Reply,
   RotateCcw,
   ShieldAlert,
+  Square,
   StickyNote,
   Terminal,
   Undo2,
+  Users,
   Volume2,
   VolumeX,
   X
@@ -59,6 +66,8 @@ import {
   type UploadedAttachment,
   UserMessageWithAttachments
 } from './AttachmentStrip';
+import { GroupReactionPills, GroupReactionQuickPicker } from './GroupReactionEmoji';
+import { LatentMatrixLoader, type LatentMediaKind } from './LatentMatrixLoader';
 import { type ChatTurnNavItem, ChatTurnNavigator } from './ChatTurnNavigator';
 import { ComposerBox } from './ComposerBox';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
@@ -70,6 +79,7 @@ import {
   type DelegationRunEntry
 } from './DelegationRunCard';
 import { type ActiveSubagentBrief, ExecutionTraceView } from './ExecutionTraceView';
+import { GroupWorktreeSpawnModal } from './GroupWorktreeSpawnModal';
 import { DispatchedAgentsBanner, LiveSubagentDeck } from './LiveSubagentDeck';
 import { MarkdownView } from './MarkdownView';
 import { SmoothCollapse } from './ui/SmoothCollapse';
@@ -120,10 +130,71 @@ const EMPTY_NODES: EventNode[] = [];
 const EMPTY_RUNS: Run[] = [];
 const LEGACY_DELEGATION_GROUP_WINDOW_MS = 5000;
 
-function buildChatDisplayItems(
+export function detectActiveMediaGeneration(
+  nodes: ReadonlyArray<EventNode>
+): { kind: LatentMediaKind; subtitle?: string } | null {
+  const completedIds = new Set<string>();
+  let lastToolResultIdx = -1;
+  for (let i = 0; i < nodes.length; i += 1) {
+    const n = nodes[i];
+    if (n.type === 'tool_result') {
+      lastToolResultIdx = i;
+      const cid = typeof n.meta?.toolCallId === 'string' ? n.meta.toolCallId : '';
+      if (cid) completedIds.add(cid);
+    }
+  }
+  for (let i = nodes.length - 1; i >= 0; i -= 1) {
+    const n = nodes[i];
+    if (n.type !== 'tool_call') continue;
+    const cid = typeof n.meta?.toolCallId === 'string' ? n.meta.toolCallId : '';
+    const isResolved = cid ? completedIds.has(cid) : i < lastToolResultIdx;
+    if (isResolved) continue;
+
+    const explicit = n.meta?.mediaGenerating;
+    if (explicit === 'image' || explicit === 'html' || explicit === 'svg' || explicit === 'excel') {
+      return { kind: explicit };
+    }
+    const toolName = String(n.meta?.toolName ?? '').toLowerCase();
+    const title = String(n.title ?? '').toLowerCase();
+    const body = String(n.content ?? '').slice(0, 600).toLowerCase();
+    const hay = `${toolName} ${title} ${body}`;
+    if (
+      /image[-_ ]?gen|generate[-_ ]?image|text[-_ ]?to[-_ ]?image|imagen|nanobanana|dall[-_ ]?e|t2i|draw[-_ ]?image|create[-_ ]?image|photo\s*generator|生图|画图|image-generator/.test(
+        hay
+      ) ||
+      (/invoke_subagent|subagent/.test(hay) &&
+        /generate\s+(?:a\s+)?[^\n]{0,40}\b(?:photo|photograph|image|picture|illustration)\b/.test(
+          hay
+        ))
+    ) {
+      return { kind: 'image' };
+    }
+    const excelMatch = hay.match(/([a-z0-9_\-/\u4e00-\u9fa5]+\.(?:xlsx|xls|csv|tsv))/i);
+    if (
+      excelMatch &&
+      /write|create|edit|python|openpyxl|xlsxwriter|pandas|csv\.writer|xlsx|save|生成|导出/.test(
+        hay
+      )
+    ) {
+      return { kind: 'excel', subtitle: excelMatch[1].split('/').pop() };
+    }
+    const svgMatch = hay.match(/([a-z0-9_\-/\u4e00-\u9fa5]+\.svg)/i);
+    if (svgMatch && /write|create|edit|save|生成/.test(hay)) {
+      return { kind: 'svg', subtitle: svgMatch[1].split('/').pop() };
+    }
+    const htmlMatch = hay.match(/([a-z0-9_\-/\u4e00-\u9fa5]+\.html?)/i);
+    if (htmlMatch && /write|create|edit|save|生成/.test(hay)) {
+      return { kind: 'html', subtitle: htmlMatch[1].split('/').pop() };
+    }
+  }
+  return null;
+}
+
+export function buildChatDisplayItems(
   nodes: EventNode[],
   runsById: Map<string, Run>,
-  activeRun?: Run
+  activeRun?: Run,
+  isAgentGroup = false
 ): ChatDisplayItem[] {
   const items: ChatDisplayItem[] = [];
   const delegationByRunId = new Map<string, DelegationRunEntry>();
@@ -133,6 +204,22 @@ function buildChatDisplayItems(
     string,
     Extract<ChatDisplayItem, { kind: 'assistant_turn' }>
   >();
+  // In Agent Group Chat, buffer turns that only emitted hidden thinking/tool traces so they do not
+  // reserve a mid-stream slot above faster speakers; promote them to items[] on first visible output.
+  const pendingGroupTurnByRunId = new Map<
+    string,
+    Extract<ChatDisplayItem, { kind: 'assistant_turn' }>
+  >();
+  const isVisibleGroupOutputNode = (n: EventNode): boolean => {
+    if (n.type === 'artifact') return true;
+    if (n.type === 'error') {
+      return !(n.meta?.aborted === true || n.title === 'Run Cancelled');
+    }
+    if (n.type === 'message') {
+      return sanitizeGroupReactionTags(n.content).length > 0;
+    }
+    return false;
+  };
   let activeWorkerSpawnGroup: Extract<ChatDisplayItem, { kind: 'worker_spawn_group' }> | null =
     null;
   const workerSpawnGroupByTaskId = new Map<
@@ -334,16 +421,23 @@ function buildChatDisplayItems(
       }
     }
 
+    const isGroupMembershipNode =
+      node.type === 'status' &&
+      (node.meta?.kind === 'group_members_joined' ||
+        node.meta?.kind === 'group_members_left' ||
+        node.meta?.kind === 'group_task_claimed');
     const isSlashDisplayNode =
       Boolean(node.meta?.slashCommand) ||
       Boolean(node.meta?.sessionCleared) ||
-      Boolean(node.meta?.compacted);
+      Boolean(node.meta?.compacted) ||
+      isGroupMembershipNode;
     if (STANDALONE_TYPES.has(node.type) || isSlashDisplayNode) {
       if (node.type === 'prompt' || node.type === 'handover') {
         activeWorkerSpawnGroup = null;
       }
       if (node.type === 'prompt') {
         assistantTurnByRunId.clear();
+        pendingGroupTurnByRunId.clear();
         workerSpawnGroupByTaskId.clear();
       }
       items.push({ kind: 'single', node });
@@ -358,6 +452,28 @@ function buildChatDisplayItems(
     const prev = items[items.length - 1];
     if (existingTurn) {
       existingTurn.nodes.push(node);
+    } else if (isAgentGroup) {
+      let pendingTurn = pendingGroupTurnByRunId.get(node.runId);
+      if (!pendingTurn) {
+        pendingTurn = {
+          kind: 'assistant_turn',
+          id: `turn-${node.runId}-${node.id}`,
+          runId: node.runId,
+          run: runsById.get(node.runId),
+          agentId: node.agentId,
+          nodes: []
+        };
+        pendingGroupTurnByRunId.set(node.runId, pendingTurn);
+      }
+      pendingTurn.nodes.push(node);
+      const isActiveMediaGen =
+        pendingTurn.run?.status === 'running' &&
+        Boolean(detectActiveMediaGeneration(pendingTurn.nodes));
+      if (isVisibleGroupOutputNode(node) || isActiveMediaGen) {
+        pendingGroupTurnByRunId.delete(node.runId);
+        items.push(pendingTurn);
+        assistantTurnByRunId.set(node.runId, pendingTurn);
+      }
     } else if (prev && prev.kind === 'assistant_turn' && prev.runId === node.runId) {
       prev.nodes.push(node);
       assistantTurnByRunId.set(node.runId, prev);
@@ -376,7 +492,8 @@ function buildChatDisplayItems(
   }
 
   // Zero-delay live assistant turn placeholder while activeRun is booting before first CLI event
-  if (activeRun && !activeRunSeenInAssistant) {
+  // (skipped in Agent Group Chat where the bottom presence strip compactly tracks thinking members)
+  if (!isAgentGroup && activeRun && !activeRunSeenInAssistant) {
     items.push({
       kind: 'assistant_turn',
       id: `turn-live-${activeRun.id}`,
@@ -469,22 +586,49 @@ function formatCompactTokens(n: number): string {
   return String(n);
 }
 
+function sanitizeGroupReactionTags(text: string): string {
+  return text
+    .replace(
+      /<phasor-react(?:\s+emoji=["'][^"']*["'])?\s*(?:\/>|>[\s\S]*?<\/phasor-react>)/gi,
+      ''
+    )
+    .replace(/<phasor-silent\s*\/>/gi, '')
+    .replace(/<phasor-floor\b[^>]*(?:\/>|>[\s\S]*?<\/phasor-floor>)/gi, '')
+    .replace(/<phasor-(?:react|silent|floor)[^>]*$/i, '')
+    .trim();
+}
+
 function AssistantTurnCard({
   turn,
+  task,
   taskId,
   worktreePath,
   streamingNodeIds,
   onTrace,
   onOpenFile,
-  onForkToSubTopic
+  onForkToSubTopic,
+  onQuoteReply,
+  onToggleReaction,
+  onSpawnGroupWorktree
 }: {
   turn: Extract<ChatDisplayItem, { kind: 'assistant_turn' }>;
+  task?: Task;
   taskId?: string | null;
   worktreePath?: string;
   streamingNodeIds: Record<string, boolean>;
   onTrace: (id: string) => void;
   onOpenFile: (filePath: string, options?: OpenFileOptions) => void;
   onForkToSubTopic?: (nodeId: string) => void;
+  onQuoteReply?: (quote: GroupReplyQuote) => void;
+  onToggleReaction?: (nodeId: string, emoji: string) => void;
+  onSpawnGroupWorktree?: (payload: {
+    memberId?: string;
+    agentId: AgentId;
+    model?: string | null;
+    title: string;
+    prompt: string;
+    sourceNodeId?: string | null;
+  }) => void;
 }) {
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
@@ -608,7 +752,29 @@ function AssistantTurnCard({
     : [];
 
   const agentObj = agents.find((a) => a.id === turn.agentId);
-  const agentDisplayName = agentObj?.label ?? turn.agentId;
+  const groupMemberId =
+    turn.run?.groupMemberId ??
+    (typeof turn.nodes[0]?.meta?.groupMemberId === 'string'
+      ? turn.nodes[0].meta.groupMemberId
+      : null);
+  const groupMemberName =
+    turn.run?.groupMemberName ??
+    (typeof turn.nodes[0]?.meta?.groupMemberName === 'string'
+      ? turn.nodes[0].meta.groupMemberName
+      : null);
+  const groupMemberHandle =
+    turn.run?.groupMemberHandle ??
+    (typeof turn.nodes[0]?.meta?.groupMemberHandle === 'string'
+      ? turn.nodes[0].meta.groupMemberHandle
+      : null);
+  const groupTurnRole = (turn.run?.groupTurnRole ??
+    (typeof turn.nodes[0]?.meta?.groupTurnRole === 'string'
+      ? turn.nodes[0].meta.groupTurnRole
+      : null)) as GroupTurnRole | null;
+  const isAgentGroupTurn = Boolean(task?.groupConfig?.enabled || groupMemberId);
+  const isBanterTurn = groupTurnRole === 'banter';
+
+  const agentDisplayName = groupMemberName || (agentObj?.label ?? turn.agentId);
   const rawModel =
     turn.run?.model ??
     (typeof turn.nodes[0]?.meta?.model === 'string' ? turn.nodes[0].meta.model : null);
@@ -619,10 +785,16 @@ function AssistantTurnCard({
   const effortLabel = effort ? t.composer.shortEfforts[effort] : null;
   const timestamp = formatShortTime(turn.nodes[0]?.createdAt ?? turn.run?.startedAt);
   const lastTraceOrMsgId = turn.nodes[turn.nodes.length - 1]?.id ?? null;
-  const combinedCopyText = messageNodes
-    .map((m) => m.content)
-    .join('\n\n')
-    .trim();
+  const primaryMsgNodeId =
+    messageNodes[messageNodes.length - 1]?.id ?? lastTraceOrMsgId ?? null;
+  const turnReactions: GroupMessageReaction[] =
+    (primaryMsgNodeId && task?.nodeReactions?.[primaryMsgNodeId]) || [];
+  const combinedCopyText = sanitizeGroupReactionTags(
+    messageNodes
+      .map((m) => m.content)
+      .join('\n\n')
+      .trim()
+  );
 
   const runStartMs = turn.run?.startedAt ? Date.parse(turn.run.startedAt) : Date.now();
   const runEndMs = turn.run?.endedAt ? Date.parse(turn.run.endedAt) : undefined;
@@ -701,27 +873,302 @@ function AssistantTurnCard({
     }
   };
 
+  const sameEngineMemberCount =
+    task?.groupConfig?.enabled
+      ? task.groupConfig.members.filter((m) => m.agentId === turn.agentId).length
+      : 0;
+  const activeMediaGen = isTurnRunning ? detectActiveMediaGeneration(turn.nodes) : null;
+
+  if (isAgentGroupTurn) {
+    const groupVisibleSegments = segments.filter((seg) => {
+      if (seg.kind === 'trace') return false;
+      if (seg.kind === 'error') {
+        return !(seg.node.meta?.aborted === true || seg.node.title === 'Run Cancelled');
+      }
+      if (seg.kind === 'message') {
+        return sanitizeGroupReactionTags(seg.node.content).length > 0;
+      }
+      return true;
+    });
+    const hasVisibleOutput =
+      groupVisibleSegments.length > 0 ||
+      turnModifiedFiles.length > 0 ||
+      Boolean(activeMediaGen);
+    // Never occupy space in the chat stream with an empty "..." placeholder while thinking;
+    // thinking members are shown compactly in the bottom live presence pill until they speak
+    // (or actively generate visual media like images/HTML/SVG/Excel).
+    if (!hasVisibleOutput) {
+      return null;
+    }
+
+    const avatarTooltip = [
+      agentDisplayName,
+      groupMemberHandle ? `@${groupMemberHandle}` : null,
+      friendlyModel
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    return (
+      <div className="phasor-animate-in group flex items-start gap-3 py-1.5">
+        {/* Clean Frameless Agent Brand Icon (no white box; click to @mention, hover for details) */}
+        <button
+          type="button"
+          onClick={() => {
+            if (taskIdForTurn) {
+              usePhasorStore
+                .getState()
+                .insertTextIntoComposer(taskIdForTurn, `@${groupMemberHandle || turn.agentId} `);
+            }
+          }}
+          title={avatarTooltip}
+          className={`relative mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-transparent transition-transform hover:scale-105 active:scale-95 ${
+            isTurnRunning ? 'drop-shadow-[0_0_8px_rgba(14,165,233,0.45)]' : ''
+          }`}
+        >
+          <AgentBrandIcon agentId={turn.agentId} size={32} className="rounded-lg" />
+          {isTurnRunning && (
+            <span className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-sky-500 ring-2 ring-[#FAFBFD]" />
+          )}
+        </button>
+
+        {/* Clean Message Column — Flat Peer-Level Layout, Zero Thinking / Step Noise */}
+        <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
+          {sameEngineMemberCount > 1 && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-500">{agentDisplayName}</span>
+            </div>
+          )}
+
+          {groupVisibleSegments.map((seg) => {
+            if (seg.kind === 'message') {
+              return (
+                <div key={seg.node.id}>
+                  <MarkdownView
+                    content={sanitizeGroupReactionTags(seg.node.content)}
+                    isStreaming={Boolean(streamingNodeIds[seg.node.id])}
+                    onOpenFile={onOpenFile}
+                    taskId={seg.node.taskId || resolvedTurnTaskId}
+                  />
+                </div>
+              );
+            }
+
+            if (seg.kind === 'artifact') {
+              const filePath =
+                typeof seg.node.meta?.filePath === 'string' ? seg.node.meta.filePath : null;
+              return (
+                <div
+                  key={seg.node.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <FileOutput className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                    <span className="truncate font-medium text-emerald-900">{seg.node.title}</span>
+                    {filePath && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenFile(filePath, { preferDiff: true })}
+                        className="truncate font-mono text-[11px] text-emerald-700 underline decoration-emerald-300 hover:text-emerald-900"
+                      >
+                        {filePath}
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onTrace(seg.node.id)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium text-emerald-700 hover:bg-emerald-100"
+                  >
+                    <GitFork className="h-3 w-3" />
+                    {t.chat.traceLink}
+                  </button>
+                </div>
+              );
+            }
+
+            if (seg.kind === 'error') {
+              return (
+                <div
+                  key={seg.node.id}
+                  className="rounded-xl border border-rose-200 bg-rose-50/80 p-3 text-xs text-rose-900"
+                >
+                  <div className="mb-1 flex items-center justify-between gap-2 font-semibold">
+                    <span className="inline-flex items-center gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
+                      <span>{seg.node.title}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onTrace(seg.node.id)}
+                      className="inline-flex items-center gap-1 text-[10px] font-medium text-rose-700 hover:underline"
+                    >
+                      <GitFork className="h-3 w-3" />
+                      {t.chat.traceLink}
+                    </button>
+                  </div>
+                  <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-rose-800">
+                    {seg.node.content}
+                  </pre>
+                </div>
+              );
+            }
+            return null;
+          })}
+
+          {activeMediaGen && (
+            <LatentMatrixLoader
+              kind={activeMediaGen.kind}
+              subtitle={activeMediaGen.subtitle}
+              framed
+              heightClass="h-[196px]"
+              isZh={isZh}
+            />
+          )}
+
+          {turnModifiedFiles.length > 0 && (
+            <div className="overflow-hidden rounded-xl border border-slate-200/85 bg-white/95 shadow-2xs">
+              <div className="divide-y divide-slate-100">
+                {(showAllModifiedFiles ? turnModifiedFiles : turnModifiedFiles.slice(0, 4)).map(
+                  (file) => {
+                    const { dirPrefix, leaf } = splitDirAndLeaf(file.path);
+                    return (
+                      <button
+                        key={file.path}
+                        type="button"
+                        onClick={() =>
+                          onOpenFile(file.path, {
+                            preferDiff: true,
+                            stepDiff: file.stepDiff
+                          })
+                        }
+                        className="group/mod flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-[12px] transition hover:bg-slate-50"
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5 font-mono">
+                          <FileDiff className="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover/mod:text-sky-600" />
+                          <span className="min-w-0 truncate">
+                            {dirPrefix && <span className="text-slate-400">{dirPrefix}</span>}
+                            <span className="font-medium text-slate-800 group-hover/mod:text-sky-800">
+                              {leaf}
+                            </span>
+                          </span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11.5px] font-semibold">
+                          <span className="text-emerald-600">+{file.added}</span>
+                          <span className="text-rose-500">-{file.removed}</span>
+                        </span>
+                      </button>
+                    );
+                  }
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Hover-only subtle action bar + Porcelain 3D animated reactions */}
+          {!isTurnRunning && (turnReactions.length > 0 || combinedCopyText) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <GroupReactionPills
+                reactions={turnReactions}
+                onToggle={(emoji) => primaryMsgNodeId && onToggleReaction?.(primaryMsgNodeId, emoji)}
+              />
+
+              <div className="flex items-center gap-1 text-[10.5px] text-slate-400 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+                {timestamp && <span className="mr-1 font-mono text-[10px]">{timestamp}</span>}
+                {combinedCopyText && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy()}
+                    title={t.chat.copyTip}
+                    className="rounded-md p-1 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
+                  >
+                    {copied ? (
+                      <Check className="h-3 w-3 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                  </button>
+                )}
+                {primaryMsgNodeId && combinedCopyText && onQuoteReply && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onQuoteReply({
+                        messageId: primaryMsgNodeId,
+                        senderName: agentDisplayName,
+                        senderHandle: groupMemberHandle ?? turn.agentId,
+                        senderId: groupMemberId ?? null,
+                        excerpt: combinedCopyText.replace(/\s+/g, ' ').slice(0, 200)
+                      })
+                    }
+                    title={t.botFleet.group.quoteReply}
+                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-sans text-[10px] font-medium text-slate-600 hover:bg-slate-200/60 hover:text-slate-900"
+                  >
+                    <Reply className="h-3 w-3" />
+                    <span>{t.botFleet.group.quoteReply}</span>
+                  </button>
+                )}
+                {lastTraceOrMsgId && (
+                  <button
+                    type="button"
+                    onClick={() => onTrace(lastTraceOrMsgId)}
+                    title={t.chat.traceLink}
+                    className="rounded-md p-1 text-slate-400 hover:bg-sky-50 hover:text-sky-600"
+                  >
+                    <GitFork className="h-3 w-3" />
+                  </button>
+                )}
+                {primaryMsgNodeId && onToggleReaction && (
+                  <GroupReactionQuickPicker
+                    onSelect={(emoji) => onToggleReaction(primaryMsgNodeId, emoji)}
+                  />
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="phasor-animate-in group space-y-2.5 py-1">
+    <div
+      className={`phasor-animate-in group space-y-2 py-1 ${
+        isBanterTurn
+          ? 'ml-3 rounded-2xl border border-slate-200/75 bg-slate-50/75 px-3.5 py-2.5 sm:ml-7'
+          : ''
+      }`}
+    >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5 text-xs sm:gap-2">
           <span
-            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border bg-white shadow-2xs ${
-              isTurnRunning ? 'border-sky-300 phasor-orb-pulse' : 'border-slate-200/80'
+            className={`flex h-6 w-6 shrink-0 items-center justify-center bg-transparent ${
+              isTurnRunning ? 'phasor-orb-pulse rounded-lg' : ''
             }`}
           >
-            <AgentBrandIcon agentId={turn.agentId} size={14} />
+            <AgentBrandIcon agentId={turn.agentId} size={18} className="rounded-[4px]" />
           </span>
-          <span className="max-w-[120px] truncate font-semibold text-slate-900 sm:max-w-none">
+          <span className="max-w-[140px] truncate font-semibold text-slate-900 sm:max-w-none">
             {agentDisplayName}
           </span>
-          {friendlyModel && (
+          {groupMemberHandle && (
+            <span className="font-mono text-[10.5px] text-slate-400">@{groupMemberHandle}</span>
+          )}
+          {isBanterTurn && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/10 px-2 py-0.5 text-[10px] font-semibold text-violet-700">
+              <MessageCircle className="h-2.5 w-2.5" />
+              <span>{t.botFleet.group.banterBadge}</span>
+            </span>
+          )}
+          {friendlyModel && !isBanterTurn && (
             <span className="inline-flex min-w-0 items-center gap-1 rounded-full bg-slate-100/90 px-2 py-0.5 text-[10.5px] font-medium text-slate-600">
               <ModelBrandIcon modelId={rawModel} fallbackAgentId={turn.agentId} size={11} />
               <span className="max-w-[96px] truncate sm:max-w-[180px]">{friendlyModel}</span>
             </span>
           )}
-          {effortLabel && <span className="hidden text-slate-400 sm:inline">· {effortLabel}</span>}
+          {effortLabel && !isBanterTurn && (
+            <span className="hidden text-slate-400 sm:inline">· {effortLabel}</span>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {timestamp && <span className="font-mono text-[10.5px] text-slate-400">{timestamp}</span>}
@@ -769,9 +1216,9 @@ function AssistantTurnCard({
 
         if (seg.kind === 'message') {
           return (
-            <div key={seg.node.id} className="pl-0 sm:pl-8">
+            <div key={seg.node.id} className={isBanterTurn ? 'pl-0 text-[13px]' : 'pl-0 sm:pl-8'}>
               <MarkdownView
-                content={seg.node.content}
+                content={sanitizeGroupReactionTags(seg.node.content)}
                 isStreaming={Boolean(streamingNodeIds[seg.node.id])}
                 onOpenFile={onOpenFile}
                 taskId={seg.node.taskId || resolvedTurnTaskId}
@@ -998,6 +1445,18 @@ function AssistantTurnCard({
         );
       })}
 
+      {activeMediaGen && (
+        <div className="pl-0 sm:pl-8">
+          <LatentMatrixLoader
+            kind={activeMediaGen.kind}
+            subtitle={activeMediaGen.subtitle}
+            framed
+            heightClass="h-[196px]"
+            isZh={isZh}
+          />
+        </div>
+      )}
+
       {subagentWorkers.length > 0 && (
         <div className="pl-0 sm:pl-8">
           <LiveSubagentDeck
@@ -1186,8 +1645,65 @@ function AssistantTurnCard({
                 {t.chat.traceLink}
               </button>
             )}
+            {isAgentGroupTurn && primaryMsgNodeId && combinedCopyText && onQuoteReply && (
+              <button
+                type="button"
+                onClick={() =>
+                  onQuoteReply({
+                    messageId: primaryMsgNodeId,
+                    senderName: agentDisplayName,
+                    senderHandle: groupMemberHandle ?? turn.agentId,
+                    senderId: groupMemberId ?? null,
+                    excerpt: combinedCopyText.replace(/\s+/g, ' ').slice(0, 200)
+                  })
+                }
+                title={t.botFleet.group.quoteReply}
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-sans text-[10px] font-medium text-slate-600 hover:bg-slate-200/60 hover:text-slate-900"
+              >
+                <Reply className="h-3 w-3" />
+                <span>{t.botFleet.group.quoteReply}</span>
+              </button>
+            )}
+            {isAgentGroupTurn && combinedCopyText && onSpawnGroupWorktree && !isBanterTurn && (
+              <button
+                type="button"
+                onClick={() =>
+                  onSpawnGroupWorktree({
+                    memberId: groupMemberId ?? undefined,
+                    agentId: turn.agentId,
+                    model: rawModel,
+                    title: `${agentDisplayName}: ${combinedCopyText
+                      .split('\n')[0]
+                      .replace(/^[#*>\-\s]+/, '')
+                      .slice(0, 48)}`,
+                    prompt: isZh
+                      ? `请基于你在群聊中的以下方案，在当前独立 Git Worktree 分支中完成代码实现并运行验证：\n\n${combinedCopyText.slice(0, 3000)}`
+                      : `Implement and verify the following proposal from our group discussion in this isolated Git Worktree:\n\n${combinedCopyText.slice(0, 3000)}`,
+                    sourceNodeId: primaryMsgNodeId
+                  })
+                }
+                title={t.botFleet.group.spawnWorktreeBtn}
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-sans text-[10px] font-medium text-emerald-700 hover:bg-emerald-50"
+              >
+                <GitBranch className="h-3 w-3" />
+                <span>{isZh ? '独立 Worktree' : 'Worktree'}</span>
+              </button>
+            )}
+            {isAgentGroupTurn && primaryMsgNodeId && onToggleReaction && (
+              <GroupReactionQuickPicker
+                onSelect={(emoji) => onToggleReaction(primaryMsgNodeId, emoji)}
+              />
+            )}
           </div>
         </div>
+      )}
+
+      {turnReactions.length > 0 && primaryMsgNodeId && (
+        <GroupReactionPills
+          reactions={turnReactions}
+          onToggle={(emoji) => onToggleReaction?.(primaryMsgNodeId, emoji)}
+          className={isBanterTurn ? 'pt-0.5' : 'pl-8'}
+        />
       )}
     </div>
   );
@@ -1866,6 +2382,8 @@ function EventCard({
   node,
   isStreaming,
   turnIndex,
+  reactions,
+  onToggleReaction,
   onTrace,
   onUndo,
   onOpenFile
@@ -1873,6 +2391,8 @@ function EventCard({
   node: EventNode;
   isStreaming: boolean;
   turnIndex?: number;
+  reactions?: GroupMessageReaction[];
+  onToggleReaction?: (nodeId: string, emoji: string) => void;
   onTrace: (id: string) => void;
   onUndo?: (nodeId: string, rawContent: string) => void;
   onOpenFile: (filePath: string, options?: OpenFileOptions) => void;
@@ -2165,14 +2685,33 @@ function EventCard({
         ? 'max-w-[82%] rounded-[18px] rounded-br-[5px] bg-[var(--user-bubble-bg)] px-4 py-2.5 text-[13.5px] leading-[1.6] text-[var(--user-bubble-fg)] ring-[0.5px] ring-[var(--user-bubble-border)]'
         : 'max-w-[82%] rounded-[16px] rounded-br-[5px] border border-slate-200/90 bg-[var(--surface-card)] px-4 py-2.5 text-[13.5px] leading-[1.6] text-slate-800 shadow-[0_2px_8px_rgba(31,29,26,0.045)]';
 
+    const rawQuote = node.meta?.replyQuote as GroupReplyQuote | null | undefined;
+
     return (
       <div className="phasor-animate-in group flex flex-col items-end gap-1 py-0.5">
+        {rawQuote && rawQuote.excerpt && (
+          <div className="max-w-[78%] rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-1.5 text-[11px] text-slate-600">
+            <span className="font-semibold text-sky-700">
+              {isZh ? '回复' : 'Reply'} {rawQuote.senderName}
+              {rawQuote.senderHandle ? ` (@${rawQuote.senderHandle})` : ''}：
+            </span>
+            <span className="line-clamp-2 text-slate-500">{rawQuote.excerpt}</span>
+          </div>
+        )}
         <div className="flex max-w-full items-end justify-end gap-2">
           <div className="mb-1 shrink-0">{hoverActions}</div>
           <div className={rightBubbleCls}>
             <UserMessageWithAttachments content={node.content} />
           </div>
         </div>
+        {reactions && reactions.length > 0 && (
+          <GroupReactionPills
+            reactions={reactions}
+            onToggle={(emoji) => onToggleReaction?.(node.id, emoji)}
+            align="right"
+            className="pr-1"
+          />
+        )}
       </div>
     );
   }
@@ -2504,6 +3043,94 @@ function EventCard({
           >
             <GitFork className="h-3 w-3" />
           </button>
+        </div>
+        <div className="h-px flex-1 bg-slate-200/80" />
+      </div>
+    );
+  }
+
+  if (node.type === 'status' && node.meta?.kind === 'group_task_claimed') {
+    const workerTaskId =
+      typeof node.meta?.workerTaskId === 'string' ? node.meta.workerTaskId : null;
+    const claimedByName =
+      typeof node.meta?.claimedByName === 'string' ? node.meta.claimedByName : node.agentId;
+    const claimTitle =
+      typeof node.meta?.claimTitle === 'string' ? node.meta.claimTitle : node.title;
+    const isZh = locale === 'zh';
+    return (
+      <div className="phasor-animate-in flex items-center gap-3 py-1.5">
+        <div className="h-px flex-1 bg-slate-200/80" />
+        <div className="inline-flex max-w-[90%] items-center gap-2 rounded-full border border-emerald-200/90 bg-emerald-50/75 px-3 py-1 text-[11px] font-medium text-emerald-900 shadow-2xs">
+          <AgentBrandIcon agentId={node.agentId} size={15} className="rounded-[3px]" />
+          <span className="truncate">
+            {isZh
+              ? `${claimedByName} 认领了任务「${claimTitle}」`
+              : `${claimedByName} claimed "${claimTitle}"`}
+          </span>
+          {workerTaskId && (
+            <button
+              type="button"
+              onClick={() => void usePhasorStore.getState().selectTask(workerTaskId)}
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200 transition hover:bg-emerald-600 hover:text-white"
+            >
+              <GitBranch className="h-2.5 w-2.5" />
+              <span>{isZh ? '查看 Worktree' : 'Open Worktree'}</span>
+            </button>
+          )}
+          <span className="shrink-0 font-mono text-[10px] text-emerald-600/75">
+            {formatShortTime(node.createdAt)}
+          </span>
+        </div>
+        <div className="h-px flex-1 bg-slate-200/80" />
+      </div>
+    );
+  }
+
+  if (
+    node.type === 'status' &&
+    (node.meta?.kind === 'group_members_joined' || node.meta?.kind === 'group_members_left')
+  ) {
+    const isJoined = node.meta?.kind === 'group_members_joined';
+    const rawMembers = Array.isArray(node.meta?.members)
+      ? (node.meta.members as Array<{
+          id?: string;
+          name?: string;
+          handle?: string;
+          agentId?: AgentId;
+        }>)
+      : [];
+    const memberNames = rawMembers
+      .map((m) => m.name)
+      .filter((n): n is string => Boolean(n?.trim()));
+    const suffix = isJoined
+      ? t.botFleet.agentGroup.joinedRecordSuffix
+      : t.botFleet.agentGroup.leftRecordSuffix;
+    const summaryText =
+      memberNames.length > 0
+        ? locale === 'zh'
+          ? `${memberNames.join('、')} ${suffix}`
+          : `${memberNames.join(', ')} ${suffix}`
+        : node.content;
+    return (
+      <div className="phasor-animate-in flex items-center gap-3 py-1.5">
+        <div className="h-px flex-1 bg-slate-200/80" />
+        <div className="inline-flex max-w-[85%] items-center gap-2 rounded-full border border-slate-200/90 bg-slate-50/90 px-3 py-1 text-[11px] font-medium text-slate-600 shadow-2xs">
+          {rawMembers.length > 0 && (
+            <span className="flex shrink-0 items-center gap-1">
+              {rawMembers.slice(0, 5).map((m, idx) => (
+                <AgentBrandIcon
+                  key={m.id || `${m.agentId}-${idx}`}
+                  agentId={m.agentId ?? node.agentId}
+                  size={15}
+                  className="rounded-[3px]"
+                />
+              ))}
+            </span>
+          )}
+          <span className="truncate">{summaryText}</span>
+          <span className="shrink-0 font-mono text-[10px] text-slate-400">
+            {formatShortTime(node.createdAt)}
+          </span>
         </div>
         <div className="h-px flex-1 bg-slate-200/80" />
       </div>
@@ -2872,10 +3499,25 @@ export function SessionConversationPane({
     insertTextIntoComposer,
     pinPreviewToCanvas,
     addCanvasWidget,
-    setViewMode
+    setViewMode,
+    agentGroupPresences,
+    setPendingReplyQuote,
+    continueAgentGroupRound,
+    stopAgentGroupRound,
+    spawnAgentGroupWorktree,
+    toggleTaskNodeReaction
   } = usePhasorStore();
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
+  const [groupWorktreeDraft, setGroupWorktreeDraft] = useState<{
+    memberId?: string;
+    agentId: AgentId;
+    model?: string | null;
+    title: string;
+    prompt: string;
+    sourceNodeId?: string | null;
+  } | null>(null);
+  const [continuingGroupRound, setContinuingGroupRound] = useState(false);
 
   const nodes = nodesByTask[task.id] ?? EMPTY_NODES;
   const runs = runsByTask[task.id] ?? EMPTY_RUNS;
@@ -2889,6 +3531,13 @@ export function SessionConversationPane({
     return ids;
   }, [nodes]);
   const activeRun = runs.find((r) => r.status === 'running' && !delegationFollowUpRunIds.has(r.id));
+  const isAgentGroup = Boolean(
+    task.groupConfig?.enabled && task.groupConfig.members.length > 0
+  );
+  const groupPresence = agentGroupPresences[task.id];
+  const isGroupRoundActive = Boolean(
+    isAgentGroup && ((groupPresence && groupPresence.phase !== 'idle') || activeRun)
+  );
   const lastRun = runs.length > 0 ? runs[runs.length - 1] : null;
   const pendingApproval = approvals.find((a) => a.taskId === task.id);
   const pendingQuestion = questions.find((q) => q.taskId === task.id && q.status === 'pending');
@@ -3218,7 +3867,7 @@ export function SessionConversationPane({
       Boolean(resolveProviderEndpointForAgent(p, handoverAgent))
   );
   const runsById = new Map(runs.map((r) => [r.id, r]));
-  const displayItems = buildChatDisplayItems(nodes, runsById, activeRun);
+  const displayItems = buildChatDisplayItems(nodes, runsById, activeRun, isAgentGroup);
   const { turnNavItems, turnIndexByNodeId } = (() => {
     const items: ChatTurnNavItem[] = [];
     const idxMap = new Map<string, number>();
@@ -3596,6 +4245,7 @@ export function SessionConversationPane({
                           )}
                           <AssistantTurnCard
                             turn={item}
+                            task={task}
                             taskId={task.id}
                             worktreePath={task.worktreePath}
                             streamingNodeIds={streamingNodeIds}
@@ -3604,6 +4254,15 @@ export function SessionConversationPane({
                               void openFileInInspector(task.id, filePath, opts)
                             }
                             onForkToSubTopic={onForkToSubTopic}
+                            onQuoteReply={(quote) => {
+                              setPendingReplyQuote(task.id, quote);
+                            }}
+                            onToggleReaction={(nodeId, emoji) => {
+                              void toggleTaskNodeReaction(task.id, nodeId, emoji);
+                            }}
+                            onSpawnGroupWorktree={(payload) => {
+                              setGroupWorktreeDraft(payload);
+                            }}
                           />
                           {turnQuestions.length > 0 && (
                             <div className="pl-0 sm:pl-8">
@@ -3678,6 +4337,10 @@ export function SessionConversationPane({
                         node={item.node}
                         isStreaming={Boolean(streamingNodeIds[item.node.id])}
                         turnIndex={turnIndexByNodeId.get(item.node.id)}
+                        reactions={task.nodeReactions?.[item.node.id]}
+                        onToggleReaction={(nodeId, emoji) => {
+                          void toggleTaskNodeReaction(task.id, nodeId, emoji);
+                        }}
                         onTrace={handleTrace}
                         onUndo={(nodeId, rawContent) => void handleUndoToNode(nodeId, rawContent)}
                         onOpenFile={(filePath, opts) =>
@@ -3820,17 +4483,19 @@ export function SessionConversationPane({
                     <RotateCcw className="h-2.5 w-2.5" />
                     {t.canvas.retryBtn}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setHandoverAgent(task.activeAgentId);
-                      setShowHandover(!showHandover);
-                    }}
-                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-amber-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-amber-800 hover:bg-amber-50"
-                  >
-                    <ArrowRightLeft className="h-2.5 w-2.5" />
-                    {t.chat.handoverBtn}
-                  </button>
+                  {!isAgentGroup && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHandoverAgent(task.activeAgentId);
+                        setShowHandover(!showHandover);
+                      }}
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-amber-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-amber-800 hover:bg-amber-50"
+                    >
+                      <ArrowRightLeft className="h-2.5 w-2.5" />
+                      {t.chat.handoverBtn}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setDismissedRunId(lastRun.id)}
@@ -3854,8 +4519,8 @@ export function SessionConversationPane({
           )}
         </SmoothCollapse>
 
-        <SmoothCollapse open={Boolean(lastRun?.status === 'rate_limited')}>
-          {lastRun?.status === 'rate_limited' && (
+        <SmoothCollapse open={Boolean(!isAgentGroup && lastRun?.status === 'rate_limited')}>
+          {!isAgentGroup && lastRun?.status === 'rate_limited' && (
             <div
               className={`nodrag nowheel flex items-center justify-between gap-2 text-xs text-amber-900 ${
                 isCanvas
@@ -3878,12 +4543,107 @@ export function SessionConversationPane({
           )}
         </SmoothCollapse>
 
+        {isAgentGroup && (isGroupRoundActive || nodes.length > 0) && (
+          <div
+            className={
+              isCanvas
+                ? 'nodrag mx-3 mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]'
+                : 'mx-auto mb-1.5 flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 px-3 text-[11px] sm:px-6'
+            }
+          >
+            {isGroupRoundActive ? (
+              <>
+                <div className="flex min-w-0 items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/90 px-2.5 py-0.5 text-slate-600 shadow-2xs">
+                  {groupPresence && groupPresence.speakingMembers.length > 0 ? (
+                    <div className="flex items-center gap-1">
+                      {groupPresence.speakingMembers.map((s) => (
+                        <span
+                          key={s.memberId}
+                          title={s.name}
+                          className="relative inline-flex h-5 w-5 items-center justify-center bg-transparent"
+                        >
+                          <AgentBrandIcon agentId={s.agentId} size={15} className="rounded-[3px]" />
+                          <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 animate-ping rounded-full bg-sky-500" />
+                          <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-sky-500" />
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <Loader2 className="h-3 w-3 shrink-0 animate-spin text-sky-500" />
+                  )}
+                  <span className="text-[10.5px] font-medium text-slate-500">
+                    {t.botFleet.replying}
+                  </span>
+                  {groupPresence && groupPresence.queuedCount > 0 && (
+                    <span className="rounded-full bg-amber-100 px-1.5 py-0 text-[10px] font-semibold text-amber-800">
+                      {t.botFleet.group.queuedLabel} {groupPresence.queuedCount}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void stopAgentGroupRound(task.id)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-rose-200/90 bg-white px-2.5 py-0.5 text-[10.5px] font-semibold text-rose-600 shadow-2xs transition hover:bg-rose-50"
+                >
+                  <Square className="h-2.5 w-2.5 fill-current" />
+                  <span>{t.botFleet.group.stopAll}</span>
+                </button>
+              </>
+            ) : (
+              <div className="ml-auto flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={continuingGroupRound}
+                  onClick={async () => {
+                    setContinuingGroupRound(true);
+                    try {
+                      await continueAgentGroupRound(task.id);
+                    } finally {
+                      setContinuingGroupRound(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-200/90 bg-white px-3 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs transition hover:border-sky-300 hover:bg-sky-50/50 hover:text-sky-700 disabled:opacity-50"
+                >
+                  <MessageCircle className="h-3 w-3 text-sky-500" />
+                  <span>{t.botFleet.group.continueRound}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         <ComposerBox
           task={task}
           activeRun={activeRun}
           variant={variant}
           restoredDraft={restoredDraft}
         />
+
+        {groupWorktreeDraft && task.groupConfig?.enabled && (
+          <GroupWorktreeSpawnModal
+            assignees={task.groupConfig.members.map((m) => ({
+              id: m.id,
+              name: m.name,
+              handle: m.handle,
+              agentId: m.agentId,
+              model: m.model
+            }))}
+            defaultAssigneeId={groupWorktreeDraft.memberId}
+            initialTitle={groupWorktreeDraft.title}
+            initialPrompt={groupWorktreeDraft.prompt}
+            onClose={() => setGroupWorktreeDraft(null)}
+            onSubmit={async (payload) => {
+              await spawnAgentGroupWorktree(task.id, {
+                memberId: payload.assigneeId,
+                agentId: payload.agentId,
+                model: payload.model,
+                title: payload.title,
+                prompt: payload.prompt,
+                sourceNodeId: groupWorktreeDraft.sourceNodeId
+              });
+            }}
+          />
+        )}
       </div>
 
       <AnimatePresence initial={false}>
@@ -3997,7 +4757,7 @@ export function SessionConversationPane({
                 }
               },
               { kind: 'separator' },
-              ...(data.nodeId && onForkToSubTopic
+              ...(!isAgentGroup && data.nodeId && onForkToSubTopic
                 ? [
                     {
                       id: 'chat-fork-subtopic',
@@ -4007,23 +4767,27 @@ export function SessionConversationPane({
                     } as ContextMenuEntry
                   ]
                 : []),
-              {
-                id: 'chat-handover',
-                label: isZh ? '交接给其他 Agent 继续' : 'Handover to Agent',
-                icon: <ArrowRightLeft className="h-3.5 w-3.5 text-sky-600" />,
-                children: availableAgents.slice(0, 10).map((ag) => ({
-                  id: `c-ho-${ag.id}`,
-                  label: ag.label,
-                  active: task.activeAgentId === ag.id,
-                  onSelect: () =>
-                    void api.handoverTask(task.id, {
-                      targetAgentId: ag.id,
-                      note: isZh
-                        ? `从对话回复交接至 ${ag.label}`
-                        : `Handover from turn to ${ag.label}`
-                    })
-                }))
-              },
+              ...(!isAgentGroup
+                ? [
+                    {
+                      id: 'chat-handover',
+                      label: isZh ? '交接给其他 Agent 继续' : 'Handover to Agent',
+                      icon: <ArrowRightLeft className="h-3.5 w-3.5 text-sky-600" />,
+                      children: availableAgents.slice(0, 10).map((ag) => ({
+                        id: `c-ho-${ag.id}`,
+                        label: ag.label,
+                        active: task.activeAgentId === ag.id,
+                        onSelect: () =>
+                          void api.handoverTask(task.id, {
+                            targetAgentId: ag.id,
+                            note: isZh
+                              ? `从对话回复交接至 ${ag.label}`
+                              : `Handover from turn to ${ag.label}`
+                          })
+                      }))
+                    } as ContextMenuEntry
+                  ]
+                : []),
               ...(data.nodeId
                 ? [
                     {
@@ -4059,7 +4823,7 @@ export function SessionConversationPane({
               onSelect: () => insertTextIntoComposer(task.id, node.content)
             },
             { kind: 'separator' },
-            ...(onForkToSubTopic
+            ...(!isAgentGroup && onForkToSubTopic
               ? [
                   {
                     id: 'msg-fork-sub',
