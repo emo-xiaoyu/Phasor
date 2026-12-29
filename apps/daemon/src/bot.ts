@@ -9,7 +9,9 @@ import type {
   ApprovalRequest,
   BotActionCard,
   BotActionKind,
+  BotChatInput,
   BotGroup,
+  BotGroupPresence,
   BotInboundEvent,
   BotInboundEventSource,
   BotInboxItem,
@@ -36,8 +38,10 @@ import type {
   ResolveApprovalInput,
   ResolveBotInboxItemInput,
   Run,
+  SpawnBotGroupWorktreeInput,
   StartRunInput,
   Task,
+  ToggleBotMessageReactionInput,
   UpdateBotGroupInput,
   UpdateBotProfileInput,
   UpsertBotMemoryInput,
@@ -280,6 +284,7 @@ export class PhasorBotController {
       status: this.getStatus(),
       profiles: this.fleet.listProfiles(),
       groups: this.fleet.listGroups(),
+      groupPresences: this.fleet.listGroupPresences(),
       workItems: this.fleet.listWorkItems(),
       jobs: this.jobQueue.listJobs(),
       runs: this.jobQueue.listRuns({ limit: 100 }),
@@ -597,16 +602,56 @@ export class PhasorBotController {
     return this.fleet.deleteGroup(id);
   }
 
-  async sendChannelMessage(input: {
-    message: string;
-    source?: BotMessageSource;
-    repoPath?: string;
-    channelKind?: 'direct' | 'group';
-    channelId?: string;
-    botId?: string;
-    groupId?: string;
-    defaultReplyBotId?: string | null;
-  }): Promise<BotMessage | BotMessage[]> {
+  getGroupPresence(groupId: string): BotGroupPresence {
+    return this.fleet.getGroupPresence(groupId);
+  }
+
+  removeQueuedGroupMessage(groupId: string, queueId: string): boolean {
+    return this.fleet.removeQueuedGroupMessage(groupId, queueId);
+  }
+
+  continueGroupDiscussion(groupId: string, prompt?: string): Promise<BotMessage[]> {
+    return this.fleet.continueGroupDiscussion(groupId, prompt);
+  }
+
+  readGroupMemory(groupId: string): { groupId: string; content: string } {
+    return this.fleet.readGroupMemory(groupId);
+  }
+
+  writeGroupMemory(groupId: string, content: string): { groupId: string; content: string } {
+    return this.fleet.writeGroupMemory(groupId, content);
+  }
+
+  pinGroupDecision(
+    groupId: string,
+    input: { content: string; sourceMessageId?: string | null; authorName?: string | null }
+  ): BotGroup | null {
+    return this.fleet.pinGroupDecision(groupId, input);
+  }
+
+  unpinGroupDecision(groupId: string, pinId: string): BotGroup | null {
+    return this.fleet.unpinGroupDecision(groupId, pinId);
+  }
+
+  toggleMessageReaction(
+    messageId: string,
+    input: ToggleBotMessageReactionInput
+  ): BotMessage | null {
+    return this.fleet.toggleMessageReaction(messageId, input);
+  }
+
+  spawnGroupWorktreeTask(
+    groupId: string,
+    input: SpawnBotGroupWorktreeInput
+  ): { task: Task; run: Run; message: BotMessage } {
+    return this.fleet.spawnGroupWorktreeTask(groupId, input);
+  }
+
+  notifySpawnedWorktreeTaskFinished(task: Task, finalRun: Run): void {
+    this.fleet.onSpawnedWorktreeTaskFinished(task, finalRun);
+  }
+
+  async sendChannelMessage(input: BotChatInput): Promise<BotMessage | BotMessage[]> {
     const source = input.source ?? 'desktop';
     if (input.channelKind === 'group' || input.groupId) {
       const gid = input.groupId || input.channelId;
@@ -616,7 +661,13 @@ export class PhasorBotController {
         input.message,
         source,
         input.defaultReplyBotId,
-        input.repoPath
+        input.repoPath,
+        {
+          replyToMessageId: input.replyToMessageId,
+          replyQuote: input.replyQuote,
+          busyBehavior: input.busyBehavior,
+          continueDiscussion: input.continueDiscussion
+        }
       );
     }
     const targetBotId =

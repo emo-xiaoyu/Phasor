@@ -32,6 +32,8 @@ const MIME_BY_EXT: Record<string, string> = {
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   '.csv': 'text/csv; charset=utf-8',
   '.tsv': 'text/tab-separated-values; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
   '.glb': 'model/gltf-binary',
   '.gltf': 'model/gltf+json',
   '.stl': 'model/stl',
@@ -285,11 +287,18 @@ export function resolveTaskRawMediaFile(
     path.resolve(dataDir, 'browser-captures'),
     path.resolve(dataDir, 'attachments'),
     path.resolve(home, '.phasor'),
-    path.resolve(home, '.gemini', 'antigravity', 'brain'),
+    path.resolve(home, '.gemini'),
+    path.resolve(home, '.codex'),
+    path.resolve(home, '.claude'),
     path.resolve(home, '.codebuddy'),
     path.resolve(home, '.workbuddy'),
     path.resolve(home, '.omp'),
-    path.resolve(home, '.grok')
+    path.resolve(home, '.grok'),
+    path.resolve(home, '.pi'),
+    path.resolve(home, '.dsh'),
+    path.resolve(home, '.kimi'),
+    path.resolve(home, '.config', 'opencode'),
+    path.resolve(home, '.local', 'share', 'opencode')
   ];
 
   const tryCandidate = (

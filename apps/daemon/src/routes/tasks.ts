@@ -14,7 +14,9 @@ import {
   MergeWorktreeInputSchema,
   ResolveApprovalInputSchema,
   ResolveUserQuestionInputSchema,
+  SpawnAgentGroupWorktreeInputSchema,
   StartRunInputSchema,
+  ToggleTaskNodeReactionInputSchema,
   UpdateTaskInputSchema
 } from '@phasor/protocol';
 import type { Context, Hono } from 'hono';
@@ -499,13 +501,17 @@ export function registerTaskRoutes(
   });
 
   app.post('/api/tasks', async (c) => {
-    const body = await c.req.json();
-    const parsed = CreateTaskInputSchema.safeParse(body);
-    if (!parsed.success) {
-      return c.json({ error: parsed.error.flatten() }, 400);
+    try {
+      const body = await c.req.json();
+      const parsed = CreateTaskInputSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
+      }
+      const task = runtime.createTask(parsed.data);
+      return c.json(task, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
     }
-    const task = runtime.createTask(parsed.data);
-    return c.json(task, 201);
   });
 
   app.get('/api/tasks/:id', (c) => {
@@ -522,14 +528,18 @@ export function registerTaskRoutes(
   });
 
   app.patch('/api/tasks/:id', async (c) => {
-    const body = await c.req.json();
-    const parsed = UpdateTaskInputSchema.safeParse(body);
-    if (!parsed.success) {
-      return c.json({ error: parsed.error.flatten() }, 400);
+    try {
+      const body = await c.req.json();
+      const parsed = UpdateTaskInputSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.flatten() }, 400);
+      }
+      const updated = runtime.updateTask(c.req.param('id'), parsed.data);
+      if (!updated) return c.json({ error: 'Task not found' }, 404);
+      return c.json(updated);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
     }
-    const updated = runtime.updateTask(c.req.param('id'), parsed.data);
-    if (!updated) return c.json({ error: 'Task not found' }, 404);
-    return c.json(updated);
   });
 
   app.delete('/api/tasks/:id', (c) => {
@@ -586,6 +596,71 @@ export function registerTaskRoutes(
 
   app.get('/api/tasks/:id/runs', (c) => {
     return c.json(runtime.listRuns(c.req.param('id')));
+  });
+
+  app.get('/api/tasks/:id/group/presence', (c) => {
+    return c.json(runtime.getAgentGroupPresence(c.req.param('id')));
+  });
+
+  app.post('/api/tasks/:id/group/stop', (c) => {
+    return c.json(runtime.stopAgentGroupRound(c.req.param('id')));
+  });
+
+  app.post('/api/tasks/:id/group/continue', async (c) => {
+    let prompt: string | undefined;
+    try {
+      const body = (await c.req.json()) as { prompt?: unknown };
+      if (typeof body?.prompt === 'string' && body.prompt.trim()) {
+        prompt = body.prompt.trim();
+      }
+    } catch {
+      // Optional JSON body
+    }
+    try {
+      const run = runtime.continueAgentGroupRound(c.req.param('id'), prompt);
+      return c.json(run, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/tasks/:id/group/spawn-worktree', async (c) => {
+    let body: unknown = {};
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const parsed = SpawnAgentGroupWorktreeInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    try {
+      const result = runtime.spawnAgentGroupWorktreeTask(c.req.param('id'), parsed.data);
+      return c.json(result, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/tasks/:id/nodes/:nodeId/react', async (c) => {
+    let body: unknown = {};
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const parsed = ToggleTaskNodeReactionInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    const updated = runtime.toggleTaskNodeReaction(
+      c.req.param('id'),
+      c.req.param('nodeId'),
+      parsed.data
+    );
+    if (!updated) return c.json({ error: 'Task not found' }, 404);
+    return c.json(updated);
   });
 
   app.post('/api/tasks/:id/runs', async (c) => {

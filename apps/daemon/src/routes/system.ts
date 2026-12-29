@@ -169,6 +169,11 @@ export function registerSystemRoutes(
     return c.json(await runtime.detectAgents(refresh, { allowAntigravityCliProbe: refresh }));
   });
 
+  app.get('/api/agents/group-eligibility', async (c) => {
+    const refresh = c.req.query('refresh') === '1';
+    return c.json(await runtime.listAgentGroupEligibility(refresh));
+  });
+
   app.get('/api/agents/:id/commands', (c) => {
     const agentId = c.req.param('id');
     const taskId = c.req.query('taskId') || undefined;

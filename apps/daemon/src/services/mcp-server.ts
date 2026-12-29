@@ -1410,6 +1410,52 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     }
   },
   {
+    name: 'phasor_claim_group_task',
+    description:
+      'Atomically claim an actionable task dispatched inside an Agent Group Chat (browser/desktop action, command execution, or code change) so at most ONE agent owns and executes it. Pass spawnWorktree=false for lightweight/live actions (opening browser, desktop operations, quick checks) or spawnWorktree=true (default) for isolated Git Worktree code changes. Use claimKey="main" for a single shared task, or distinct claimKey values (e.g. "frontend", "backend", "tests") when the user splits out multiple parallel sub-tasks. If another agent already claimed it, this returns { claimed: false, alreadyClaimedBy } so you must NOT duplicate the work.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: {
+          type: 'string',
+          description: 'Optional group chat task ID; defaults to the current PHASOR_TASK_ID'
+        },
+        claimKey: {
+          type: 'string',
+          description:
+            'Normalized lock key for deduplication. Use "main" for a single task or a concise subtask slug (e.g. "frontend", "api-auth") for distinct sub-tasks.'
+        },
+        title: {
+          type: 'string',
+          description: 'Short clear title of the task being claimed'
+        },
+        prompt: {
+          type: 'string',
+          description: 'Concrete execution instructions for the isolated Git Worktree worker'
+        },
+        spawnWorktree: {
+          type: 'boolean',
+          description: 'Automatically spawn an isolated Git Worktree worker on win (default true)'
+        }
+      },
+      required: ['title', 'prompt']
+    }
+  },
+  {
+    name: 'phasor_list_group_claims',
+    description:
+      'List all claimed, running, and completed task claims in the current Agent Group Chat so members can inspect who owns what before claiming.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: {
+          type: 'string',
+          description: 'Optional group chat task ID; defaults to the current PHASOR_TASK_ID'
+        }
+      }
+    }
+  },
+  {
     name: 'phasor_spawn_worker',
     description:
       '[EXPLICIT SUB-TOPIC ONLY] Create a separate collaborating sub-topic (child task / split-pane workspace) for a worker agent. ONLY call this tool when the user EXPLICITLY asks to create/open a sub-topic (e.g. "创建子主题", "新建子主题", "开子主题", "分屏子主题", "create sub-topic"). For ALL other delegation requests (reviews, bug fixes, parallel/sequential tasks), ALWAYS use phasor_delegate_agents instead. After spawning the requested sub-topics, briefly inform the user and END YOUR TURN immediately without polling phasor_list_workers or sleeping — Phasor will automatically deliver all reports and wake you when done.',
@@ -1906,6 +1952,14 @@ async function executeToolCall(
         phasor_browser_storage: 'storage',
         phasor_browser_pdf: 'pdf'
       } as const;
+      const browserLock = runtime.acquireGroupRoundResourceLock(ctx, 'browser');
+      if (!browserLock.acquired) {
+        return toolSuccess({
+          skipped: true,
+          lockedBy: browserLock.ownerName,
+          message: `${browserLock.ownerName} 已在本轮接管浏览器操作，请勿重复操作；请简短确认交给对方或使用 <phasor-silent/> 保持静默。`
+        });
+      }
       try {
         const result = await runtime.executeBrowserAction(actionMap[name], args);
         return toolSuccess(result);
@@ -1915,6 +1969,14 @@ async function executeToolCall(
     }
 
     case 'phasor_browser_history': {
+      const browserLock = runtime.acquireGroupRoundResourceLock(ctx, 'browser');
+      if (!browserLock.acquired) {
+        return toolSuccess({
+          skipped: true,
+          lockedBy: browserLock.ownerName,
+          message: `${browserLock.ownerName} 已在本轮接管浏览器操作，请勿重复操作。`
+        });
+      }
       const op = String(args.action ?? '').trim();
       if (op !== 'back' && op !== 'forward' && op !== 'reload') {
         return toolError(`Unsupported history action "${op}". Use back, forward, or reload.`);
@@ -1928,6 +1990,14 @@ async function executeToolCall(
     }
 
     case 'phasor_browser_subagent': {
+      const browserLock = runtime.acquireGroupRoundResourceLock(ctx, 'browser');
+      if (!browserLock.acquired) {
+        return toolSuccess({
+          skipped: true,
+          lockedBy: browserLock.ownerName,
+          message: `${browserLock.ownerName} 已在本轮接管浏览器操作，请勿重复派发浏览器子代理。`
+        });
+      }
       try {
         const result = runtime.delegateBrowserSubagent({
           taskId: typeof args.taskId === 'string' ? args.taskId : ctx?.taskId,
@@ -1946,6 +2016,14 @@ async function executeToolCall(
     }
 
     case 'phasor_browser_batch': {
+      const browserLock = runtime.acquireGroupRoundResourceLock(ctx, 'browser');
+      if (!browserLock.acquired) {
+        return toolSuccess({
+          skipped: true,
+          lockedBy: browserLock.ownerName,
+          message: `${browserLock.ownerName} 已在本轮接管浏览器操作，请勿重复执行。`
+        });
+      }
       try {
         const result = await runtime.executeBrowserBatch(args);
         return toolSuccess(result);
@@ -1955,6 +2033,14 @@ async function executeToolCall(
     }
 
     case 'phasor_browser_run': {
+      const browserLock = runtime.acquireGroupRoundResourceLock(ctx, 'browser');
+      if (!browserLock.acquired) {
+        return toolSuccess({
+          skipped: true,
+          lockedBy: browserLock.ownerName,
+          message: `${browserLock.ownerName} 已在本轮接管浏览器操作，请勿重复执行脚本。`
+        });
+      }
       try {
         const result = await runtime.executeBrowserScript(args);
         return toolSuccess(result);
@@ -1964,6 +2050,14 @@ async function executeToolCall(
     }
 
     case 'phasor_browser_tabs': {
+      const browserLock = runtime.acquireGroupRoundResourceLock(ctx, 'browser');
+      if (!browserLock.acquired) {
+        return toolSuccess({
+          skipped: true,
+          lockedBy: browserLock.ownerName,
+          message: `${browserLock.ownerName} 已在本轮接管浏览器操作，请勿重复切换或新建标签页。`
+        });
+      }
       const op = String(args.action ?? 'list').trim();
       const opMap: Record<string, 'list_tabs' | 'new_tab' | 'close_tab' | 'focus_tab'> = {
         list: 'list_tabs',
@@ -2073,12 +2167,58 @@ async function executeToolCall(
         phasor_computer_drag: 'drag',
         phasor_computer_clipboard: 'clipboard'
       } as const;
+      const computerLock = runtime.acquireGroupRoundResourceLock(ctx, 'computer');
+      if (!computerLock.acquired) {
+        return toolSuccess({
+          skipped: true,
+          lockedBy: computerLock.ownerName,
+          message: `${computerLock.ownerName} 已在本轮接管桌面控制，请勿重复操作；请简短确认交给对方或使用 <phasor-silent/> 保持静默。`
+        });
+      }
       try {
         const result = await runtime.executeComputerAction(opMap[name], args);
         return toolSuccess(result);
       } catch (err) {
         return toolError(err instanceof Error ? err.message : String(err));
       }
+    }
+
+    case 'phasor_claim_group_task': {
+      const taskId =
+        (typeof args.taskId === 'string' && args.taskId.trim()) || ctx?.taskId?.trim() || '';
+      const title = typeof args.title === 'string' ? args.title.trim() : '';
+      const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : '';
+      const claimKey = typeof args.claimKey === 'string' ? args.claimKey.trim() : undefined;
+      if (!taskId || !title || !prompt) {
+        return toolError('Missing required arguments: title, prompt (and valid taskId context)');
+      }
+      const callerRun = ctx?.runId ? runtime.getRun(ctx.runId) : undefined;
+      try {
+        const result = runtime.claimGroupTask(taskId, {
+          claimKey,
+          title,
+          prompt,
+          memberId: callerRun?.groupMemberId ?? null,
+          agentId: callerRun?.agentId ?? null,
+          roundId: callerRun?.groupRoundId ?? null,
+          spawnWorktree: false
+        });
+        return toolSuccess(result);
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    case 'phasor_list_group_claims': {
+      const taskId =
+        (typeof args.taskId === 'string' && args.taskId.trim()) || ctx?.taskId?.trim() || '';
+      if (!taskId) {
+        return toolError('Missing required argument: taskId');
+      }
+      return toolSuccess({
+        taskId,
+        claims: runtime.listGroupTaskClaims(taskId)
+      });
     }
 
     case 'phasor_spawn_worker': {
@@ -2088,6 +2228,14 @@ async function executeToolCall(
       const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : '';
       if (!parentTaskId || !title || !agentId || !prompt) {
         return toolError('Missing required arguments: parentTaskId, title, agentId, prompt');
+      }
+      const parentTask = runtime.getTask(parentTaskId);
+      if (parentTask?.groupConfig?.enabled) {
+        return toolSuccess({
+          disabledInGroupChat: true,
+          message:
+            'Agent 群聊已关闭新建子主题（phasor_spawn_worker），请直接在当前群聊房间内完成任务与汇报，无需再拆分独立子主题。'
+        });
       }
       try {
         const { worker, run } = runtime.spawnWorkerSubTopic(parentTaskId, {
@@ -2211,6 +2359,16 @@ async function executeToolCall(
     }
 
     case 'phasor_delegate_agents': {
+      const delegateTaskId =
+        (typeof args.taskId === 'string' && args.taskId.trim()) || ctx?.taskId?.trim() || '';
+      const delegateTask = delegateTaskId ? runtime.getTask(delegateTaskId) : undefined;
+      if (delegateTask?.groupConfig?.enabled) {
+        return toolSuccess({
+          disabledInGroupChat: true,
+          message:
+            'Agent 群聊已关闭嵌套内联委派（phasor_delegate_agents）。当前群聊房间内已有全部成员直接对话协作，请直接发言回应或等用户 @ 指定队友，无需再发起内联委派。'
+        });
+      }
       const rawTasks = Array.isArray(args.tasks) ? args.tasks : [];
       if (rawTasks.length === 0) {
         return toolError(

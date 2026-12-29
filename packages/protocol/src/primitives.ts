@@ -72,3 +72,31 @@ export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
 
 export const ActiveTurnBehaviorSchema = z.enum(['steer', 'queue', 'replace']);
 export type ActiveTurnBehavior = z.infer<typeof ActiveTurnBehaviorSchema>;
+
+export const GroupRoundModeSchema = z.enum(['rolling_roundtable', 'parallel_burst']);
+export type GroupRoundMode = z.infer<typeof GroupRoundModeSchema>;
+
+export const GroupBanterModeSchema = z.enum(['all_chime_in', 'smart_pick', 'off']);
+export type GroupBanterMode = z.infer<typeof GroupBanterModeSchema>;
+
+export const GroupDepthModeSchema = z.enum(['concise', 'natural', 'deep']);
+export type GroupDepthMode = z.infer<typeof GroupDepthModeSchema>;
+
+export const GroupTurnRoleSchema = z.enum(['primary', 'roundtable', 'banter', 'synthesis']);
+export type GroupTurnRole = z.infer<typeof GroupTurnRoleSchema>;
+
+export const GroupReplyQuoteSchema = z.object({
+  messageId: z.string(),
+  senderName: z.string(),
+  senderHandle: z.string().nullable().default(null),
+  senderId: z.string().nullable().default(null),
+  excerpt: z.string()
+});
+export type GroupReplyQuote = z.infer<typeof GroupReplyQuoteSchema>;
+
+export const GroupMessageReactionSchema = z.object({
+  emoji: z.string().min(1),
+  actorIds: z.array(z.string()).default([]),
+  actorNames: z.array(z.string()).default([])
+});
+export type GroupMessageReaction = z.infer<typeof GroupMessageReactionSchema>;

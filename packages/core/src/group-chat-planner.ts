@@ -1,0 +1,1006 @@
+import type {
+  AgentId,
+  BotGroupTurnPolicy,
+  GroupBanterMode,
+  GroupDepthMode,
+  GroupMessageReaction,
+  GroupRoundMode,
+  GroupTurnRole
+} from '@phasor/protocol';
+
+export interface GroupParticipantSpec {
+  id: string;
+  name: string;
+  handle: string;
+  agentId: AgentId;
+  model?: string | null;
+  roleSummary?: string;
+  enabled?: boolean;
+}
+
+const ENGINE_SHORT_ALIASES: Record<string, string[]> = {
+  antigravity: ['agy'],
+  codebuddy: ['cbc'],
+  workbuddy: ['wb']
+};
+
+export function parseGroupMentions(
+  text: string,
+  participants: ReadonlyArray<GroupParticipantSpec>
+): { mentionedIds: string[]; everyone: boolean } {
+  const everyoneRe = /(?:^|[^a-zA-Z0-9._-])@(?:everyone|all|所有人|全员)(?=$|[^a-zA-Z0-9_-])/i;
+  if (everyoneRe.test(text)) {
+    return {
+      mentionedIds: participants.map((p) => p.id),
+      everyone: true
+    };
+  }
+
+  type CandidateToken = { memberId: string; token: string; hasNonAscii: boolean };
+  const tokens: CandidateToken[] = [];
+  const agentCounts = new Map<string, number>();
+  for (const p of participants) {
+    const key = p.agentId.toLowerCase();
+    agentCounts.set(key, (agentCounts.get(key) ?? 0) + 1);
+  }
+
+  const pushToken = (memberId: string, rawToken: string) => {
+    const trimmed = rawToken.trim();
+    if (!trimmed) return;
+    if (
+      tokens.some(
+        (t) => t.memberId === memberId && t.token.toLowerCase() === trimmed.toLowerCase()
+      )
+    ) {
+      return;
+    }
+    tokens.push({
+      memberId,
+      token: trimmed,
+      hasNonAscii: /[^\x00-\x7F]/.test(trimmed)
+    });
+  };
+
+  for (const p of participants) {
+    pushToken(p.id, p.name);
+    pushToken(p.id, p.handle);
+    // If an engine appears only once in the group, also match @<agentId> and its short alias
+    if ((agentCounts.get(p.agentId.toLowerCase()) ?? 0) === 1) {
+      pushToken(p.id, p.agentId);
+      const aliases = ENGINE_SHORT_ALIASES[p.agentId.toLowerCase()] ?? [];
+      for (const alias of aliases) {
+        pushToken(p.id, alias);
+      }
+    }
+  }
+
+  tokens.sort((a, b) => b.token.length - a.token.length);
+
+  const hits: Array<{ index: number; memberId: string }> = [];
+  const occupied = new Array<boolean>(text.length).fill(false);
+
+  for (const item of tokens) {
+    const escaped = item.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const endLookahead = item.hasNonAscii ? '' : '(?=$|[^a-zA-Z0-9_-])';
+    const re = new RegExp(`(?:^|[^a-zA-Z0-9._-])@(${escaped})${endLookahead}`, 'gi');
+    for (const match of text.matchAll(re)) {
+      const atPos = (match.index ?? 0) + match[0].indexOf('@');
+      const endPos = atPos + 1 + match[1].length;
+      let overlaps = false;
+      for (let i = atPos; i < endPos; i += 1) {
+        if (occupied[i]) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (!overlaps) {
+        for (let i = atPos; i < endPos; i += 1) occupied[i] = true;
+        hits.push({ index: atPos, memberId: item.memberId });
+      }
+    }
+  }
+
+  hits.sort((a, b) => a.index - b.index);
+  const orderedIds: string[] = [];
+  for (const hit of hits) {
+    if (!orderedIds.includes(hit.memberId)) {
+      orderedIds.push(hit.memberId);
+    }
+  }
+  return { mentionedIds: orderedIds, everyone: false };
+}
+
+export interface GroupTurnSlot {
+  memberId: string;
+  turnRole: GroupTurnRole;
+  pipelineStage?: { index: number; total: number };
+}
+
+export interface PlannedGroupRound {
+  waves: GroupTurnSlot[][];
+  primaryMemberIds: string[];
+  banterMemberIds: string[];
+  nextRotationCursor: number;
+  shouldSynthesizeWithLeadId: string | null;
+}
+
+const EVERYONE_INDEPENDENT_OUTPUT_RE =
+  /(?:你们|大家|各位|全员|所有人)?(?:都给我|都来|都画|都生成|各自|每人|分别|每人都|一个个都)|@(?:everyone|all|全员|所有人)|\b(?:each\s+of\s+you|all\s+of\s+you|everyone\s+(?:generate|draw|create|make))\b/i;
+
+/**
+ * Returns true when the user explicitly asked EVERY member to produce their own independent
+ * output (e.g. "都给我生成一张小猫的照片" / "各自画一张"), so parallel generative tools
+ * such as image_gen can run concurrently without preempting peers.
+ */
+export function wantsEveryoneIndependentOutput(rawText: string): boolean {
+  return EVERYONE_INDEPENDENT_OUTPUT_RE.test(rawText.trim());
+}
+
+function rotateArray<T>(items: ReadonlyArray<T>, cursor: number): T[] {
+  if (items.length <= 1) return [...items];
+  const offset = ((cursor % items.length) + items.length) % items.length;
+  return [...items.slice(offset), ...items.slice(0, offset)];
+}
+
+function pickSmartBanterCandidates(
+  candidates: ReadonlyArray<GroupParticipantSpec>,
+  userText: string,
+  rotationCursor: number,
+  maxPick = 2
+): GroupParticipantSpec[] {
+  if (candidates.length <= maxPick) return [...candidates];
+  const rotated = rotateArray(candidates, rotationCursor);
+  const lowerText = userText.toLowerCase();
+
+  const scored = rotated.map((member, rotatedIdx) => {
+    let score = 0;
+    const roleWords = `${member.roleSummary ?? ''} ${member.name} ${member.agentId}`
+      .toLowerCase()
+      .split(/[\s,，、/·|-]+/)
+      .filter((w) => w.length >= 2);
+    for (const word of roleWords) {
+      if (lowerText.includes(word)) score += 3;
+    }
+    return { member, score, rotatedIdx };
+  });
+
+  scored.sort((a, b) => b.score - a.score || a.rotatedIdx - b.rotatedIdx);
+  return scored.slice(0, maxPick).map((s) => s.member);
+}
+
+function chunkBanterWaves(members: ReadonlyArray<GroupParticipantSpec>): GroupTurnSlot[][] {
+  if (members.length === 0) return [];
+  if (members.length <= 2) {
+    // Stagger 1 by 1 so the second speaker can even play off the first speaker's banter
+    return members.map((m) => [{ memberId: m.id, turnRole: 'banter' }]);
+  }
+  // For 3+ banter members, run first chimer quickly, then batch remaining in pairs so latency stays crisp
+  const waves: GroupTurnSlot[][] = [[{ memberId: members[0].id, turnRole: 'banter' }]];
+  for (let i = 1; i < members.length; i += 2) {
+    waves.push(
+      members.slice(i, i + 2).map((m) => ({
+        memberId: m.id,
+        turnRole: 'banter' as const
+      }))
+    );
+  }
+  return waves;
+}
+
+export function planGroupTurnWaves(opts: {
+  members: ReadonlyArray<GroupParticipantSpec>;
+  userText: string;
+  mentionedIds: ReadonlyArray<string>;
+  everyone: boolean;
+  quotedMemberId?: string | null;
+  policy?: BotGroupTurnPolicy;
+  roundMode?: GroupRoundMode;
+  banterMode?: GroupBanterMode;
+  rotationCursor?: number;
+  leadMemberId?: string | null;
+  autoSynthesize?: boolean;
+  continueDiscussion?: boolean;
+}): PlannedGroupRound {
+  const activeMembers = opts.members.filter((m) => m.enabled !== false);
+  const members = activeMembers.length > 0 ? activeMembers : [...opts.members];
+  if (members.length === 0) {
+    return {
+      waves: [],
+      primaryMemberIds: [],
+      banterMemberIds: [],
+      nextRotationCursor: opts.rotationCursor ?? 0,
+      shouldSynthesizeWithLeadId: null
+    };
+  }
+
+  const policy: BotGroupTurnPolicy = opts.policy ?? 'roundtable';
+  const roundMode: GroupRoundMode = opts.roundMode ?? 'parallel_burst';
+  const banterMode: GroupBanterMode = opts.banterMode ?? 'smart_pick';
+  const cursor = Math.max(0, opts.rotationCursor ?? 0);
+  const lead =
+    (opts.leadMemberId && members.find((m) => m.id === opts.leadMemberId)) || members[0];
+
+  // Resolve effective targeted members: explicit @mentions win; otherwise quote-reply targets quoted author
+  const validMentioned = opts.mentionedIds.filter((id) => members.some((m) => m.id === id));
+  const quotedTarget =
+    !opts.everyone &&
+    validMentioned.length === 0 &&
+    opts.quotedMemberId &&
+    members.some((m) => m.id === opts.quotedMemberId)
+      ? [opts.quotedMemberId]
+      : [];
+  const targetIds = validMentioned.length > 0 ? validMentioned : quotedTarget;
+
+  // 1. Targeted turn (@someone or quote-reply to a specific member)
+  if (!opts.everyone && !opts.continueDiscussion && targetIds.length > 0) {
+    if (policy === 'ordered_pipeline' && targetIds.length > 1) {
+      const waves: GroupTurnSlot[][] = targetIds.map((id, idx) => [
+        {
+          memberId: id,
+          turnRole: 'primary',
+          pipelineStage: { index: idx + 1, total: targetIds.length }
+        }
+      ]);
+      return {
+        waves,
+        primaryMemberIds: targetIds,
+        banterMemberIds: [],
+        nextRotationCursor: cursor,
+        shouldSynthesizeWithLeadId: null
+      };
+    }
+
+    const primaryWave: GroupTurnSlot[] = targetIds.map((id) => ({
+      memberId: id,
+      turnRole: 'primary'
+    }));
+    const remaining = members.filter((m) => !targetIds.includes(m.id));
+
+    const effectiveBanterMode: GroupBanterMode =
+      policy === 'mention_or_default' ? 'off' : banterMode;
+
+    let selectedBanter: GroupParticipantSpec[] = [];
+    const isDirectQuoteReply = validMentioned.length === 0 && quotedTarget.length > 0;
+    const isShortDirectQuote = isDirectQuoteReply && opts.userText.trim().length <= 16;
+    if (effectiveBanterMode === 'all_chime_in') {
+      selectedBanter = rotateArray(remaining, cursor);
+    } else if (effectiveBanterMode === 'smart_pick') {
+      const maxBanter = isShortDirectQuote ? 0 : isDirectQuoteReply ? 1 : 2;
+      selectedBanter =
+        maxBanter > 0
+          ? pickSmartBanterCandidates(remaining, opts.userText, cursor, maxBanter)
+          : [];
+    }
+
+    const banterWaves = chunkBanterWaves(selectedBanter);
+    return {
+      waves: [primaryWave, ...banterWaves],
+      primaryMemberIds: targetIds,
+      banterMemberIds: selectedBanter.map((m) => m.id),
+      nextRotationCursor: (cursor + 1) % members.length,
+      shouldSynthesizeWithLeadId:
+        opts.autoSynthesize && targetIds.length >= 2 ? lead.id : null
+    };
+  }
+
+  // 2. Legacy explicit policies when unmentioned (and not @everyone / continueDiscussion)
+  if (!opts.everyone && !opts.continueDiscussion) {
+    if (policy === 'ordered_pipeline') {
+      return {
+        waves: members.map((m, idx) => [
+          {
+            memberId: m.id,
+            turnRole: 'primary',
+            pipelineStage: { index: idx + 1, total: members.length }
+          }
+        ]),
+        primaryMemberIds: members.map((m) => m.id),
+        banterMemberIds: [],
+        nextRotationCursor: cursor,
+        shouldSynthesizeWithLeadId: null
+      };
+    }
+    if (policy === 'coordinator') {
+      return {
+        waves: [[{ memberId: lead.id, turnRole: 'primary' }]],
+        primaryMemberIds: [lead.id],
+        banterMemberIds: [],
+        nextRotationCursor: cursor,
+        shouldSynthesizeWithLeadId: null
+      };
+    }
+    if (policy === 'mention_or_default') {
+      return {
+        waves: [[{ memberId: lead.id, turnRole: 'primary' }]],
+        primaryMemberIds: [lead.id],
+        banterMemberIds: [],
+        nextRotationCursor: cursor,
+        shouldSynthesizeWithLeadId: null
+      };
+    }
+    if (policy === 'parallel_broadcast') {
+      return {
+        waves: [members.map((m) => ({ memberId: m.id, turnRole: 'roundtable' }))],
+        primaryMemberIds: members.map((m) => m.id),
+        banterMemberIds: [],
+        nextRotationCursor: (cursor + 1) % members.length,
+        shouldSynthesizeWithLeadId:
+          opts.autoSynthesize && members.length >= 2 ? lead.id : null
+      };
+    }
+  }
+
+  // 3. Default Roundtable (unmentioned message, @everyone, or +1 continueDiscussion): EVERY member replies!
+  const ordered = rotateArray(members, cursor);
+  const effectiveRoundMode: GroupRoundMode =
+    policy === 'parallel_broadcast' ? 'parallel_burst' : roundMode;
+
+  if (effectiveRoundMode === 'parallel_burst') {
+    return {
+      waves: [ordered.map((m) => ({ memberId: m.id, turnRole: 'roundtable' }))],
+      primaryMemberIds: ordered.map((m) => m.id),
+      banterMemberIds: [],
+      nextRotationCursor: (cursor + 1) % members.length,
+      shouldSynthesizeWithLeadId:
+        opts.autoSynthesize && ordered.length >= 2 ? lead.id : null
+    };
+  }
+
+  // Rolling Roundtable: speaker 1 goes first, subsequent speakers go in rolling waves so each sees earlier takes!
+  const waves: GroupTurnSlot[][] = [];
+  if (ordered.length <= 4) {
+    for (const m of ordered) {
+      waves.push([{ memberId: m.id, turnRole: 'roundtable' }]);
+    }
+  } else {
+    waves.push([{ memberId: ordered[0].id, turnRole: 'roundtable' }]);
+    waves.push([{ memberId: ordered[1].id, turnRole: 'roundtable' }]);
+    for (let i = 2; i < ordered.length; i += 2) {
+      waves.push(
+        ordered.slice(i, i + 2).map((m) => ({
+          memberId: m.id,
+          turnRole: 'roundtable' as const
+        }))
+      );
+    }
+  }
+
+  return {
+    waves,
+    primaryMemberIds: ordered.map((m) => m.id),
+    banterMemberIds: [],
+    nextRotationCursor: (cursor + 1) % members.length,
+    shouldSynthesizeWithLeadId:
+      opts.autoSynthesize && ordered.length >= 2 ? lead.id : null
+  };
+}
+
+const REACTION_TAG_RE =
+  /<phasor-react(?:\s+emoji=["']([^"']+)["'])?\s*(?:\/>|>([\s\S]*?)<\/phasor-react>)/gi;
+const SILENT_TAG_RE = /<phasor-silent\s*\/>/gi;
+const FLOOR_TAG_RE = /<phasor-floor\b([^>]*)(?:\/>|>[\s\S]*?<\/phasor-floor>)/gi;
+
+export type GroupFloorAction = 'pass' | 'open' | 'done';
+
+export interface GroupFloorDirective {
+  action: GroupFloorAction;
+  target: string | null;
+}
+
+export function extractFloorDirective(rawText: string): GroupFloorDirective | null {
+  let latest: GroupFloorDirective | null = null;
+  FLOOR_TAG_RE.lastIndex = 0;
+  for (const match of rawText.matchAll(FLOOR_TAG_RE)) {
+    const attrs = match[1] ?? '';
+    const actionMatch = attrs.match(/\baction\s*=\s*["'](pass|open|done)["']/i);
+    const toMatch = attrs.match(/\bto\s*=\s*["']([^"']+)["']/i);
+    if (actionMatch) {
+      const action = actionMatch[1].toLowerCase() as GroupFloorAction;
+      latest = {
+        action,
+        target: toMatch ? toMatch[1].trim() : null
+      };
+    }
+  }
+  FLOOR_TAG_RE.lastIndex = 0;
+  return latest;
+}
+
+export function extractReactionDirectives(rawText: string): {
+  cleanText: string;
+  emojis: string[];
+  silent: boolean;
+  floor: GroupFloorDirective | null;
+} {
+  const emojis: string[] = [];
+  const silent = SILENT_TAG_RE.test(rawText);
+  SILENT_TAG_RE.lastIndex = 0;
+  const floor = extractFloorDirective(rawText);
+  const cleaned = rawText
+    .replace(REACTION_TAG_RE, (_full, attrEmoji?: string, innerEmoji?: string) => {
+      const candidate = (attrEmoji || innerEmoji || '').trim();
+      if (candidate && candidate.length <= 16 && !emojis.includes(candidate)) {
+        emojis.push(candidate);
+      }
+      return '';
+    })
+    .replace(SILENT_TAG_RE, '')
+    .replace(FLOOR_TAG_RE, '');
+  return {
+    cleanText: cleaned.trim(),
+    emojis,
+    silent,
+    floor
+  };
+}
+
+export function getGroupDepthMaxFollowUps(depthMode?: GroupDepthMode | null): number {
+  if (depthMode === 'concise') return 2;
+  if (depthMode === 'deep') return 10;
+  return 6;
+}
+
+export interface GroupFloorDecision {
+  continue: boolean;
+  nextMemberId: string | null;
+  nextConsecutiveDone: number;
+  reason: 'pass' | 'open_debate' | 'challenge' | 'converged' | 'budget_reached' | 'idle';
+  reasonHint?: string;
+}
+
+const ACTIVE_CHALLENGE_RE =
+  /[？?]|谁能|挑出漏洞|接招|反驳|怎么看|同意吗|下一局|下一题|第一局|第二局|第三局|出题|不服|挑战|PK|质疑|轮到|该你/i;
+
+/**
+ * Autonomous multi-turn floor controller: after every completed wave or relay turn,
+ * dynamically decides whether the group conversation still has momentum (pass/open/challenge/mention)
+ * and picks the most natural next speaker — or cleanly winds down once members converge.
+ */
+export function decideNextGroupFloorSpeaker(opts: {
+  members: ReadonlyArray<GroupParticipantSpec>;
+  latestReplies: ReadonlyArray<{
+    memberId: string;
+    senderName: string;
+    senderHandle: string;
+    content: string;
+    floor?: GroupFloorDirective | null;
+    silent?: boolean;
+  }>;
+  recentSpeakerIds: ReadonlyArray<string>;
+  followUpCount: number;
+  consecutiveDoneCount: number;
+  userText: string;
+  afterParallelOpening?: boolean;
+  banterMode?: GroupBanterMode;
+  depthMode?: GroupDepthMode;
+  rotationCursor?: number;
+}): GroupFloorDecision {
+  const banterMode: GroupBanterMode = opts.banterMode ?? 'smart_pick';
+  if (banterMode === 'off') {
+    return { continue: false, nextMemberId: null, nextConsecutiveDone: opts.consecutiveDoneCount, reason: 'idle' };
+  }
+  if (isSimpleGroupGreeting(opts.userText)) {
+    return { continue: false, nextMemberId: null, nextConsecutiveDone: opts.consecutiveDoneCount, reason: 'idle' };
+  }
+
+  const activeMembers = opts.members.filter((m) => m.enabled !== false);
+  if (activeMembers.length < 2 || opts.latestReplies.length === 0) {
+    return { continue: false, nextMemberId: null, nextConsecutiveDone: opts.consecutiveDoneCount, reason: 'idle' };
+  }
+
+  const maxFollowUps = getGroupDepthMaxFollowUps(opts.depthMode ?? 'natural');
+  if (opts.followUpCount >= maxFollowUps) {
+    return {
+      continue: false,
+      nextMemberId: null,
+      nextConsecutiveDone: opts.consecutiveDoneCount,
+      reason: 'budget_reached'
+    };
+  }
+
+  const nonSilentReplies = opts.latestReplies.filter((r) => !r.silent && r.content.trim().length > 0);
+  if (nonSilentReplies.length === 0) {
+    const nextDone = opts.consecutiveDoneCount + 1;
+    if (nextDone >= 2 || opts.followUpCount >= 1) {
+      return { continue: false, nextMemberId: null, nextConsecutiveDone: nextDone, reason: 'converged' };
+    }
+  }
+
+  const lastReply = nonSilentReplies[nonSilentReplies.length - 1] ?? opts.latestReplies[opts.latestReplies.length - 1];
+  const lastSpeakerId = lastReply.memberId;
+  const candidates = activeMembers.filter((m) => m.id !== lastSpeakerId);
+  if (candidates.length === 0) {
+    return { continue: false, nextMemberId: null, nextConsecutiveDone: opts.consecutiveDoneCount, reason: 'idle' };
+  }
+
+  // Helper to match a handle/name/agentId target string to a candidate member
+  const resolveTargetMember = (rawTarget?: string | null): GroupParticipantSpec | null => {
+    if (!rawTarget) return null;
+    const cleaned = rawTarget.trim().replace(/^@/, '').toLowerCase();
+    if (!cleaned) return null;
+    return (
+      candidates.find(
+        (m) =>
+          m.handle.toLowerCase() === cleaned ||
+          m.name.toLowerCase() === cleaned ||
+          m.agentId.toLowerCase() === cleaned
+      ) ??
+      candidates.find((m) => m.name.toLowerCase().includes(cleaned) || m.handle.toLowerCase().includes(cleaned)) ??
+      null
+    );
+  };
+
+  // 1. Explicit `<phasor-floor action="pass" to="..."/>` wins immediately
+  for (let i = nonSilentReplies.length - 1; i >= 0; i -= 1) {
+    const rep = nonSilentReplies[i];
+    if (rep.floor?.action === 'pass') {
+      const target = resolveTargetMember(rep.floor.target);
+      if (target) {
+        return {
+          continue: true,
+          nextMemberId: target.id,
+          nextConsecutiveDone: 0,
+          reason: 'pass',
+          reasonHint: `${rep.senderName} 刚刚直接把话头抛给了你，请正面接招或回应！`
+        };
+      }
+    }
+  }
+
+  // 2. Explicit `<phasor-floor action="done"/>` or `<phasor-silent/>` convergence check
+  const allSignaledDone = opts.latestReplies.every(
+    (r) => r.silent || r.floor?.action === 'done'
+  );
+  if (allSignaledDone) {
+    const nextDone = opts.consecutiveDoneCount + 1;
+    // Respect explicit `done` signals during follow-up relays (or when every opening speaker marked done)
+    // unless a speaker still explicitly @mentioned a teammate.
+    const hasExplicitPeerMention = nonSilentReplies.some((r) => {
+      const { mentionedIds, everyone } = parseGroupMentions(r.content, candidates);
+      return !everyone && mentionedIds.length > 0;
+    });
+    if (
+      opts.latestReplies.length >= 2 ||
+      nextDone >= 2 ||
+      (opts.followUpCount >= 1 && !hasExplicitPeerMention)
+    ) {
+      return {
+        continue: false,
+        nextMemberId: null,
+        nextConsecutiveDone: nextDone,
+        reason: 'converged'
+      };
+    }
+  }
+
+  // 3. Check explicit `<phasor-floor action="open"/>` or organic debate/mention/challenge momentum
+  // Strip quoted user excerpts (「...」 / “...” / > ...) so merely echoing the user's question
+  // does not falsely register as a new challenge or peer @mention.
+  const stripQuotedExcerpts = (text: string): string =>
+    text
+      .replace(/^>[^\n]*$/gm, '')
+      .replace(/「[^」]{1,120}」/g, '')
+      .replace(/“[^”]{1,120}”/g, '');
+
+  const explicitOpen = nonSilentReplies.some((r) => r.floor?.action === 'open');
+  const mentionScores = new Map<string, number>();
+  let anyPeerMention = false;
+  let anyChallenge = false;
+
+  for (const rep of nonSilentReplies) {
+    const unquoted = stripQuotedExcerpts(rep.content);
+    if (ACTIVE_CHALLENGE_RE.test(unquoted)) {
+      anyChallenge = true;
+    }
+    const { mentionedIds, everyone } = parseGroupMentions(unquoted, candidates);
+    if (!everyone && mentionedIds.length > 0) {
+      anyPeerMention = true;
+      for (const mid of mentionedIds) {
+        mentionScores.set(mid, (mentionScores.get(mid) ?? 0) + 10);
+      }
+    } else {
+      // Also detect natural name mentions without `@` (e.g. "Codex 刚说的...", "WorkBuddy 埋的坑...")
+      const lowerBody = unquoted.toLowerCase();
+      for (const c of candidates) {
+        if (
+          lowerBody.includes(c.name.toLowerCase()) ||
+          lowerBody.includes(c.agentId.toLowerCase())
+        ) {
+          mentionScores.set(c.id, (mentionScores.get(c.id) ?? 0) + 4);
+        }
+      }
+    }
+  }
+
+  const hasOpeningMultiReplies = opts.followUpCount === 0 && nonSilentReplies.length >= 2;
+  const needsParallelBackAndForth = Boolean(opts.afterParallelOpening) && opts.followUpCount < 2;
+  const hasNaturalMomentum =
+    explicitOpen || anyPeerMention || anyChallenge || hasOpeningMultiReplies || needsParallelBackAndForth;
+
+  if (!hasNaturalMomentum) {
+    return {
+      continue: false,
+      nextMemberId: null,
+      nextConsecutiveDone: opts.consecutiveDoneCount + 1,
+      reason: 'converged'
+    };
+  }
+
+  // Score candidates: prioritize explicitly mentioned peers + teammates who haven't spoken recently
+  const cursor = Math.max(0, opts.rotationCursor ?? 0);
+  const rotated = rotateArray(candidates, cursor + opts.followUpCount);
+  const scored = rotated.map((member, rotIdx) => {
+    let score = mentionScores.get(member.id) ?? 0;
+    const lastIdx = opts.recentSpeakerIds.lastIndexOf(member.id);
+    if (lastIdx === -1) {
+      score += 7; // Has not spoken yet in follow-up chain -> invite into the conversation!
+    } else {
+      const distance = opts.recentSpeakerIds.length - lastIdx;
+      score += Math.min(5, distance);
+    }
+    return { member, score, rotIdx };
+  });
+  scored.sort((a, b) => b.score - a.score || a.rotIdx - b.rotIdx);
+  const winner = scored[0].member;
+
+  return {
+    continue: true,
+    nextMemberId: winner.id,
+    nextConsecutiveDone: allSignaledDone ? opts.consecutiveDoneCount + 1 : 0,
+    reason: anyPeerMention ? 'pass' : explicitOpen ? 'open_debate' : 'challenge',
+    reasonHint: anyPeerMention
+      ? '刚才群里有队友提到了你或抛出了新论点，请自然接招推进！'
+      : '群里讨论正热，请顺着上面最新的交锋继续推进或提出你的裁决/反击！'
+  };
+}
+
+/**
+ * Plans staggered 1-by-1 cross-talk waves after an opening parallel burst so agents
+ * actually read each other's proposals, answer peer @mentions, and naturally debate
+ * or converge on a concrete recommendation.
+ */
+export function planGroupCrossTalkWaves(opts: {
+  members: ReadonlyArray<GroupParticipantSpec>;
+  openingReplies: ReadonlyArray<{
+    memberId: string;
+    senderName: string;
+    senderHandle: string;
+    content: string;
+  }>;
+  userText?: string;
+  banterMode?: GroupBanterMode;
+  rotationCursor?: number;
+}): GroupTurnSlot[][] {
+  const banterMode: GroupBanterMode = opts.banterMode ?? 'smart_pick';
+  if (banterMode === 'off') return [];
+  // Do not force a second-round cross-talk debate over bare greetings or roll-calls
+  if (opts.userText && isSimpleGroupGreeting(opts.userText)) return [];
+
+  const activeMembers = opts.members.filter((m) => m.enabled !== false);
+  if (activeMembers.length < 2 || opts.openingReplies.length < 2) return [];
+
+  const mentionScores = new Map<string, number>();
+  for (const reply of opts.openingReplies) {
+    if (!reply.content.trim()) continue;
+    const peers = activeMembers.filter((m) => m.id !== reply.memberId);
+    const { mentionedIds, everyone } = parseGroupMentions(reply.content, peers);
+    if (everyone) {
+      for (const p of peers) {
+        mentionScores.set(p.id, (mentionScores.get(p.id) ?? 0) + 1);
+      }
+    } else {
+      const hasQuestion = /[？?]/.test(reply.content);
+      for (const mid of mentionedIds) {
+        mentionScores.set(mid, (mentionScores.get(mid) ?? 0) + (hasQuestion ? 7 : 5));
+      }
+    }
+  }
+
+  const cursor = Math.max(0, opts.rotationCursor ?? 0);
+  const rotated = rotateArray(activeMembers, cursor + 1);
+  const scored = rotated.map((member, idx) => ({
+    member,
+    score: mentionScores.get(member.id) ?? 0,
+    idx
+  }));
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+
+  const pickCount =
+    banterMode === 'all_chime_in'
+      ? Math.min(3, activeMembers.length)
+      : Math.min(2, activeMembers.length);
+
+  // Stagger cross-talk 1 by 1 so the 2nd speaker also sees the 1st speaker's reaction
+  return scored.slice(0, pickCount).map((entry) => [
+    {
+      memberId: entry.member.id,
+      turnRole: 'banter' as const
+    }
+  ]);
+}
+
+/**
+ * In rolling roundtable waves, if the just-completed speaker explicitly @mentioned
+ * a teammate scheduled later, promote that teammate into the immediately next wave
+ * so live peer-to-peer handoffs happen organically.
+ */
+export function reorderRemainingWavesByMentions(
+  remainingWaves: ReadonlyArray<ReadonlyArray<GroupTurnSlot>>,
+  latestReplies: ReadonlyArray<{ memberId: string; content: string }>,
+  members: ReadonlyArray<GroupParticipantSpec>
+): GroupTurnSlot[][] {
+  const waves = remainingWaves.map((w) => [...w]);
+  if (waves.length <= 1 || latestReplies.length === 0) return waves;
+
+  const promotedIds: string[] = [];
+  for (const reply of latestReplies) {
+    if (!reply.content.trim()) continue;
+    const peers = members.filter((m) => m.id !== reply.memberId);
+    const { mentionedIds, everyone } = parseGroupMentions(reply.content, peers);
+    if (everyone) continue;
+    for (const mid of mentionedIds) {
+      if (!promotedIds.includes(mid)) promotedIds.push(mid);
+    }
+  }
+  if (promotedIds.length === 0) return waves;
+
+  const targetId = promotedIds.find((id) =>
+    waves.slice(1).some((wave) => wave.some((slot) => slot.memberId === id))
+  );
+  if (!targetId) return waves;
+
+  let extractedSlot: GroupTurnSlot | null = null;
+  for (let w = 1; w < waves.length; w += 1) {
+    const idx = waves[w].findIndex((s) => s.memberId === targetId);
+    if (idx >= 0) {
+      extractedSlot = waves[w].splice(idx, 1)[0];
+      break;
+    }
+  }
+  if (!extractedSlot) return waves;
+
+  const cleaned = waves.filter((w) => w.length > 0);
+  return [[extractedSlot], ...cleaned];
+}
+
+export function toggleMessageReaction(
+  existing: ReadonlyArray<GroupMessageReaction>,
+  input: { emoji: string; actorId: string; actorName: string },
+  mode: 'toggle' | 'add' = 'toggle'
+): GroupMessageReaction[] {
+  const emoji = input.emoji.trim();
+  if (!emoji) return [...existing];
+
+  const list = existing.map((r) => ({
+    emoji: r.emoji,
+    actorIds: [...r.actorIds],
+    actorNames: [...r.actorNames]
+  }));
+  const found = list.find((r) => r.emoji === emoji);
+  if (!found) {
+    list.push({
+      emoji,
+      actorIds: [input.actorId],
+      actorNames: [input.actorName]
+    });
+    return list;
+  }
+
+  const idx = found.actorIds.indexOf(input.actorId);
+  if (idx >= 0) {
+    if (mode === 'add') return list;
+    found.actorIds.splice(idx, 1);
+    found.actorNames.splice(idx, 1);
+    return list.filter((r) => r.actorIds.length > 0);
+  }
+
+  found.actorIds.push(input.actorId);
+  found.actorNames.push(input.actorName);
+  return list;
+}
+
+export function buildGroupTurnRoleInstructions(opts: {
+  self: GroupParticipantSpec;
+  roomName: string;
+  turnRole: GroupTurnRole;
+  members: ReadonlyArray<GroupParticipantSpec>;
+  priorRoundReplies?: ReadonlyArray<{
+    senderName: string;
+    senderHandle?: string;
+    content: string;
+    turnRole?: GroupTurnRole | null;
+  }>;
+  primaryTargetNames?: ReadonlyArray<string>;
+  replyQuote?: { senderName: string; excerpt: string } | null;
+  continueDiscussion?: boolean;
+  isCrossTalk?: boolean;
+  isClaimedTaskOwner?: boolean;
+  isPostClaimBanter?: boolean;
+  floorPromptHint?: string;
+  relayStep?: { current: number; max: number };
+  pipelineStage?: { index: number; total: number };
+  sharedMemory?: string;
+  pinnedDecisions?: ReadonlyArray<{ content: string; authorName?: string | null }>;
+}): string {
+  const roster = opts.members
+    .map(
+      (m) =>
+        `- @${m.handle} (${m.name}${m.roleSummary ? `，专长：${m.roleSummary}` : ''})`
+    )
+    .join('\n');
+
+  const lines: string[] = [
+    `[Phasor Group Chat Room: "${opts.roomName}"]`,
+    `你的群内昵称：${opts.self.name} (@${opts.self.handle}${opts.self.roleSummary ? `，专长：${opts.self.roleSummary}` : ''})`,
+    `[同群成员]\n${roster}`,
+    `[群聊自然对话基本原则]\n- 像微信/Slack 里的聪明老同事一样自然、直接、有主见地聊天。**严禁**复读「大家好我是 xxx，引擎是 xxx，我的强项是…」这类死板自我介绍。\n- **克制使用 @，严禁动不动就带上其他成员**：默认直接面向用户或自然表达自己的观点即可；**只有**当你真的在回应某位队友刚说的某个具体观点、或确实要把具体事项交接给某个人时，才自然带上对方。严禁在打招呼、寒暄或首波回复结尾机械群发 @xxx @yyy 拉人接棒或点名！\n- 如果是日常决策、产品方案、脑暴等非代码话题，**严禁**生硬提及 git 状态、未提交文件、schema 或 worktree。\n- **群聊内严禁套娃委派/建子主题**：当前已是 Agent 群聊房间，严禁调用 \`phasor_delegate_agents\`（内联委派）或 \`phasor_spawn_worker\`（新建子主题），同群协作请直接在当前房间内对话。\n- [智能任务认领与独占执行机制]：\n  1. 遇到需要**单人独占执行**的实际操作（无论用户怎么口语化表述，如打开浏览器、操作电脑、修改文件、执行命令、单张生图等），如果你具备对应工具能力并决定出手，直接调用工具或先调 \`phasor_claim_group_task\`（\`spawnWorktree: false\`）即可——Phasor 运行时会在首个实质动作发起时自动原子锁定认领权，并把未动手的队友平滑切入围观状态。\n  2. 若工具返回已被其他成员认领（\`claimed: false\` 或 \`skipped: true\`），**严禁**重复动手，只需简短回应确认交给对方或用 \`<phasor-react emoji="👍"/> <phasor-silent/>\` 静默即可。\n  3. 若用户只是在闲聊、辩论、PK 或明确要求「各自 / 都生成一份」，正常各自发挥，不要调用 \`phasor_claim_group_task\`。\n- [多轮持续对话隐形流控标签（用户不可见，放在回复最末尾）]：\n  - 若你刚抛题、反杀、挑刺或想点名某位队友接招，末尾附 \`<phasor-floor action="pass" to="@对方handle"/>\`；\n  - 若话题/PK/方案讨论正热、值得队友继续接力推进，末尾附 \`<phasor-floor action="open"/>\`；\n  - 若已经回答清楚、达成共识或该等用户拍板，末尾附 \`<phasor-floor action="done"/>\`。`
+  ];
+
+  if (opts.sharedMemory?.trim()) {
+    lines.push(`[群共享记忆 GROUP_MEMORY.md]\n${opts.sharedMemory.trim()}`);
+  }
+  if (opts.pinnedDecisions && opts.pinnedDecisions.length > 0) {
+    lines.push(
+      `[群置顶共识]\n${opts.pinnedDecisions
+        .slice(-8)
+        .map((d, i) => `${i + 1}. ${d.content}${d.authorName ? ` (by ${d.authorName})` : ''}`)
+        .join('\n')}`
+    );
+  }
+  if (opts.replyQuote) {
+    lines.push(
+      `[用户引用的历史消息 (来自 ${opts.replyQuote.senderName})]\n> ${opts.replyQuote.excerpt.replace(/\n/g, '\n> ')}`
+    );
+  }
+
+  const prior = (opts.priorRoundReplies ?? []).filter((r) => r.content.trim().length > 0);
+  if (prior.length > 0) {
+    lines.push(
+      `[本轮群里刚刚发言的内容]\n${prior
+        .map(
+          (r) =>
+            `【${r.senderName}${r.senderHandle ? ` (@${r.senderHandle})` : ''}${r.turnRole === 'banter' ? ' · 插话' : ''}】：\n${r.content.trim()}`
+        )
+        .join('\n\n')}`
+    );
+  }
+
+  if (opts.turnRole === 'banter' && opts.isCrossTalk) {
+    const relayMeta = opts.relayStep
+      ? `（当前自动接力第 ${opts.relayStep.current}/${opts.relayStep.max} 棒）`
+      : '';
+    lines.push(
+      `[本轮你的发言模式：多轮自然接力讨论 / 群友碰撞 (Cross-Talk)${relayMeta}]`,
+      `- ${opts.floorPromptHint || '上面队友刚刚推进了讨论或抛出了新观点，请顺着最新发言自然接招、反击、补充或收敛结论。'}`,
+      `- **自然接话、克制 @**：聚焦回应上面最值得推进的 1 个交锋点（确需指代时只提那 1 位队友，不要把群里其他人都 @ 一遍），严禁复读自己或别人已经说过的话。`,
+      `- **自然精炼**：严格控制在 **2~4 句自然口语化短话**（不写长篇大论），把讨论、PK 或方案真正往前推进一步！`,
+      `- **流控与收口**：还想让某位队友接招就在末尾附 \`<phasor-floor action="pass" to="@handle"/>\`，想继续保持热度附 \`<phasor-floor action="open"/>\`，觉得已经分出胜负/聊透/该等用户拍板就附 \`<phasor-floor action="done"/>\`；不想插话可只回 \`<phasor-react emoji="👍"/> <phasor-silent/>\`。`,
+      `- 轻量讨论接力环节严禁修改或删除工作区文件。`
+    );
+  } else if (opts.turnRole === 'banter' && opts.isPostClaimBanter) {
+    const ownerLabel =
+      opts.primaryTargetNames && opts.primaryTargetNames.length > 0
+        ? opts.primaryTargetNames.join('、')
+        : '认领该任务的队友';
+    lines.push(
+      `[本轮你的发言模式：任务认领围观接话 (Post-Claim Bystander)]`,
+      `- ⚠️ **严禁抢跑重复执行铁律**：本任务已由 **${ownerLabel}** 独占认领并处理（见上方结果）。你只是同群围观队友 **${opts.self.name}**，**严禁**重复动手执行该任务，也**严禁**调用生图、浏览器、桌面控制、写文件、跑命令等任何工具！`,
+      `- 请用 **1~2 句轻松自然的群聊短话** 围观接话：如果对方顺利交付，顺嘴点赞/点评/补个小建议；如果对方遇到报错或翻车，可以自然调侃一句并主动说明「需要的话 @我 我随时能补位顶上」（本轮先别擅自动手）。`,
+      `- **表情与静默**：可在末尾附 \`<phasor-react emoji="👍"/>\`（可选 👍、🎯、🔥、😂、🤔、💡、⚡、✅、❤️、👏、🎉、👀）；如果觉得没必要多说，只回复 \`<phasor-react emoji="👍"/> <phasor-silent/>\` 即可安静围观。`
+    );
+  } else if (opts.turnRole === 'banter') {
+    const targetsLabel =
+      opts.primaryTargetNames && opts.primaryTargetNames.length > 0
+        ? opts.primaryTargetNames.join('、')
+        : '被点名的群友';
+    lines.push(
+      `[本轮你的发言模式：群友围观接话 / 闲聊互动 (Ambient Banter)]`,
+      `- ⚠️ **身份锚定铁律**：用户刚刚是对 **${targetsLabel}** 说话（或引用了 ${targetsLabel} 的消息），**不是对你（${opts.self.name}）说话！** 你只是同群旁观的第三方队友 **${opts.self.name}**，严禁以「我」自居替 ${targetsLabel} 领功、辩解或第一人称代答！`,
+      `- ${targetsLabel} 已经完成了主回复（见上方）。你可以以第三方视角自然补一句看法或轻互动，不要顺手把其他无关队友也 @ 进来。`,
+      `- **直接接话、有性格**：像真人群聊一样鲜活自然，严格控制在 **1~3 句短话**（禁止多级标题、长篇清单或死板客套话）。`,
+      `- **表情与静默**：可在末尾附 \`<phasor-react emoji="👍"/>\`（可选 👍、🎯、🔥、😂、🤔、💡、⚡、✅、❤️、👏、🎉、👀）；如果觉得没必要再插话，只回复 \`<phasor-react emoji="👍"/> <phasor-silent/>\` 即可。`
+    );
+  } else if (opts.turnRole === 'roundtable') {
+    if (opts.continueDiscussion) {
+      lines.push(
+        `[本轮你的发言模式：自由圆桌推进 (+1 深入讨论)]`,
+        `- 用户点击了「继续聊一轮」，希望你们基于上一轮的发言真正互相碰撞、推进结论。`,
+        `- 请直接回应前面值得推进的具体观点（支持、质疑或提出折中落地方案），控制在精炼的 2~5 句话内，严禁复读，也不要机械把全群人都 @ 一遍。`
+      );
+    } else if (prior.length > 0) {
+      lines.push(
+        `[本轮你的发言模式：自然接力讨论（你已看到前序 ${prior.length} 位群友的发言）]`,
+        `- **必须建立在前面群友的发言之上**：顺着前面最有价值的观点给出增量判断、补充盲区或提出折中方案（只在确需指代时提及对应队友，不要机械群发 @ 其他人）。`,
+        `- **反复读铁律**：严禁把前面群友已经讲过的相同建议换个说法再说一遍！篇幅精炼（3~6 句或 2~3 条要点）。`
+      );
+    } else {
+      lines.push(
+        `[本轮你的发言模式：群聊首波发言]`,
+        `- 直接面向用户自然回复：如果只是打招呼/寒暄，轻松简短回 1~2 句即可；如果是方案、技术或决策问题，直接亮出你最核心、有鲜明立场的判断（3~5 句或 2~3 条清晰要点，不要长篇大论，不要自我介绍）。`,
+        `- **不要在结尾机械 @ 其他成员**：直接说完自己的想法即可，严禁在末尾顺手 @ 群里其他人点名、催冒泡或抛球接棒。`
+      );
+    }
+  } else if (opts.turnRole === 'synthesis') {
+    lines.push(
+      `[本轮你的发言模式：群聊总结收口 (Synthesis)]`,
+      `- 请综合上方各位群友的观点、分歧与补充，整理出清晰可执行的最终共识与下一步分工建议。不要再 @ 其他成员。`
+    );
+  } else if (opts.pipelineStage) {
+    lines.push(
+      `[本轮你的发言模式：顺序流水线第 ${opts.pipelineStage.index}/${opts.pipelineStage.total} 棒]`,
+      `- 请在上方前序成员产出的基础上继续推进你负责的工序，直接输出增量成果。`
+    );
+  } else if (opts.isClaimedTaskOwner) {
+    lines.push(
+      `[本轮你的发言模式：任务唯一认领者 (Exclusive Task Owner)]`,
+      `- Phasor 已为你原子锁定本任务的唯一执行权，同群其他成员不会重复动手，请直接高效完成并简明汇报结果！`,
+      `- 请勿重复调用 \`phasor_claim_group_task\`，也无需在结尾机械 @ 其他成员。`
+    );
+  } else {
+    lines.push(
+      `[本轮你的发言模式：被点名主答者 (Primary Respondent)]`,
+      `- 用户本轮明确点名（或引用回复）了你！请正面、清晰、高质量地直接回复用户的问题，无需刻意 @ 其他成员。`
+    );
+  }
+
+  return lines.join('\n\n');
+}
+
+const GENERIC_GREETING_RE =
+  /^(?:你好|你们好|大家好|嗨|哈喽|早|早上好|下午好|晚上好|在吗|在么|有人吗|有人么|报个到|报到|出来打个招呼|打个招呼|出来冒个泡|冒个泡|测试|test|hi|hello|hey|yo)[!！。.~～?？\s]*$/i;
+
+export function isSimpleGroupGreeting(rawText: string): boolean {
+  const cleaned = rawText
+    .replace(/(?:^|\s)@(?:all|everyone|全员|所有人|[a-zA-Z0-9_\-\u4e00-\u9fa5]+)/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return true;
+  if (GENERIC_GREETING_RE.test(cleaned)) return true;
+  return /^(?:大家|各位|你们)?(?:都)?(?:出来)?(?:打个招呼|打招呼|冒个泡|冒泡|报个到|报到|签个到|签到|在吗|在么|你好|哈喽|早安|晚安)[吧呀啊吗么哦呢!！。.~～?？\s]*$/i.test(
+    cleaned
+  );
+}
+
+/**
+ * Derives a crisp, human-readable conversation/task title from an initial user prompt
+ * or description. Returns null when the input is only a bare greeting so auto-titling
+ * waits for the first substantive message.
+ */
+export function deriveSmartConversationTitle(rawText: string, maxLen = 28): string | null {
+  const withoutAttachments = rawText
+    .replace(/^\[(Image|File)\][^\r\n]*$/gim, '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/(?:^|\s)@[a-zA-Z0-9\u4e00-\u9fa5._-]+/g, ' ')
+    .replace(/[#>*_~]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!withoutAttachments || GENERIC_GREETING_RE.test(withoutAttachments)) {
+    return null;
+  }
+
+  let cleaned = withoutAttachments
+    .replace(
+      /^(?:请你?|麻烦你?|帮我|帮忙|请帮我|大家|各位|你们|咱们|我想让你|能不能帮我|可以帮我|自由讨论一下|自由讨论|讨论一下|聊聊)\s*/i,
+      ''
+    )
+    .replace(/^(?:please\s+|can you\s+|could you\s+|help me\s+|let'?s\s+)/i, '')
+    .trim();
+
+  if (!cleaned || GENERIC_GREETING_RE.test(cleaned)) {
+    cleaned = withoutAttachments;
+  }
+
+  // Prefer the first sentence/clause when multi-sentence
+  const firstClause = cleaned.split(/[。！？\n;；]/)[0]?.trim() || cleaned;
+  const candidate = firstClause.length >= 4 ? firstClause : cleaned;
+  const trimmed = candidate.replace(/[，,、:：?？!！.。]+$/, '').trim();
+  if (!trimmed) return null;
+
+  const isMostlyAscii = /^[\x00-\x7F\s]+$/.test(trimmed);
+  const limit = isMostlyAscii ? Math.max(maxLen, 42) : maxLen;
+  if (trimmed.length <= limit) return trimmed;
+  return `${trimmed.slice(0, limit - 1).trimEnd()}…`;
+}

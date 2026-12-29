@@ -465,3 +465,66 @@ export function formatBotSkillsPromptContext(
 
   return blocks.filter(Boolean).join('\n');
 }
+
+export function resolveBotGroupWorkspaceDir(dataDir: string, groupId: string): string {
+  const safeId = groupId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  return path.join(dataDir, 'bot-groups', safeId);
+}
+
+export function ensureBotGroupMemoryFile(
+  dataDir: string,
+  groupId: string,
+  groupName = 'Bot Group'
+): string {
+  const dir = resolveBotGroupWorkspaceDir(dataDir, groupId);
+  fs.mkdirSync(dir, { recursive: true });
+  const filePath = path.join(dir, 'GROUP_MEMORY.md');
+  if (!fs.existsSync(filePath)) {
+    const seed = [
+      `# ${groupName} — 群共享记忆与共识 (GROUP_MEMORY)`,
+      '',
+      '> 本群所有成员在每轮发言前都会共享读取以下架构约定、协作边界与关键决议。',
+      ''
+    ].join('\n');
+    fs.writeFileSync(filePath, seed, 'utf8');
+  }
+  return filePath;
+}
+
+export function readBotGroupMemory(
+  dataDir: string,
+  groupId: string,
+  groupName?: string
+): string {
+  const filePath = ensureBotGroupMemoryFile(dataDir, groupId, groupName);
+  try {
+    return fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+export function writeBotGroupMemory(
+  dataDir: string,
+  groupId: string,
+  content: string,
+  groupName?: string
+): string {
+  const filePath = ensureBotGroupMemoryFile(dataDir, groupId, groupName);
+  fs.writeFileSync(filePath, content, 'utf8');
+  return content;
+}
+
+export function appendBotGroupMemoryBullet(
+  dataDir: string,
+  groupId: string,
+  bullet: string,
+  groupName?: string
+): string {
+  const trimmed = bullet.trim();
+  if (!trimmed) return readBotGroupMemory(dataDir, groupId, groupName);
+  const current = readBotGroupMemory(dataDir, groupId, groupName);
+  const normalizedLine = trimmed.startsWith('- ') ? trimmed : `- ${trimmed}`;
+  const next = `${current.replace(/\s+$/, '')}\n${normalizedLine}\n`;
+  return writeBotGroupMemory(dataDir, groupId, next, groupName);
+}

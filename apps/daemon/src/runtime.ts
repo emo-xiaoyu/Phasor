@@ -42,24 +42,40 @@ import {
 import {
   buildAgentSwitchContextPrompt,
   buildForkPrompt,
+  buildGroupTurnRoleInstructions,
   buildHandoverPrompt,
   captureGitDiff,
   collectAgentSwitchContextNodes,
   commitWorktreeChanges,
   commitWorktreeChangesAsync,
+  decideNextGroupFloorSpeaker,
+  deriveSmartConversationTitle,
   EventTreeStore,
+  extractReactionDirectives,
+  getGroupDepthMaxFollowUps,
   type GitHunkAction,
+  type GroupFloorDirective,
+  type GroupParticipantSpec,
   listGitChangedFiles,
   listRepoGitBranches,
   mergeWorktreeIntoBranch,
   PhasorStore,
+  parseGroupMentions,
+  planGroupTurnWaves,
   provisionWorktree,
-  removeWorktree
+  removeWorktree,
+  reorderRemainingWavesByMentions,
+  wantsEveryoneIndependentOutput,
+  toggleMessageReaction
 } from '@phasor/core';
 import type {
   AccountBalanceInfo,
   AcpProbeResult,
   AgentDetection,
+  AgentGroupEligibility,
+  AgentGroupMember,
+  AgentGroupPresence,
+  AgentGroupTaskClaim,
   AgentId,
   AgentInstallJob,
   AgentLoginSession,
@@ -70,6 +86,7 @@ import type {
   BotActionKind,
   BotChatInput,
   BotGroup,
+  BotGroupPresence,
   BotInboundEvent,
   BotInboundEventSource,
   BotInboxItem,
@@ -105,6 +122,7 @@ import type {
   ExecutionMode,
   ForkNodeInput,
   GitOverview,
+  GroupTurnRole,
   HandoverInput,
   LanAccessInfo,
   McpProbeResult,
@@ -123,6 +141,8 @@ import type {
   ResolveBotInboxItemInput,
   Run,
   SpecialistPreset,
+  SpawnAgentGroupWorktreeInput,
+  SpawnBotGroupWorktreeInput,
   StartAgentInstallInput,
   StartAgentLoginInput,
   StartRunInput,
@@ -131,6 +151,8 @@ import type {
   TaskSubagentTracesResponse,
   TestProviderInput,
   TestProviderResult,
+  ToggleBotMessageReactionInput,
+  ToggleTaskNodeReactionInput,
   UnifiedProvider,
   UpdateBotGroupInput,
   UpdateBotProfileInput,
@@ -484,6 +506,15 @@ function capDelegationReportText(combined: string, maxChars: number): string {
  * verification tool call and then only wrote a brief closing confirmation afterwards,
  * both the substantive report and closing note are preserved.
  */
+function stripInternalCitationMarkers(text: string): string {
+  return text
+    .replace(/\uE200[\s\S]*?\uE201/g, '')
+    .replace(/\uE200cite[^\r\n]*/gi, '')
+    .replace(/[\uE200-\uE20F]/g, '')
+    .replace(/(?:^|\n)\s*::(?:browser|computer|cua)-[a-z0-9_-]+\{[^\r\n]*\}\s*(?=\n|$)/gi, '\n')
+    .replace(/::(?:browser|computer|cua)-[a-z0-9_-]+\{[^\r\n]*\}/gi, '');
+}
+
 export function collectDelegationRunReport(runNodes: EventNode[], maxChars = 24_000): string {
   const indexedMsgs: Array<{ idx: number; text: string }> = [];
   let lastToolIdx = -1;
@@ -495,7 +526,7 @@ export function collectDelegationRunReport(runNodes: EventNode[], maxChars = 24_
       continue;
     }
     if (node.type === 'message') {
-      const text = node.content.trim();
+      const text = stripInternalCitationMarkers(node.content).trim();
       if (!text) continue;
       if (indexedMsgs.length > 0 && indexedMsgs[indexedMsgs.length - 1].text === text) continue;
       indexedMsgs.push({ idx: i, text });
@@ -531,7 +562,7 @@ export function collectDelegationRunReport(runNodes: EventNode[], maxChars = 24_
 }
 
 const INLINE_PREVIEW_INTENT_RE =
-  /(展示|预览|演示|动效|动画|交互|原型|方案对比|卡片|效果图|界面方案|画给我看|画出来|可视化|在这个页面|直接看|直接展示|做几个方案|组件|页面|弹窗|表单|仪表盘|流程图|架构图|图表|接口文档|\b(preview|mockup|prototype|interactive|widget|visuali[sz]e|showcase|animation|interactive\s+demo|visual\s+demo|ui\s+demo|compare\s+designs?|render\s+inline|show\s+(?:me\s+)?inline|react|jsx|tsx|component|dashboard|diagram|flowchart|chart|openapi|swagger)\b)/i;
+  /(展示|预览|演示|动效|动画|交互|原型|方案对比|卡片|效果图|界面方案|画给我看|画出来|画张图|画一只|画一个|画个|生图|出图|照片|海报|图标|网页|做个网页|写个网页|做个表|出个表|表格|报表|统计表|数据表|图片|可视化|在这个页面|直接看|直接展示|做几个方案|组件|页面|弹窗|表单|仪表盘|流程图|架构图|图表|接口文档|\b(preview|mockup|prototype|interactive|widget|visuali[sz]e|showcase|animation|interactive\s+demo|visual\s+demo|ui\s+demo|compare\s+designs?|render\s+inline|show\s+(?:me\s+)?inline|html|svg|excel|xlsx|xls|csv|docx|pptx|pdf|react|jsx|tsx|component|dashboard|diagram|flowchart|chart|openapi|swagger|logo|poster|photo|image)\b)/i;
 
 export const PHASOR_INLINE_PREVIEW_HINT = `[Phasor Inline Preview]
 You are running inside Phasor chat, which natively renders fenced \`\`\`html-preview, \`\`\`tsx-preview / \`\`\`jsx-preview (offline React + Tailwind sandbox), \`\`\`openapi / \`\`\`swagger (interactive API docs), \`\`\`mermaid, and \`\`\`svg blocks directly in the conversation, as well as local workspace documents (\`.xlsx\`/\`.xls\`, \`.docx\`, \`.pptx\`, \`.pdf\`, \`.csv\`/\`.tsv\`) and media (\`.png\`/\`.mp4\`/\`.mp3\`) via standard Markdown \`![caption](relative/path)\` (supported identically for ALL agents).
@@ -713,6 +744,51 @@ export class PhasorRuntime {
     { session: AgentLoginSession; controller: AgentLoginController }
   >();
   private readonly nativeCommandsByAgent = new Map<AgentId, AdapterNativeCommand[]>();
+  private readonly activeAgentGroupRounds = new Map<
+    string,
+    {
+      roundId: string;
+      cancelled: boolean;
+      phase: AgentGroupPresence['phase'];
+      userPrompt: string;
+      allowRuntimeAutoClaim: boolean;
+      allowParallelImageGen: boolean;
+      activeWaveRunIds: Map<string, string>;
+      preemptedMemberIds: Set<string>;
+      exclusiveClaim: {
+        memberId: string;
+        memberName: string;
+        memberHandle: string;
+        agentId: AgentId;
+        title: string;
+      } | null;
+      speaking: Map<
+        string,
+        {
+          memberId: string;
+          name: string;
+          agentId: AgentId;
+          turnRole: GroupTurnRole;
+          activity: string;
+        }
+      >;
+      listening: Array<{
+        memberId: string;
+        name: string;
+        agentId: AgentId;
+        nextRole: GroupTurnRole;
+      }>;
+    }
+  >();
+  private readonly queuedAgentGroupInputs = new Map<string, StartRunInput[]>();
+  private readonly groupRoundResourceLocks = new Map<
+    string,
+    { memberId: string; memberName: string; agentId: AgentId }
+  >();
+  private readonly groupReactionTargetByRunId = new Map<string, string>();
+  private readonly groupFloorByRunId = new Map<string, GroupFloorDirective>();
+  private readonly silentlyCancelledRunIds = new Set<string>();
+  private readonly runSettledWaiters = new Map<string, Array<(run: Run) => void>>();
   private readonly workspaceFilesCache = new WorkspaceFilesCache();
   private readonly canvasPipelineRunner: CanvasPipelineRunner;
   private readonly logger: DaemonLogger;
@@ -1795,6 +1871,51 @@ export class PhasorRuntime {
     return this.bot.deleteGroup(id);
   }
 
+  getBotGroupPresence(groupId: string): BotGroupPresence {
+    return this.bot.getGroupPresence(groupId);
+  }
+
+  removeQueuedBotGroupMessage(groupId: string, queueId: string): boolean {
+    return this.bot.removeQueuedGroupMessage(groupId, queueId);
+  }
+
+  continueBotGroupDiscussion(groupId: string, prompt?: string): Promise<BotMessage[]> {
+    return this.bot.continueGroupDiscussion(groupId, prompt);
+  }
+
+  readBotGroupMemory(groupId: string): { groupId: string; content: string } {
+    return this.bot.readGroupMemory(groupId);
+  }
+
+  writeBotGroupMemory(groupId: string, content: string): { groupId: string; content: string } {
+    return this.bot.writeGroupMemory(groupId, content);
+  }
+
+  pinBotGroupDecision(
+    groupId: string,
+    input: { content: string; sourceMessageId?: string | null; authorName?: string | null }
+  ): BotGroup | null {
+    return this.bot.pinGroupDecision(groupId, input);
+  }
+
+  unpinBotGroupDecision(groupId: string, pinId: string): BotGroup | null {
+    return this.bot.unpinGroupDecision(groupId, pinId);
+  }
+
+  toggleBotMessageReaction(
+    messageId: string,
+    input: ToggleBotMessageReactionInput
+  ): BotMessage | null {
+    return this.bot.toggleMessageReaction(messageId, input);
+  }
+
+  spawnBotGroupWorktreeTask(
+    groupId: string,
+    input: SpawnBotGroupWorktreeInput
+  ): { task: Task; run: Run; message: BotMessage } {
+    return this.bot.spawnGroupWorktreeTask(groupId, input);
+  }
+
   saveAttachment(input: { name: string; mimeType: string; dataBase64: string }): {
     id: string;
     name: string;
@@ -2171,6 +2292,10 @@ export class PhasorRuntime {
   }
 
   createTask(input: CreateTaskInput): Task {
+    if (input.groupConfig?.enabled && input.groupConfig.members.length > 0) {
+      this.assertGroupMembersEligible(input.groupConfig.members);
+    }
+
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const settings = this.store.getSettings();
@@ -2193,9 +2318,35 @@ export class PhasorRuntime {
     const defaultProfile = input.activeProfileId ?? defaults.profileId;
     const defaultModel = input.activeModel ?? defaults.model;
 
+    const rawInputTitle = input.title.trim();
+    const isGroup = Boolean(input.groupConfig?.enabled && input.groupConfig.members.length > 0);
+    const derivedFromDesc = !rawInputTitle ? deriveSmartConversationTitle(input.description) : null;
+    const resolvedTitle =
+      rawInputTitle ||
+      derivedFromDesc ||
+      (isGroup
+        ? input.groupConfig!.members.length <= 3
+          ? input.groupConfig!.members.map((m) => m.name).join(' · ')
+          : `${input.groupConfig!.members
+              .slice(0, 2)
+              .map((m) => m.name)
+              .join(' · ')} +${input.groupConfig!.members.length - 2}`
+        : input.kind === 'session'
+          ? '新会话'
+          : '新建任务');
+    const resolvedGroupConfig = input.groupConfig
+      ? {
+          ...input.groupConfig,
+          autoTitlePending:
+            input.groupConfig.autoTitlePending !== undefined
+              ? input.groupConfig.autoTitlePending
+              : !rawInputTitle && !derivedFromDesc
+        }
+      : null;
+
     const task: Task = {
       id,
-      title: input.title,
+      title: resolvedTitle,
       description: input.description,
       repoPath: path.resolve(input.repoPath),
       branchName: provisioned.branchName,
@@ -2219,6 +2370,8 @@ export class PhasorRuntime {
       priority: input.priority ?? 'normal',
       tags: input.tags ?? [],
       checklist: input.checklist ?? [],
+      groupConfig: resolvedGroupConfig,
+      nodeReactions: {},
       archived: false,
       pinned: false,
       createdAt: now,
@@ -2249,7 +2402,47 @@ export class PhasorRuntime {
       this.trees.append(warnNode);
       this.broadcast({ event: 'node.appended', payload: warnNode });
     }
+    if (task.groupConfig?.enabled && task.groupConfig.members.length > 0) {
+      this.recordGroupMembershipEvent(task, 'joined', task.groupConfig.members);
+    }
     return task;
+  }
+
+  private recordGroupMembershipEvent(
+    task: Task,
+    action: 'joined' | 'left',
+    members: ReadonlyArray<AgentGroupMember>
+  ): void {
+    if (members.length === 0) return;
+    const names = members.map((m) => m.name);
+    const kind = action === 'joined' ? 'group_members_joined' : 'group_members_left';
+    const content =
+      action === 'joined'
+        ? `${names.join('、')} 加入了群聊`
+        : `${names.join('、')} 退出了群聊`;
+    const node: EventNode = {
+      id: crypto.randomUUID(),
+      taskId: task.id,
+      runId: 'group-membership',
+      parentId: this.trees.getLatestNode(task.id)?.id ?? null,
+      type: 'status',
+      agentId: members[0]?.agentId ?? task.activeAgentId,
+      title: action === 'joined' ? 'Agent 加入了群聊' : 'Agent 退出了群聊',
+      content,
+      meta: {
+        kind,
+        members: members.map((m) => ({
+          id: m.id,
+          name: m.name,
+          handle: m.handle,
+          agentId: m.agentId,
+          model: m.model ?? null
+        }))
+      },
+      createdAt: new Date().toISOString()
+    };
+    this.trees.append(node);
+    this.broadcast({ event: 'node.appended', payload: node });
   }
 
   createSubTopic(parentId: string, input: CreateSubTopicInput): Task {
@@ -4427,9 +4620,30 @@ export class PhasorRuntime {
   updateTask(id: string, patch: UpdateTaskInput): Task | null {
     const existing = this.store.getTask(id);
     if (!existing) return null;
+
+    const prevGroupMembers = existing.groupConfig?.enabled ? existing.groupConfig.members : [];
+    const prevMemberIds = new Set(prevGroupMembers.map((m) => m.id));
+    const addedGroupMembers =
+      patch.groupConfig?.enabled && patch.groupConfig.members.length > 0
+        ? patch.groupConfig.members.filter((m) => !prevMemberIds.has(m.id))
+        : [];
+    if (addedGroupMembers.length > 0) {
+      this.assertGroupMembersEligible(addedGroupMembers);
+    }
+
+    const nextGroupConfig =
+      patch.groupConfig !== undefined
+        ? patch.groupConfig
+        : patch.title !== undefined &&
+            patch.title.trim() !== existing.title.trim() &&
+            existing.groupConfig?.autoTitlePending
+          ? { ...existing.groupConfig, autoTitlePending: false }
+          : existing.groupConfig;
+
     const updated: Task = {
       ...existing,
       ...patch,
+      ...(nextGroupConfig !== undefined ? { groupConfig: nextGroupConfig } : {}),
       updatedAt: new Date().toISOString()
     };
 
@@ -4446,6 +4660,17 @@ export class PhasorRuntime {
 
     this.store.upsertTask(updated);
     this.broadcast({ event: 'task.updated', payload: updated });
+
+    if (existing.groupConfig?.enabled && updated.groupConfig?.enabled) {
+      const nextMemberIds = new Set(updated.groupConfig.members.map((m) => m.id));
+      const removedGroupMembers = prevGroupMembers.filter((m) => !nextMemberIds.has(m.id));
+      if (addedGroupMembers.length > 0) {
+        this.recordGroupMembershipEvent(updated, 'joined', addedGroupMembers);
+      }
+      if (removedGroupMembers.length > 0) {
+        this.recordGroupMembershipEvent(updated, 'left', removedGroupMembers);
+      }
+    }
 
     // Persist the user's latest provider/profile, model, and effort choice per agent
     if (
@@ -5802,6 +6027,334 @@ export class PhasorRuntime {
     return [...this.loginSessions.values()].map((entry) => entry.session);
   }
 
+  evaluateAgentGroupEligibility(agent: AgentDetection): AgentGroupEligibility {
+    if (agent.mode === 'builtin') {
+      return {
+        agentId: agent.id,
+        label: agent.label,
+        eligible: true,
+        reasonCode: 'ok',
+        reasonZh: '内置引擎已就绪',
+        reasonEn: 'Built-in engine ready',
+        usedPercent: 0,
+        remainingPercent: 100,
+        viaProviderId: null,
+        viaProviderName: null,
+        quotaLabelZh: '内置引擎',
+        quotaLabelEn: 'Built-in'
+      };
+    }
+
+    if (!agent.available) {
+      return {
+        agentId: agent.id,
+        label: agent.label,
+        eligible: false,
+        reasonCode: 'not_installed',
+        reasonZh: 'CLI 尚未安装，无法加入群聊',
+        reasonEn: 'CLI is not installed yet',
+        usedPercent: null,
+        remainingPercent: null,
+        viaProviderId: null,
+        viaProviderName: null,
+        quotaLabelZh: '未安装',
+        quotaLabelEn: 'Not installed'
+      };
+    }
+
+    const settings = this.store.getSettings();
+    const matchingProviders = (settings.providers ?? []).filter(
+      (p) =>
+        p.enabled &&
+        Boolean(p.apiKey?.trim()) &&
+        p.targetAgents.includes(agent.id) &&
+        Boolean(resolveProviderEndpointForAgent(p, agent.id))
+    );
+    const agentProfiles = this.store.listQuotaProfiles().filter((p) => p.agentId === agent.id);
+    const defaults = this.resolveAgentDefaults(agent.id);
+
+    if (defaults.profileId?.startsWith('provider:')) {
+      const provId = defaults.profileId.slice('provider:'.length);
+      const activeProv = matchingProviders.find((p) => p.id === provId);
+      if (activeProv) {
+        return {
+          agentId: agent.id,
+          label: agent.label,
+          eligible: true,
+          reasonCode: 'ok',
+          reasonZh: `通过第三方服务商 ${activeProv.name} 就绪`,
+          reasonEn: `Ready via provider ${activeProv.name}`,
+          usedPercent: null,
+          remainingPercent: null,
+          viaProviderId: activeProv.id,
+          viaProviderName: activeProv.name,
+          quotaLabelZh: `通道 · ${activeProv.name}`,
+          quotaLabelEn: `Via ${activeProv.name}`
+        };
+      }
+    }
+
+    const defaultProfile =
+      (defaults.profileId ? agentProfiles.find((p) => p.id === defaults.profileId) : undefined) ??
+      agentProfiles.find((p) => p.isDefault) ??
+      agentProfiles[0];
+
+    const nativeAuthenticated =
+      agent.authStatus === 'ready' ||
+      agentProfiles.some((p) => inspectQuotaProfileAuth(p, agent).authenticated);
+
+    if (agent.authStatus === 'proxy_offline' && matchingProviders.length === 0) {
+      return {
+        agentId: agent.id,
+        label: agent.label,
+        eligible: false,
+        reasonCode: 'proxy_offline',
+        reasonZh: '本地代理或服务离线，暂时无法对话',
+        reasonEn: 'Proxy or local service is offline',
+        usedPercent: null,
+        remainingPercent: null,
+        viaProviderId: null,
+        viaProviderName: null,
+        quotaLabelZh: '服务离线',
+        quotaLabelEn: 'Offline'
+      };
+    }
+
+    if (!nativeAuthenticated) {
+      if (matchingProviders.length > 0) {
+        const prov = matchingProviders[0];
+        return {
+          agentId: agent.id,
+          label: agent.label,
+          eligible: true,
+          reasonCode: 'ok',
+          reasonZh: `通过第三方服务商 ${prov.name} 就绪`,
+          reasonEn: `Ready via provider ${prov.name}`,
+          usedPercent: null,
+          remainingPercent: null,
+          viaProviderId: prov.id,
+          viaProviderName: prov.name,
+          quotaLabelZh: `通道 · ${prov.name}`,
+          quotaLabelEn: `Via ${prov.name}`
+        };
+      }
+      return {
+        agentId: agent.id,
+        label: agent.label,
+        eligible: false,
+        reasonCode: 'unauthenticated',
+        reasonZh: '尚未登录或配置可用凭证，无法加入群聊',
+        reasonEn: 'Not signed in and no provider configured',
+        usedPercent: null,
+        remainingPercent: null,
+        viaProviderId: null,
+        viaProviderName: null,
+        quotaLabelZh: '未登录',
+        quotaLabelEn: 'Sign in required'
+      };
+    }
+
+    const usedPct =
+      agent.liveQuotaPercent ??
+      agent.quotaWindowPrimary?.usedPercent ??
+      defaultProfile?.quotaUsedPercent ??
+      null;
+    const primaryRemaining =
+      agent.quotaWindowPrimary != null
+        ? Math.max(0, 100 - agent.quotaWindowPrimary.usedPercent)
+        : (defaultProfile?.window5hRemainingPercent ?? null);
+    const secondaryRemaining =
+      agent.quotaWindowSecondary != null
+        ? Math.max(0, 100 - agent.quotaWindowSecondary.usedPercent)
+        : (defaultProfile?.windowWeeklyRemainingPercent ?? null);
+    const balanceUnavailable =
+      agent.balanceInfo?.isAvailable === false ||
+      (agent.balanceInfo?.totalBalance != null && agent.balanceInfo.totalBalance <= 0) ||
+      (agent.balanceInfo?.quotaWindowPrimary != null &&
+        agent.balanceInfo.quotaWindowPrimary.usedPercent >= 100);
+    const profileExhausted = defaultProfile?.status === 'exhausted';
+
+    const isNativeExhausted = Boolean(
+      profileExhausted ||
+        balanceUnavailable ||
+        (usedPct !== null && usedPct >= 100) ||
+        (primaryRemaining !== null && primaryRemaining <= 0) ||
+        (secondaryRemaining !== null && secondaryRemaining <= 0)
+    );
+
+    if (isNativeExhausted) {
+      const altHealthy = agentProfiles.find(
+        (p) =>
+          p.id !== defaultProfile?.id &&
+          inspectQuotaProfileAuth(p, agent).authenticated &&
+          p.status !== 'exhausted' &&
+          (p.quotaUsedPercent ?? 0) < 100 &&
+          (p.window5hRemainingPercent == null || p.window5hRemainingPercent > 0) &&
+          (p.windowWeeklyRemainingPercent == null || p.windowWeeklyRemainingPercent > 0)
+      );
+      if (altHealthy) {
+        const altRem = Math.max(0, Math.round(100 - (altHealthy.quotaUsedPercent ?? 0)));
+        return {
+          agentId: agent.id,
+          label: agent.label,
+          eligible: true,
+          reasonCode: 'ok',
+          reasonZh: `存在可用备用账号（${altHealthy.name}）`,
+          reasonEn: `Backup account ready (${altHealthy.name})`,
+          usedPercent: altHealthy.quotaUsedPercent ?? 0,
+          remainingPercent: altRem,
+          viaProviderId: null,
+          viaProviderName: null,
+          quotaLabelZh: `备用余 ${altRem}%`,
+          quotaLabelEn: `Backup ${altRem}%`
+        };
+      }
+      if (matchingProviders.length > 0) {
+        const prov = matchingProviders[0];
+        return {
+          agentId: agent.id,
+          label: agent.label,
+          eligible: true,
+          reasonCode: 'ok',
+          reasonZh: `官方额度已尽，已自动切换第三方通道 ${prov.name}`,
+          reasonEn: `Official quota exhausted; ready via ${prov.name}`,
+          usedPercent: usedPct ?? 100,
+          remainingPercent: null,
+          viaProviderId: prov.id,
+          viaProviderName: prov.name,
+          quotaLabelZh: `通道 · ${prov.name}`,
+          quotaLabelEn: `Via ${prov.name}`
+        };
+      }
+      return {
+        agentId: agent.id,
+        label: agent.label,
+        eligible: false,
+        reasonCode: 'quota_exhausted',
+        reasonZh: '当前额度已耗尽（100%），无法加入群聊',
+        reasonEn: 'Quota exhausted (100%). Switch account or recharge first.',
+        usedPercent: usedPct ?? 100,
+        remainingPercent: 0,
+        viaProviderId: null,
+        viaProviderName: null,
+        quotaLabelZh: '额度已尽 100%',
+        quotaLabelEn: 'Quota 100% used'
+      };
+    }
+
+    const computedRemaining =
+      primaryRemaining !== null
+        ? Math.max(0, Math.min(100, Math.round(primaryRemaining)))
+        : usedPct !== null
+          ? Math.max(0, Math.min(100, Math.round(100 - usedPct)))
+          : null;
+
+    let quotaLabelZh = '已就绪';
+    let quotaLabelEn = 'Ready';
+    if (agent.balanceInfo?.totalBalance != null) {
+      const amt = agent.balanceInfo.totalBalance;
+      const sym =
+        agent.balanceInfo.currency === 'USD'
+          ? '$'
+          : agent.balanceInfo.currency === 'CNY'
+            ? '¥'
+            : '';
+      const formatted = amt >= 100 ? String(Math.round(amt)) : amt.toFixed(2).replace(/\.00$/, '');
+      quotaLabelZh = `余 ${sym}${formatted}`;
+      quotaLabelEn = `${sym}${formatted} left`;
+    } else if (agent.balanceInfo?.summaryText?.trim()) {
+      quotaLabelZh = agent.balanceInfo.summaryText.trim().slice(0, 18);
+      quotaLabelEn = agent.balanceInfo.summaryText.trim().slice(0, 18);
+    } else if (computedRemaining !== null && (agent.hasQuotaData || (usedPct ?? 0) > 0)) {
+      quotaLabelZh = `余 ${computedRemaining}%`;
+      quotaLabelEn = `${computedRemaining}% left`;
+    }
+
+    return {
+      agentId: agent.id,
+      label: agent.label,
+      eligible: true,
+      reasonCode: 'ok',
+      reasonZh: '状态正常，可正常对话',
+      reasonEn: 'Ready to converse',
+      usedPercent: usedPct,
+      remainingPercent: computedRemaining,
+      viaProviderId: null,
+      viaProviderName: null,
+      quotaLabelZh,
+      quotaLabelEn
+    };
+  }
+
+  async listAgentGroupEligibility(refresh = false): Promise<AgentGroupEligibility[]> {
+    const agents = await this.detectAgents(refresh, { allowAntigravityCliProbe: refresh });
+    return agents.map((a) => this.evaluateAgentGroupEligibility(a));
+  }
+
+  private assertGroupMembersEligible(members: ReadonlyArray<AgentGroupMember>): void {
+    const detectedList = getCachedAgents() ?? detectAgents();
+    const detectedById = new Map(detectedList.map((a) => [a.id, a]));
+    const settings = this.store.getSettings();
+    const allProfiles = this.store.listQuotaProfiles();
+
+    for (const member of members) {
+      if (member.enabled === false) continue;
+      const detected = detectedById.get(member.agentId);
+      if (!detected) {
+        throw new Error(`未找到 Agent "${member.agentId}"，无法加入群聊。`);
+      }
+      if (detected.mode === 'builtin') continue;
+      if (!detected.available) {
+        throw new Error(`${detected.label} CLI 尚未安装，无法加入群聊。`);
+      }
+
+      if (member.profileId?.startsWith('provider:')) {
+        const provId = member.profileId.slice('provider:'.length);
+        const prov = (settings.providers ?? []).find(
+          (p) =>
+            p.id === provId &&
+            p.enabled &&
+            Boolean(p.apiKey?.trim()) &&
+            p.targetAgents.includes(member.agentId) &&
+            Boolean(resolveProviderEndpointForAgent(p, member.agentId))
+        );
+        if (!prov) {
+          throw new Error(`${detected.label} 所选第三方通道不可用或未启用，无法加入群聊。`);
+        }
+        continue;
+      }
+
+      if (member.profileId) {
+        const profile = allProfiles.find(
+          (p) => p.id === member.profileId && p.agentId === member.agentId
+        );
+        if (profile) {
+          const auth = inspectQuotaProfileAuth(profile, detected);
+          if (!auth.authenticated) {
+            throw new Error(`${detected.label} 账号「${profile.name}」尚未登录，无法加入群聊。`);
+          }
+          const exhausted =
+            profile.status === 'exhausted' ||
+            (profile.quotaUsedPercent ?? 0) >= 100 ||
+            (profile.window5hRemainingPercent != null && profile.window5hRemainingPercent <= 0) ||
+            (profile.windowWeeklyRemainingPercent != null &&
+              profile.windowWeeklyRemainingPercent <= 0);
+          if (exhausted) {
+            throw new Error(
+              `${detected.label} 账号「${profile.name}」额度已耗尽，无法加入群聊。`
+            );
+          }
+          continue;
+        }
+      }
+
+      const eligibility = this.evaluateAgentGroupEligibility(detected);
+      if (!eligibility.eligible) {
+        throw new Error(`${detected.label} 无法加入群聊：${eligibility.reasonZh}`);
+      }
+    }
+  }
+
   async openExternalUrl(url: string): Promise<boolean> {
     if (!/^https?:\/\/[^\s"'<>]+$/i.test(url)) return false;
     try {
@@ -5915,6 +6468,7 @@ export class PhasorRuntime {
       oauthMethod: input.oauthMethod?.trim() || null,
       status: 'starting',
       authUrl: null,
+      browserOpenedByCli: false,
       deviceCode: null,
       needsCodeInput: false,
       logs: [],
@@ -5936,6 +6490,9 @@ export class PhasorRuntime {
       onUpdate: (patch) => {
         if (patch.status) session.status = patch.status;
         if (patch.authUrl !== undefined) session.authUrl = patch.authUrl;
+        if (patch.browserOpenedByCli !== undefined) {
+          session.browserOpenedByCli = patch.browserOpenedByCli;
+        }
         if (patch.deviceCode !== undefined) session.deviceCode = patch.deviceCode;
         if (patch.needsCodeInput !== undefined) session.needsCodeInput = patch.needsCodeInput;
         if (patch.detectedEmail !== undefined) session.detectedEmail = patch.detectedEmail;
@@ -6115,9 +6672,14 @@ export class PhasorRuntime {
     }
   }
 
-  private forceFinalizeCancelledRun(runId: string, reason = 'Stopped by user.'): Run | null {
+  private forceFinalizeCancelledRun(
+    runId: string,
+    reason = 'Stopped by user.',
+    opts?: { silent?: boolean }
+  ): Run | null {
     const existing = this.store.getRun(runId);
     if (!existing) return null;
+    const isSilent = Boolean(opts?.silent || this.silentlyCancelledRunIds.has(runId));
 
     if (existing.status !== 'running' && existing.status !== 'queued') {
       const parentTask = this.store.getTask(existing.taskId);
@@ -6125,7 +6687,7 @@ export class PhasorRuntime {
         const hasOtherRunning = this.store
           .listRuns(parentTask.id)
           .some((r) => r.id !== existing.id && r.status === 'running');
-        if (!hasOtherRunning) {
+        if (!hasOtherRunning && !this.hasActiveAgentGroupRound(parentTask.id)) {
           this.updateTask(parentTask.id, { status: 'review' });
         }
       }
@@ -6137,7 +6699,9 @@ export class PhasorRuntime {
       const node = this.inFlightNodes.get(key);
       if (node) {
         this.inFlightNodes.delete(key);
-        this.trees.append(node);
+        if (!isSilent || channel === 'thought') {
+          this.trees.append(node);
+        }
         this.broadcast({
           event: 'node.delta',
           payload: {
@@ -6179,7 +6743,7 @@ export class PhasorRuntime {
     const hasCancelledNode = existingNodes.some(
       (n) => n.runId === runId && n.type === 'error' && n.title === 'Run Cancelled'
     );
-    if (!hasCancelledNode) {
+    if (!hasCancelledNode && !isSilent) {
       const latest = this.trees.getLatestNode(existing.taskId);
       this.appendNode({
         taskId: existing.taskId,
@@ -6224,13 +6788,18 @@ export class PhasorRuntime {
     if (task?.parentTaskId) {
       this.tryWakeParentAfterWorkers(task.parentTaskId);
     }
+    this.notifyRunSettled(cancelledRun);
 
     return cancelledRun;
   }
 
-  cancelRun(runId: string): Run | null {
+  cancelRun(runId: string, opts?: { silent?: boolean; reason?: string }): Run | null {
     const controller = this.activeControllers.get(runId);
     const run = this.store.getRun(runId);
+    const reason = opts?.reason ?? 'Stopped by user.';
+    if (opts?.silent) {
+      this.silentlyCancelledRunIds.add(runId);
+    }
     // If cancelling a queued pipeline/DAG placeholder directly, remove it from remainingSteps
     if (run?.status === 'queued') {
       const batchId = this.runToDelegationBatch.get(runId);
@@ -6244,17 +6813,21 @@ export class PhasorRuntime {
     }
     if (controller) {
       controller.abort();
+      if (opts?.silent) {
+        this.forceFinalizeCancelledRun(runId, reason, { silent: true });
+        return this.store.getRun(runId) ?? run ?? null;
+      }
       const watchdog = setTimeout(() => {
         const latest = this.store.getRun(runId);
         if (latest && (latest.status === 'running' || latest.status === 'queued')) {
-          this.forceFinalizeCancelledRun(runId, 'Stopped by user.');
+          this.forceFinalizeCancelledRun(runId, reason, opts);
         }
       }, 1500);
       watchdog.unref?.();
       return run ?? null;
     }
     if (run) {
-      return this.forceFinalizeCancelledRun(runId, 'Stopped by user.');
+      return this.forceFinalizeCancelledRun(runId, reason, opts);
     }
     return null;
   }
@@ -6353,11 +6926,78 @@ export class PhasorRuntime {
       delegationCapability?: 'readOnly' | 'write';
       delegationRef?: string;
       delegationModelOverride?: string | null;
+      isGroupMemberTurn?: boolean;
+      rawUserPrompt?: string;
+      groupMemberId?: string;
+      groupMemberName?: string;
+      groupMemberHandle?: string;
+      groupTurnRole?: GroupTurnRole;
+      groupRoundId?: string;
+      reactionTargetNodeId?: string;
     }
   ): Run {
     const task = this.store.getTask(taskId);
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);
+    }
+
+    const isPlaceholderTitle = (curTask: Task): boolean => {
+      const trimmed = curTask.title.trim();
+      if (
+        !trimmed ||
+        /^(新会话|新建任务|新建群聊|未命名任务|Agent 群聊|New Session|New Task|New Group Chat|Untitled)(\s*\d+)?$/i.test(
+          trimmed
+        )
+      ) {
+        return true;
+      }
+      if (curTask.groupConfig?.enabled && curTask.groupConfig.autoTitlePending === true) {
+        return true;
+      }
+      if (
+        curTask.groupConfig?.enabled &&
+        curTask.groupConfig.autoTitlePending !== false &&
+        curTask.groupConfig.members.length > 0
+      ) {
+        const names = curTask.groupConfig.members.map((m) => m.name);
+        const autoMemberTitle =
+          names.length <= 3
+            ? names.join(' · ')
+            : `${names.slice(0, 2).join(' · ')} +${names.length - 2}`;
+        if (trimmed === autoMemberTitle) return true;
+      }
+      return false;
+    };
+
+    if (
+      !internalOpts?.isGroupMemberTurn &&
+      !internalOpts?.isFork &&
+      !internalOpts?.isHandover &&
+      !internalOpts?.isDelegationSynthesis &&
+      !internalOpts?.isDelegationPlanning &&
+      !internalOpts?.isDelegationFollowUp &&
+      !internalOpts?.isNativeSlashCommand &&
+      !task.groupConfig?.enabled &&
+      isPlaceholderTitle(task)
+    ) {
+      const autoTitle = deriveSmartConversationTitle(input.prompt);
+      if (autoTitle) {
+        this.updateTask(task.id, { title: autoTitle });
+      }
+    }
+
+    if (
+      task.groupConfig?.enabled &&
+      task.groupConfig.members.length > 0 &&
+      !internalOpts?.isGroupMemberTurn &&
+      !internalOpts?.isFork &&
+      !internalOpts?.isHandover &&
+      !internalOpts?.isDelegationSynthesis &&
+      !internalOpts?.isDelegationPlanning &&
+      !internalOpts?.isDelegationFollowUp &&
+      !internalOpts?.isNativeSlashCommand
+    ) {
+      return this.startAgentGroupRound(task, input);
     }
 
     // Multi-agent delegation parser:
@@ -6366,6 +7006,7 @@ export class PhasorRuntime {
     // - Finally wakes the Main Agent to synthesize all delegated outcomes
     if (
       !internalOpts?.skipActiveRunConflict &&
+      !internalOpts?.isGroupMemberTurn &&
       !internalOpts?.isFork &&
       !internalOpts?.isHandover &&
       !internalOpts?.isDelegationSynthesis &&
@@ -6566,7 +7207,12 @@ export class PhasorRuntime {
     // Mid-turn Steering / Queue / Replace when a run is already active on this task
     const existingActiveRun = this.store.listRuns(taskId).find((r) => r.status === 'running');
     let steeredFromRun = false;
-    if (existingActiveRun && !internalOpts?.autoHopCount && !internalOpts?.skipActiveRunConflict) {
+    if (
+      existingActiveRun &&
+      !internalOpts?.autoHopCount &&
+      !internalOpts?.skipActiveRunConflict &&
+      !internalOpts?.isGroupMemberTurn
+    ) {
       const behavior = input.activeTurnBehavior ?? 'steer';
       if (behavior === 'queue') {
         const list = this.queuedRuns.get(taskId) ?? [];
@@ -6611,9 +7257,10 @@ export class PhasorRuntime {
       null;
     let specialistPreferredModel: string | null = null;
 
-    const specialistMatch = internalOpts?.isDelegationFollowUp
-      ? null
-      : matchSpecialistMention(displayPrompt, this.listSpecialists());
+    const specialistMatch =
+      internalOpts?.isDelegationFollowUp || internalOpts?.isGroupMemberTurn
+        ? null
+        : matchSpecialistMention(displayPrompt, this.listSpecialists());
     if (specialistMatch) {
       const { preset, body } = specialistMatch;
       const availableSet = new Set(
@@ -6638,7 +7285,7 @@ export class PhasorRuntime {
         nameZh: preset.nameZh,
         nameEn: preset.nameEn
       };
-    } else if (!internalOpts?.isDelegationFollowUp) {
+    } else if (!internalOpts?.isDelegationFollowUp && !internalOpts?.isGroupMemberTurn) {
       const knownAgentIds = new Set<string>(['agy', 'cbc']);
       for (const a of detectAgents()) knownAgentIds.add(a.id.toLowerCase());
       if (internalOpts?.rawMention) {
@@ -6783,7 +7430,12 @@ export class PhasorRuntime {
         }
       }
     }
-    const sessionSlotKey = chosenProvider ? `${agentId}@provider:${chosenProvider.id}` : agentId;
+    const baseSessionSlotKey = chosenProvider
+      ? `${agentId}@provider:${chosenProvider.id}`
+      : agentId;
+    const sessionSlotKey = internalOpts?.groupMemberId
+      ? `member:${internalOpts.groupMemberId}:${baseSessionSlotKey}`
+      : baseSessionSlotKey;
     const resumeSessionId = internalOpts?.isDelegationFollowUp
       ? (internalOpts.explicitResumeSessionId ?? null)
       : internalOpts?.isFork || isDelegation
@@ -6794,6 +7446,7 @@ export class PhasorRuntime {
     let contextSyncedFromAgent: string | null = null;
     if (
       !isDelegation &&
+      !internalOpts?.isGroupMemberTurn &&
       !internalOpts?.isDelegationFollowUp &&
       !internalOpts?.isHandover &&
       !internalOpts?.isFork &&
@@ -6885,7 +7538,7 @@ export class PhasorRuntime {
       !internalOpts?.isFork &&
       !internalOpts?.isDelegationSynthesis &&
       !internalOpts?.isNativeSlashCommand &&
-      shouldInjectInlinePreviewHint(input.prompt) &&
+      shouldInjectInlinePreviewHint(internalOpts?.rawUserPrompt ?? input.prompt) &&
       !adapterPrompt.includes('[Phasor Inline Preview]')
     ) {
       adapterPrompt = `${PHASOR_INLINE_PREVIEW_HINT}\n\n${adapterPrompt}`;
@@ -6894,6 +7547,7 @@ export class PhasorRuntime {
     // Inject crisp cross-engine delegation vs native subagent routing boundary hint
     if (
       !isDelegation &&
+      !internalOpts?.isGroupMemberTurn &&
       !internalOpts?.isDelegationFollowUp &&
       !internalOpts?.isHandover &&
       !internalOpts?.isFork &&
@@ -6935,14 +7589,23 @@ export class PhasorRuntime {
       outputTokens: null,
       contextUsedTokens: null,
       contextWindowSize: null,
+      groupMemberId: internalOpts?.groupMemberId ?? null,
+      groupMemberName: internalOpts?.groupMemberName ?? null,
+      groupMemberHandle: internalOpts?.groupMemberHandle ?? null,
+      groupTurnRole: internalOpts?.groupTurnRole ?? null,
+      groupRoundId: internalOpts?.groupRoundId ?? null,
       startedAt: now,
       endedAt: null
     };
+    if (internalOpts?.reactionTargetNodeId) {
+      this.groupReactionTargetByRunId.set(runId, internalOpts.reactionTargetNodeId);
+    }
     this.store.upsertRun(run);
     this.broadcast({ event: 'run.updated', payload: run });
 
     if (
       isDelegation ||
+      internalOpts?.isGroupMemberTurn ||
       internalOpts?.isDelegationFollowUp ||
       internalOpts?.isFork ||
       internalOpts?.isDelegationPlanning ||
@@ -7570,6 +8233,1355 @@ export class PhasorRuntime {
     return undefined;
   }
 
+  private notifyRunSettled(run: Run): void {
+    this.groupReactionTargetByRunId.delete(run.id);
+    const waiters = this.runSettledWaiters.get(run.id);
+    if (!waiters || waiters.length === 0) return;
+    this.runSettledWaiters.delete(run.id);
+    for (const resolve of waiters) {
+      try {
+        resolve(run);
+      } catch {
+        // Ignore waiter errors
+      }
+    }
+  }
+
+  private waitForRunSettled(runId: string): Promise<Run> {
+    const cur = this.store.getRun(runId);
+    if (cur && cur.status !== 'running' && cur.status !== 'queued') {
+      return Promise.resolve(cur);
+    }
+    return new Promise<Run>((resolve) => {
+      const list = this.runSettledWaiters.get(runId) ?? [];
+      list.push(resolve);
+      this.runSettledWaiters.set(runId, list);
+    });
+  }
+
+  private hasActiveAgentGroupRound(taskId: string): boolean {
+    const state = this.activeAgentGroupRounds.get(taskId);
+    return Boolean(state && !state.cancelled);
+  }
+
+  getAgentGroupPresence(taskId: string): AgentGroupPresence {
+    const state = this.activeAgentGroupRounds.get(taskId);
+    const queued = this.queuedAgentGroupInputs.get(taskId) ?? [];
+    if (!state || state.cancelled) {
+      return {
+        taskId,
+        activeRoundId: null,
+        phase: 'idle',
+        speakingMembers: [],
+        listeningMembers: [],
+        queuedCount: queued.length,
+        queuedPreviews: queued.map((q) => q.prompt.trim().slice(0, 80))
+      };
+    }
+    return {
+      taskId,
+      activeRoundId: state.roundId,
+      phase: state.phase,
+      speakingMembers: Array.from(state.speaking.values()),
+      listeningMembers: state.listening,
+      queuedCount: queued.length,
+      queuedPreviews: queued.map((q) => q.prompt.trim().slice(0, 80))
+    };
+  }
+
+  private emitAgentGroupPresence(taskId: string): void {
+    this.broadcast({
+      event: 'task.group.presence',
+      payload: this.getAgentGroupPresence(taskId)
+    });
+  }
+
+  stopAgentGroupRound(taskId: string, opts?: { silent?: boolean }): { ok: boolean } {
+    const state = this.activeAgentGroupRounds.get(taskId);
+    let stoppedAny = false;
+    if (state && !state.cancelled) {
+      state.cancelled = true;
+      state.speaking.clear();
+      state.listening = [];
+      this.activeAgentGroupRounds.delete(taskId);
+      stoppedAny = true;
+    }
+    if (!opts?.silent) {
+      this.queuedAgentGroupInputs.delete(taskId);
+    }
+    for (const r of this.store.listRuns(taskId)) {
+      if (r.status === 'running' || r.status === 'queued') {
+        this.cancelRun(r.id);
+        stoppedAny = true;
+      }
+    }
+    this.emitAgentGroupPresence(taskId);
+    return { ok: stoppedAny };
+  }
+
+  continueAgentGroupRound(taskId: string, prompt?: string): Run {
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+    if (!task.groupConfig?.enabled || task.groupConfig.members.length === 0) {
+      throw new Error('This session is not an Agent Group Chat');
+    }
+    return this.startRun(taskId, {
+      prompt: prompt?.trim() || '请各位继续深入讨论一轮，碰撞观点并收敛下一步行动建议。',
+      continueGroupDiscussion: true,
+      activeTurnBehavior: 'steer'
+    });
+  }
+
+  toggleTaskNodeReaction(
+    taskId: string,
+    nodeId: string,
+    input: ToggleTaskNodeReactionInput
+  ): Task | null {
+    const task = this.store.getTask(taskId);
+    if (!task) return null;
+    const currentMap = { ...(task.nodeReactions ?? {}) };
+    const prevList = currentMap[nodeId] ?? [];
+    const nextList = toggleMessageReaction(prevList, {
+      emoji: input.emoji,
+      actorId: input.actorId || 'user',
+      actorName: input.actorName || 'You'
+    });
+    if (nextList.length > 0) {
+      currentMap[nodeId] = nextList;
+    } else {
+      delete currentMap[nodeId];
+    }
+    return this.updateTask(taskId, { nodeReactions: currentMap });
+  }
+
+  private addAutoTaskNodeReaction(
+    taskId: string,
+    nodeId: string,
+    input: { emoji: string; actorId: string; actorName: string }
+  ): void {
+    const task = this.store.getTask(taskId);
+    if (!task) return;
+    const currentMap = { ...(task.nodeReactions ?? {}) };
+    const prevList = currentMap[nodeId] ?? [];
+    currentMap[nodeId] = toggleMessageReaction(prevList, input, 'add');
+    this.updateTask(taskId, { nodeReactions: currentMap });
+  }
+
+  getRun(id: string): Run | undefined {
+    return this.store.getRun(id);
+  }
+
+  acquireGroupRoundResourceLock(
+    ctx: { taskId?: string; runId?: string } | undefined,
+    resource: 'browser' | 'computer'
+  ): { acquired: true } | { acquired: false; ownerName: string; ownerAgentId: AgentId } {
+    if (!ctx?.runId) return { acquired: true };
+    const callerRun = this.store.getRun(ctx.runId);
+    if (!callerRun?.groupRoundId || !callerRun.groupMemberId) {
+      return { acquired: true };
+    }
+    if (callerRun.groupTurnRole === 'banter') {
+      return {
+        acquired: false,
+        ownerName: '本轮主执行成员',
+        ownerAgentId: callerRun.agentId
+      };
+    }
+    const taskId = callerRun.taskId;
+    const key = `${taskId}:${callerRun.groupRoundId}:${resource}`;
+    const existing = this.groupRoundResourceLocks.get(key);
+    if (existing) {
+      if (existing.memberId === callerRun.groupMemberId) {
+        return { acquired: true };
+      }
+      return {
+        acquired: false,
+        ownerName: existing.memberName,
+        ownerAgentId: existing.agentId
+      };
+    }
+    this.groupRoundResourceLocks.set(key, {
+      memberId: callerRun.groupMemberId,
+      memberName: callerRun.groupMemberName ?? callerRun.agentId,
+      agentId: callerRun.agentId
+    });
+    // Also trigger runtime exclusive auto-claim so concurrent peers yield cleanly into bystander mode
+    this.tryAutoClaimExclusiveGroupAction(
+      taskId,
+      callerRun,
+      resource === 'browser' ? 'phasor_browser_navigate' : 'phasor_computer_action',
+      'execute',
+      ''
+    );
+    return { acquired: true };
+  }
+
+  private classifyExclusiveGroupTool(
+    toolName: string,
+    acpKind: string | undefined,
+    content: string,
+    allowParallelImageGen: boolean
+  ): 'browser' | 'computer' | 'workspace_edit' | 'image_gen' | null {
+    const tn = toolName.trim().toLowerCase();
+    const hay = `${tn} ${content.slice(0, 400).toLowerCase()}`;
+    if (
+      /^(?:mcp__phasor-workbench__)?phasor_browser_|browser_navigate|browser_click|browser_type/.test(
+        tn
+      )
+    ) {
+      return 'browser';
+    }
+    if (/^(?:mcp__phasor-workbench__)?phasor_computer_|^cua_repl$|computer_click|computer_type/.test(tn)) {
+      return 'computer';
+    }
+    if (
+      acpKind === 'edit' ||
+      acpKind === 'delete' ||
+      acpKind === 'move' ||
+      /^(?:write_file|edit_file|replace_file_content|multi_replace_file_content|apply_patch|write|edit|multiedit|notebookedit)$/.test(
+        tn
+      )
+    ) {
+      return 'workspace_edit';
+    }
+    const isImageGen =
+      /image[-_ ]?gen|generate[-_ ]?image|text[-_ ]?to[-_ ]?image|imagen|nanobanana|dall[-_ ]?e|t2i|draw[-_ ]?image|create[-_ ]?image|photo\s*generator|image-generator/.test(
+        hay
+      ) ||
+      (/invoke_subagent|subagent/.test(tn) &&
+        /generate\s+(?:a\s+)?[^\n]{0,40}\b(?:photo|photograph|image|picture|illustration)\b/.test(
+          hay
+        ));
+    if (isImageGen && !allowParallelImageGen) {
+      return 'image_gen';
+    }
+    return null;
+  }
+
+  private preemptGroupPeersOnClaim(
+    taskId: string,
+    roundId: string,
+    winner: {
+      memberId: string;
+      memberName: string;
+      memberHandle: string;
+      agentId: AgentId;
+      title: string;
+    }
+  ): void {
+    const roundState = this.activeAgentGroupRounds.get(taskId);
+    if (!roundState || roundState.roundId !== roundId) return;
+    if (!roundState.exclusiveClaim) {
+      roundState.exclusiveClaim = winner;
+    }
+    for (const [peerMemberId, peerRunId] of Array.from(roundState.activeWaveRunIds.entries())) {
+      if (peerMemberId === winner.memberId) continue;
+      roundState.preemptedMemberIds.add(peerMemberId);
+      roundState.speaking.delete(peerMemberId);
+      const peerRun = this.store.getRun(peerRunId);
+      if (peerRun && (peerRun.status === 'running' || peerRun.status === 'queued')) {
+        this.cancelRun(peerRunId, {
+          silent: true,
+          reason: `Yielded to ${winner.memberName}`
+        });
+      }
+    }
+    this.emitAgentGroupPresence(taskId);
+  }
+
+  private tryAutoClaimExclusiveGroupAction(
+    taskId: string,
+    run: Run,
+    toolName: string,
+    acpKind: string | undefined,
+    content: string
+  ): 'none' | 'owner' | 'preempted' {
+    if (!run.groupRoundId || !run.groupMemberId) return 'none';
+    const roundState = this.activeAgentGroupRounds.get(taskId);
+    if (!roundState || roundState.roundId !== run.groupRoundId || roundState.cancelled) {
+      return 'none';
+    }
+    if (!roundState.allowRuntimeAutoClaim) return 'none';
+    if (run.groupTurnRole === 'banter') {
+      // Bystander banter turns must never run exclusive side-effect tools
+      this.cancelRun(run.id, { silent: true, reason: 'Blocked tool in bystander turn' });
+      return 'preempted';
+    }
+
+    const kind = this.classifyExclusiveGroupTool(
+      toolName,
+      acpKind,
+      content,
+      roundState.allowParallelImageGen
+    );
+    if (!kind) return 'none';
+
+    if (roundState.exclusiveClaim) {
+      if (roundState.exclusiveClaim.memberId === run.groupMemberId) {
+        return 'owner';
+      }
+      roundState.preemptedMemberIds.add(run.groupMemberId);
+      roundState.speaking.delete(run.groupMemberId);
+      this.cancelRun(run.id, {
+        silent: true,
+        reason: `Yielded to ${roundState.exclusiveClaim.memberName}`
+      });
+      this.emitAgentGroupPresence(taskId);
+      return 'preempted';
+    }
+
+    const claimTitle =
+      deriveSmartConversationTitle(roundState.userPrompt, 32) ||
+      roundState.userPrompt.trim().slice(0, 32) ||
+      'Group Task';
+    const winner = {
+      memberId: run.groupMemberId,
+      memberName: run.groupMemberName ?? run.agentId,
+      memberHandle: run.groupMemberHandle ?? run.agentId,
+      agentId: run.agentId,
+      title: claimTitle
+    };
+    roundState.exclusiveClaim = winner;
+
+    try {
+      this.claimGroupTask(taskId, {
+        claimKey: 'main',
+        title: claimTitle,
+        prompt: roundState.userPrompt,
+        memberId: winner.memberId,
+        agentId: winner.agentId,
+        roundId: roundState.roundId,
+        spawnWorktree: false
+      });
+    } catch {
+      // Non-fatal: still enforce exclusive peer preemption
+    }
+    this.preemptGroupPeersOnClaim(taskId, roundState.roundId, winner);
+    return 'owner';
+  }
+
+  private releaseGroupRoundResourceLocks(taskId: string, roundId: string): void {
+    const prefix = `${taskId}:${roundId}:`;
+    for (const key of Array.from(this.groupRoundResourceLocks.keys())) {
+      if (key.startsWith(prefix)) {
+        this.groupRoundResourceLocks.delete(key);
+      }
+    }
+  }
+
+  listGroupTaskClaims(taskId: string): AgentGroupTaskClaim[] {
+    const task = this.store.getTask(taskId);
+    const claims = task?.groupConfig?.claims ?? [];
+    const activeRoundId = this.activeAgentGroupRounds.get(taskId)?.roundId ?? null;
+    return claims.map((claim) => {
+      if (claim.status === 'released') return claim;
+      if (!claim.workerTaskId) {
+        if (
+          (claim.status === 'running' || claim.status === 'claimed') &&
+          claim.roundId &&
+          claim.roundId !== activeRoundId
+        ) {
+          return { ...claim, status: 'completed' as const };
+        }
+        return claim;
+      }
+      const worker = this.store.getTask(claim.workerTaskId);
+      if (!worker) return claim;
+      const runs = this.store.listRuns(worker.id);
+      const latestRun = runs[runs.length - 1];
+      let liveStatus = claim.status;
+      if (latestRun?.status === 'running' || latestRun?.status === 'queued') {
+        liveStatus = 'running';
+      } else if (latestRun?.status === 'completed' || worker.status === 'done' || worker.status === 'review') {
+        liveStatus = 'completed';
+      } else if (latestRun?.status === 'failed' || latestRun?.status === 'cancelled') {
+        liveStatus = 'failed';
+      }
+      return liveStatus === claim.status ? claim : { ...claim, status: liveStatus };
+    });
+  }
+
+  claimGroupTask(
+    taskId: string,
+    input: {
+      claimKey?: string | null;
+      title: string;
+      prompt: string;
+      memberId?: string | null;
+      agentId?: AgentId | null;
+      roundId?: string | null;
+      spawnWorktree?: boolean;
+    }
+  ): {
+    claimed: boolean;
+    claim: AgentGroupTaskClaim;
+    alreadyClaimedBy?: AgentGroupTaskClaim;
+    workerTaskId?: string | null;
+    runId?: string | null;
+    reason?: string;
+  } {
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+    if (!task.groupConfig?.enabled || task.groupConfig.members.length === 0) {
+      throw new Error('This session is not an Agent Group Chat');
+    }
+
+    const members = task.groupConfig.members;
+    const claimant =
+      (input.memberId ? members.find((m) => m.id === input.memberId) : undefined) ??
+      (input.agentId ? members.find((m) => m.agentId === input.agentId) : undefined) ??
+      members[0];
+
+    const normalizeKey = (raw?: string | null): string => {
+      const cleaned = (raw ?? '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '');
+      return cleaned || 'main';
+    };
+    const normalizeTitle = (raw: string): string =>
+      raw
+        .trim()
+        .toLowerCase()
+        .replace(/[\s\-_.,，。:：;；/\\|]+/g, '');
+
+    const claimKey = normalizeKey(input.claimKey);
+    const title = input.title.trim() || 'Group Task';
+    const normTitle = normalizeTitle(title);
+    const activeRoundId =
+      input.roundId ?? this.activeAgentGroupRounds.get(taskId)?.roundId ?? null;
+
+    const liveClaims = this.listGroupTaskClaims(taskId);
+    const activeClaims = liveClaims.filter(
+      (c) => c.status === 'claimed' || c.status === 'running'
+    );
+
+    const hasSameActionDomain = (a: string, b: string): boolean => {
+      const domains = [
+        /browser|浏览器|网页|搜索|百度|bing|google|chrome/,
+        /computer|桌面|电脑|窗口|点击|uia/,
+        /deploy|部署|发布|build|打包/,
+        /commit|push|提交|推送|merge|合并/
+      ];
+      const la = a.toLowerCase();
+      const lb = b.toLowerCase();
+      return domains.some((re) => re.test(la) && re.test(lb));
+    };
+
+    const conflict = activeClaims.find((existing) => {
+      const existingKey = normalizeKey(existing.claimKey);
+      const existingNormTitle = normalizeTitle(existing.title);
+      if (existingKey === claimKey) {
+        return true;
+      }
+      if (normTitle && existingNormTitle && normTitle === existingNormTitle) {
+        return true;
+      }
+      if (activeRoundId && existing.roundId === activeRoundId) {
+        if (
+          existingKey === 'main' ||
+          claimKey === 'main' ||
+          existingKey === 'default' ||
+          claimKey === 'default' ||
+          existingKey === 'task' ||
+          claimKey === 'task'
+        ) {
+          return true;
+        }
+        if (hasSameActionDomain(`${existing.claimKey} ${existing.title}`, `${claimKey} ${title}`)) {
+          return true;
+        }
+      }
+      return false;
+    });
+
+    if (conflict) {
+      return {
+        claimed: false,
+        claim: conflict,
+        alreadyClaimedBy: conflict,
+        workerTaskId: conflict.workerTaskId,
+        reason: `该任务已被 ${conflict.claimedByName} (@${conflict.claimedByHandle}) 认领并执行中，请勿重复认领或重复执行。`
+      };
+    }
+
+    const now = new Date().toISOString();
+    const newClaim: AgentGroupTaskClaim = {
+      id: `claim-${crypto.randomUUID().slice(0, 8)}`,
+      claimKey,
+      title,
+      claimedByMemberId: claimant.id,
+      claimedByName: claimant.name,
+      claimedByHandle: claimant.handle,
+      claimedByAgentId: claimant.agentId,
+      workerTaskId: null,
+      status: 'running',
+      roundId: activeRoundId,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    // Atomically persist claim BEFORE spawning worker so concurrent tool calls immediately observe the lock
+    const nextClaims = [...liveClaims.slice(-39), newClaim];
+    this.updateTask(taskId, {
+      groupConfig: {
+        ...task.groupConfig,
+        claims: nextClaims
+      }
+    });
+
+    let workerTaskId: string | null = null;
+    let runId: string | null = null;
+    if (input.spawnWorktree !== false) {
+      try {
+        const spawned = this.spawnWorkerSubTopic(taskId, {
+          title,
+          agentId: claimant.agentId,
+          prompt: input.prompt.trim() || title,
+          worktreeMode: 'isolated',
+          ...(claimant.model ? { model: claimant.model } : {}),
+          autoReportToParent: true,
+          autoWakeParent: false
+        });
+        workerTaskId = spawned.worker.id;
+        runId = spawned.run?.id ?? null;
+
+        const latestAfterSpawn = this.store.getTask(taskId);
+        if (latestAfterSpawn?.groupConfig) {
+          const updatedClaims = (latestAfterSpawn.groupConfig.claims ?? []).map((c) =>
+            c.id === newClaim.id
+              ? { ...c, workerTaskId, updatedAt: new Date().toISOString() }
+              : c
+          );
+          this.updateTask(taskId, {
+            groupConfig: {
+              ...latestAfterSpawn.groupConfig,
+              claims: updatedClaims
+            }
+          });
+        }
+        newClaim.workerTaskId = workerTaskId;
+      } catch (err) {
+        console.warn('[Phasor] claimGroupTask worktree spawn failed, falling back to in-room claim:', err);
+      }
+    }
+
+    const claimedNode: EventNode = {
+      id: crypto.randomUUID(),
+      taskId,
+      runId: 'group-task-claim',
+      parentId: this.trees.getLatestNode(taskId)?.id ?? null,
+      type: 'status',
+      agentId: claimant.agentId,
+      title: `${claimant.name} 认领了任务`,
+      content: `${claimant.name} 认领了任务「${title}」`,
+      meta: {
+        kind: 'group_task_claimed',
+        claimId: newClaim.id,
+        claimKey: newClaim.claimKey,
+        claimTitle: title,
+        claimedByMemberId: claimant.id,
+        claimedByName: claimant.name,
+        claimedByHandle: claimant.handle,
+        workerTaskId
+      },
+      createdAt: new Date().toISOString()
+    };
+    this.trees.append(claimedNode);
+    this.broadcast({ event: 'node.appended', payload: claimedNode });
+
+    if (activeRoundId) {
+      this.preemptGroupPeersOnClaim(taskId, activeRoundId, {
+        memberId: claimant.id,
+        memberName: claimant.name,
+        memberHandle: claimant.handle,
+        agentId: claimant.agentId,
+        title
+      });
+    }
+
+    return {
+      claimed: true,
+      claim: newClaim,
+      workerTaskId,
+      runId
+    };
+  }
+
+  spawnAgentGroupWorktreeTask(
+    taskId: string,
+    input: SpawnAgentGroupWorktreeInput
+  ): { worker: Task; run: Run | null } {
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+    const members = task.groupConfig?.members ?? [];
+    const matchedMember = input.memberId
+      ? members.find((m) => m.id === input.memberId)
+      : input.agentId
+        ? members.find((m) => m.agentId === input.agentId)
+        : members[0];
+    const resolvedAgentId = input.agentId ?? matchedMember?.agentId ?? task.activeAgentId;
+    const resolvedModel =
+      input.model !== undefined ? input.model : (matchedMember?.model ?? undefined);
+
+    return this.spawnWorkerSubTopic(taskId, {
+      title: input.title.trim(),
+      agentId: resolvedAgentId,
+      prompt: input.prompt.trim(),
+      worktreeMode: 'isolated',
+      ...(resolvedModel ? { model: resolvedModel } : {}),
+      autoReportToParent: true,
+      autoWakeParent: false
+    });
+  }
+
+  private buildAgentGroupMemberPrompt(opts: {
+    task: Task;
+    member: AgentGroupMember;
+    members: AgentGroupMember[];
+    turnRole: GroupTurnRole;
+    userPromptText: string;
+    priorRoundReplies: Array<{
+      senderName: string;
+      senderHandle: string;
+      content: string;
+      turnRole: GroupTurnRole;
+    }>;
+    primaryTargetNames: string[];
+    replyQuote?: StartRunInput['replyQuote'];
+    continueDiscussion?: boolean;
+    isCrossTalk?: boolean;
+    isClaimedTaskOwner?: boolean;
+    isPostClaimBanter?: boolean;
+    floorPromptHint?: string;
+    relayStep?: { current: number; max: number };
+  }): string {
+    const groupCfg = opts.task.groupConfig!;
+    const allNodes = this.trees.list(opts.task.id);
+    const cursorId = groupCfg.readCursors?.[opts.member.id];
+    let recentNodes = allNodes;
+    if (cursorId) {
+      const idx = allNodes.findIndex((n) => n.id === cursorId);
+      if (idx >= 0) {
+        recentNodes = allNodes.slice(idx + 1);
+      }
+    }
+
+    // Build compact recent room transcript (excluding current round's fresh nodes which are in priorRoundReplies)
+    const transcriptLines: string[] = [];
+    for (const node of recentNodes.slice(-30)) {
+      if (node.type === 'prompt' && node.meta?.isGroupUserPrompt) {
+        if (node.content.trim() === opts.userPromptText.trim()) continue;
+        transcriptLines.push(`[用户]: ${node.content.trim().slice(0, 600)}`);
+      } else if (node.type === 'message' && node.content.trim()) {
+        const senderName =
+          typeof node.meta?.groupMemberName === 'string' && node.meta.groupMemberName
+            ? node.meta.groupMemberName
+            : node.agentId;
+        const senderMemberId =
+          typeof node.meta?.groupMemberId === 'string' ? node.meta.groupMemberId : '';
+        if (senderMemberId === opts.member.id) continue;
+        if (
+          opts.priorRoundReplies.some(
+            (r) => r.senderName === senderName && node.content.includes(r.content.slice(0, 60))
+          )
+        ) {
+          continue;
+        }
+        transcriptLines.push(`[${senderName}]: ${node.content.trim().slice(0, 700)}`);
+      }
+    }
+
+    const participants: GroupParticipantSpec[] = opts.members.map((m) => ({
+      id: m.id,
+      name: m.name,
+      handle: m.handle,
+      agentId: m.agentId,
+      model: m.model,
+      roleSummary: m.roleSummary,
+      enabled: m.enabled
+    }));
+
+    const roleBlock = buildGroupTurnRoleInstructions({
+      self: {
+        id: opts.member.id,
+        name: opts.member.name,
+        handle: opts.member.handle,
+        agentId: opts.member.agentId,
+        model: opts.member.model,
+        roleSummary: opts.member.roleSummary,
+        enabled: opts.member.enabled
+      },
+      roomName: opts.task.title,
+      turnRole: opts.turnRole,
+      members: participants,
+      priorRoundReplies: opts.priorRoundReplies,
+      primaryTargetNames: opts.primaryTargetNames,
+      replyQuote: opts.replyQuote
+        ? { senderName: opts.replyQuote.senderName, excerpt: opts.replyQuote.excerpt }
+        : null,
+      continueDiscussion: opts.continueDiscussion,
+      isCrossTalk: opts.isCrossTalk,
+      isClaimedTaskOwner: opts.isClaimedTaskOwner,
+      isPostClaimBanter: opts.isPostClaimBanter,
+      floorPromptHint: opts.floorPromptHint,
+      relayStep: opts.relayStep,
+      sharedMemory: groupCfg.systemPrompt || undefined
+    });
+
+    const sections: string[] = [roleBlock];
+    if (transcriptLines.length > 0) {
+      sections.push(`[群内近期未读对话上下文]\n${transcriptLines.slice(-14).join('\n')}`);
+    }
+    if (opts.turnRole === 'banter' && !opts.isCrossTalk && opts.primaryTargetNames.length > 0) {
+      sections.push(
+        `[用户发给 ${opts.primaryTargetNames.join('、')} 的消息（注意：不是发给你 ${opts.member.name} 的，请仅以第三方队友视角决定是否自然插话，严禁以被问者自居）]\n${opts.userPromptText.trim()}`
+      );
+    } else {
+      sections.push(`[User Message]\n${opts.userPromptText.trim()}`);
+    }
+    return sections.join('\n\n');
+  }
+
+  private startAgentGroupRound(task: Task, input: StartRunInput): Run {
+    const groupCfg = task.groupConfig!;
+    const activeMembers = groupCfg.members.filter((m) => m.enabled !== false);
+    const members = activeMembers.length > 0 ? activeMembers : groupCfg.members;
+
+    // Handle active round concurrency: 'queue' queues follow-up; 'steer'/'replace' stops current round immediately
+    if (this.hasActiveAgentGroupRound(task.id)) {
+      const behavior = input.activeTurnBehavior ?? 'steer';
+      if (behavior === 'queue') {
+        const list = this.queuedAgentGroupInputs.get(task.id) ?? [];
+        list.push({ ...input, activeTurnBehavior: undefined });
+        this.queuedAgentGroupInputs.set(task.id, list);
+        this.emitAgentGroupPresence(task.id);
+        const curRun =
+          this.store.listRuns(task.id).find((r) => r.status === 'running') ??
+          this.store.listRuns(task.id).slice(-1)[0];
+        if (curRun) return curRun;
+      } else {
+        this.stopAgentGroupRound(task.id, { silent: true });
+      }
+    }
+
+    const rawText = input.prompt.trim();
+    const participants: GroupParticipantSpec[] = members.map((m) => ({
+      id: m.id,
+      name: m.name,
+      handle: m.handle,
+      agentId: m.agentId,
+      model: m.model,
+      roleSummary: m.roleSummary,
+      enabled: m.enabled
+    }));
+
+    const { mentionedIds, everyone } = parseGroupMentions(rawText, participants);
+    let quotedMemberId: string | null = null;
+    if (input.replyQuote) {
+      const matched = members.find(
+        (m) =>
+          (input.replyQuote?.senderId && m.id === input.replyQuote.senderId) ||
+          (input.replyQuote?.senderHandle &&
+            m.handle.toLowerCase() === input.replyQuote.senderHandle.toLowerCase()) ||
+          m.name.toLowerCase() === input.replyQuote?.senderName.toLowerCase()
+      );
+      quotedMemberId = matched?.id ?? null;
+    }
+
+    const planned = planGroupTurnWaves({
+      members: participants,
+      userText: rawText,
+      mentionedIds,
+      everyone,
+      quotedMemberId,
+      policy: 'roundtable',
+      roundMode: groupCfg.roundMode ?? 'parallel_burst',
+      banterMode: groupCfg.banterMode ?? 'smart_pick',
+      rotationCursor: groupCfg.rotationCursor ?? 0,
+      continueDiscussion: Boolean(input.continueGroupDiscussion)
+    });
+
+    const roundId = `grp-round-${crypto.randomUUID().slice(0, 8)}`;
+    const maybeDerivedGroupTitle = (() => {
+      if (input.continueGroupDiscussion) return null;
+      const curTitle = task.title.trim();
+      const autoMemberTitle =
+        members.length <= 3
+          ? members.map((m) => m.name).join(' · ')
+          : `${members
+              .slice(0, 2)
+              .map((m) => m.name)
+              .join(' · ')} +${members.length - 2}`;
+      const needsAutoTitle =
+        groupCfg.autoTitlePending === true ||
+        (groupCfg.autoTitlePending !== false &&
+          (curTitle === autoMemberTitle ||
+            /^(新建群聊|Agent 群聊|New Group Chat)$/i.test(curTitle)));
+      if (!needsAutoTitle) return null;
+      return deriveSmartConversationTitle(rawText);
+    })();
+    const updatedCfg = {
+      ...groupCfg,
+      rotationCursor: planned.nextRotationCursor,
+      ...(maybeDerivedGroupTitle ? { autoTitlePending: false } : {})
+    };
+    this.updateTask(task.id, {
+      status: 'running',
+      ...(maybeDerivedGroupTitle ? { title: maybeDerivedGroupTitle } : {}),
+      groupConfig: updatedCfg
+    });
+
+    const baseParentId =
+      input.parentNodeId !== undefined
+        ? input.parentNodeId
+        : (this.trees.getLatestNode(task.id)?.id ?? null);
+
+    const userPromptNode = this.appendNode({
+      taskId: task.id,
+      runId: roundId,
+      parentId: baseParentId,
+      type: 'prompt',
+      agentId: task.activeAgentId,
+      title: input.continueGroupDiscussion ? '继续圆桌讨论 (+1)' : 'Group Prompt',
+      content: rawText,
+      meta: {
+        isGroupUserPrompt: true,
+        groupRoundId: roundId,
+        mentionedMemberIds: mentionedIds,
+        everyone,
+        replyQuote: input.replyQuote ?? null,
+        continueGroupDiscussion: Boolean(input.continueGroupDiscussion)
+      }
+    });
+
+    const primaryTargetNames = planned.primaryMemberIds
+      .map((id) => members.find((m) => m.id === id)?.name)
+      .filter((n): n is string => Boolean(n));
+
+    if (planned.waves.length === 0) {
+      throw new Error('No active group members available to respond');
+    }
+
+    const allScheduledSlots = planned.waves.flat();
+    const allowParallelImageGen = everyone || wantsEveryoneIndependentOutput(rawText);
+    const allowRuntimeAutoClaim =
+      !everyone &&
+      mentionedIds.length === 0 &&
+      !quotedMemberId &&
+      !input.continueGroupDiscussion &&
+      members.length >= 2;
+
+    const roundState: {
+      roundId: string;
+      cancelled: boolean;
+      phase: AgentGroupPresence['phase'];
+      userPrompt: string;
+      allowRuntimeAutoClaim: boolean;
+      allowParallelImageGen: boolean;
+      activeWaveRunIds: Map<string, string>;
+      preemptedMemberIds: Set<string>;
+      exclusiveClaim: {
+        memberId: string;
+        memberName: string;
+        memberHandle: string;
+        agentId: AgentId;
+        title: string;
+      } | null;
+      speaking: Map<
+        string,
+        {
+          memberId: string;
+          name: string;
+          agentId: AgentId;
+          turnRole: GroupTurnRole;
+          activity: string;
+        }
+      >;
+      listening: Array<{
+        memberId: string;
+        name: string;
+        agentId: AgentId;
+        nextRole: GroupTurnRole;
+      }>;
+    } = {
+      roundId,
+      cancelled: false,
+      phase:
+        planned.waves[0]?.[0]?.turnRole === 'banter'
+          ? 'banter'
+          : planned.waves[0]?.[0]?.turnRole === 'roundtable'
+            ? 'roundtable'
+            : 'primary',
+      userPrompt: rawText,
+      allowRuntimeAutoClaim,
+      allowParallelImageGen,
+      activeWaveRunIds: new Map(),
+      preemptedMemberIds: new Set(),
+      exclusiveClaim: null,
+      speaking: new Map(),
+      listening: []
+    };
+    this.activeAgentGroupRounds.set(task.id, roundState);
+
+    const priorRoundReplies: Array<{
+      senderName: string;
+      senderHandle: string;
+      content: string;
+      turnRole: GroupTurnRole;
+    }> = [];
+    let latestPrimaryMessageNodeId = userPromptNode.id;
+
+    const launchSlotRun = (
+      slot: { memberId: string; turnRole: GroupTurnRole },
+      opts?: {
+        isCrossTalk?: boolean;
+        isPostClaimBanter?: boolean;
+        floorPromptHint?: string;
+        relayStep?: { current: number; max: number };
+        primaryNamesOverride?: string[];
+      }
+    ): Run | null => {
+      if (roundState.cancelled) return null;
+      const latestTask = this.store.getTask(task.id);
+      const curMembers = latestTask?.groupConfig?.members ?? members;
+      const member = curMembers.find((m) => m.id === slot.memberId);
+      if (!member) return null;
+
+      const activityLabel = opts?.relayStep
+        ? `接力讨论 (${opts.relayStep.current}/${opts.relayStep.max})...`
+        : opts?.isPostClaimBanter
+          ? '围观接话...'
+          : slot.turnRole === 'banter'
+            ? '准备接话...'
+            : '思考中...';
+
+      roundState.speaking.set(member.id, {
+        memberId: member.id,
+        name: member.name,
+        agentId: member.agentId,
+        turnRole: slot.turnRole,
+        activity: activityLabel
+      });
+
+      const memberPrompt = this.buildAgentGroupMemberPrompt({
+        task: latestTask ?? task,
+        member,
+        members: curMembers,
+        turnRole: slot.turnRole,
+        userPromptText: rawText,
+        priorRoundReplies,
+        primaryTargetNames: opts?.primaryNamesOverride ?? primaryTargetNames,
+        replyQuote: input.replyQuote,
+        continueDiscussion: Boolean(input.continueGroupDiscussion),
+        isCrossTalk: opts?.isCrossTalk,
+        isPostClaimBanter: opts?.isPostClaimBanter,
+        floorPromptHint: opts?.floorPromptHint,
+        relayStep: opts?.relayStep
+      });
+
+      const launched = this.startRun(
+        task.id,
+        {
+          prompt: memberPrompt,
+          agentId: member.agentId,
+          profileId: member.profileId,
+          model: member.model,
+          reasoningEffort: member.reasoningEffort,
+          executionMode: 'full-auto',
+          parentNodeId: userPromptNode.id
+        },
+        {
+          isGroupMemberTurn: true,
+          rawUserPrompt: rawText,
+          skipActiveRunConflict: true,
+          existingQueuedNodeId: userPromptNode.id,
+          groupMemberId: member.id,
+          groupMemberName: member.name,
+          groupMemberHandle: member.handle,
+          groupTurnRole: slot.turnRole,
+          groupRoundId: roundId,
+          reactionTargetNodeId:
+            slot.turnRole === 'banter' ? latestPrimaryMessageNodeId : userPromptNode.id
+        }
+      );
+      roundState.activeWaveRunIds.set(member.id, launched.id);
+      return launched;
+    };
+
+    const mutableWaves: Array<{
+      slots: Array<{ memberId: string; turnRole: GroupTurnRole }>;
+      isCrossTalk: boolean;
+    }> = planned.waves.map((wave) => ({
+      slots: wave.map((s) => ({ memberId: s.memberId, turnRole: s.turnRole })),
+      isCrossTalk: false
+    }));
+
+    const setListeningForWave = (waveIdx: number) => {
+      const remainingSlots = mutableWaves.slice(waveIdx + 1).flatMap((w) => w.slots);
+      roundState.listening = remainingSlots
+        .map((s) => {
+          const m = members.find((item) => item.id === s.memberId);
+          if (!m) return null;
+          return {
+            memberId: m.id,
+            name: m.name,
+            agentId: m.agentId,
+            nextRole: s.turnRole
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+    };
+
+    // Synchronously launch Wave 0 so startRun returns a live Run handle immediately
+    setListeningForWave(0);
+    const firstWaveRuns = mutableWaves[0].slots
+      .map((slot) => ({ slot, run: launchSlotRun(slot) }))
+      .filter((entry): entry is { slot: { memberId: string; turnRole: GroupTurnRole }; run: Run } =>
+        Boolean(entry.run)
+      );
+    this.emitAgentGroupPresence(task.id);
+
+    if (firstWaveRuns.length === 0) {
+      this.activeAgentGroupRounds.delete(task.id);
+      this.emitAgentGroupPresence(task.id);
+      throw new Error('Failed to start initial group chat wave');
+    }
+
+    const harvestWaveOutputs = (
+      waveEntries: Array<{ slot: { memberId: string; turnRole: GroupTurnRole }; run: Run }>
+    ): Array<{
+      memberId: string;
+      senderName: string;
+      senderHandle: string;
+      content: string;
+      floor: GroupFloorDirective | null;
+      silent: boolean;
+    }> => {
+      const allNodesAfter = this.trees.list(task.id);
+      const latestNodeId = allNodesAfter[allNodesAfter.length - 1]?.id;
+      const latestTaskSnap = this.store.getTask(task.id);
+      const nextReadCursors = { ...(latestTaskSnap?.groupConfig?.readCursors ?? {}) };
+      const harvested: Array<{
+        memberId: string;
+        senderName: string;
+        senderHandle: string;
+        content: string;
+        floor: GroupFloorDirective | null;
+        silent: boolean;
+      }> = [];
+
+      for (const { slot, run } of waveEntries) {
+        roundState.speaking.delete(slot.memberId);
+        roundState.activeWaveRunIds.delete(slot.memberId);
+        if (roundState.preemptedMemberIds.has(slot.memberId)) {
+          this.groupFloorByRunId.delete(run.id);
+          continue;
+        }
+        const member = members.find((m) => m.id === slot.memberId);
+        const runNodes = allNodesAfter.filter((n) => n.runId === run.id);
+        const report = collectDelegationRunReport(runNodes, 4000);
+        const { cleanText, silent, floor: parsedFloor } = extractReactionDirectives(report);
+        const capturedFloor = this.groupFloorByRunId.get(run.id) ?? parsedFloor ?? null;
+        this.groupFloorByRunId.delete(run.id);
+
+        if (member) {
+          if (cleanText && !silent) {
+            priorRoundReplies.push({
+              senderName: member.name,
+              senderHandle: member.handle,
+              content: cleanText,
+              turnRole: slot.turnRole
+            });
+          }
+          harvested.push({
+            memberId: member.id,
+            senderName: member.name,
+            senderHandle: member.handle,
+            content: cleanText,
+            floor: capturedFloor,
+            silent: silent || !cleanText
+          });
+        }
+        if (slot.turnRole === 'primary' || slot.turnRole === 'roundtable') {
+          const lastMsgNode = [...runNodes].reverse().find((n) => n.type === 'message');
+          if (lastMsgNode) {
+            latestPrimaryMessageNodeId = lastMsgNode.id;
+          }
+        }
+        if (latestNodeId) {
+          nextReadCursors[slot.memberId] = latestNodeId;
+        }
+      }
+
+      if (latestTaskSnap?.groupConfig && latestNodeId) {
+        this.updateTask(task.id, {
+          groupConfig: {
+            ...latestTaskSnap.groupConfig,
+            readCursors: nextReadCursors
+          }
+        });
+      }
+      return harvested;
+    };
+
+    const waitForWaveRunsSettled = async (
+      waveEntries: Array<{ slot: { memberId: string; turnRole: GroupTurnRole }; run: Run }>
+    ): Promise<void> => {
+      await Promise.all(
+        waveEntries.map((entry) =>
+          this.waitForRunSettled(entry.run.id).finally(() => {
+            roundState.activeWaveRunIds.delete(entry.slot.memberId);
+            if (roundState.speaking.delete(entry.slot.memberId)) {
+              this.emitAgentGroupPresence(task.id);
+            }
+          })
+        )
+      );
+    };
+
+    const isTargetedShortQuote =
+      mentionedIds.length === 0 && Boolean(quotedMemberId) && rawText.length <= 16;
+    const isParallelOpeningBurst =
+      mutableWaves.length === 1 &&
+      mutableWaves[0].slots.length >= 2 &&
+      mutableWaves[0].slots[0]?.turnRole === 'roundtable';
+
+    void (async () => {
+      try {
+        await waitForWaveRunsSettled(firstWaveRuns);
+        if (roundState.cancelled) return;
+        let latestHarvested = harvestWaveOutputs(firstWaveRuns);
+        const recentSpeakerIds: string[] = latestHarvested
+          .filter((h) => !h.silent && h.content.trim().length > 0)
+          .map((h) => h.memberId);
+
+        // Case A: An agent dynamically claimed exclusive execution during Wave 0 -> invite 1~2 teammates
+        // as read-only post-claim bystanders (no duplicate execution!) and conclude cleanly.
+        if (roundState.exclusiveClaim) {
+          const curCfg = this.store.getTask(task.id)?.groupConfig ?? groupCfg;
+          const liveBanter = curCfg.banterMode ?? 'smart_pick';
+          if (liveBanter !== 'off') {
+            const ownerId = roundState.exclusiveClaim.memberId;
+            const ownerName = roundState.exclusiveClaim.memberName;
+            const peers = participants.filter((m) => m.id !== ownerId);
+            const maxPeers = liveBanter === 'all_chime_in' ? peers.length : Math.min(2, peers.length);
+            const selectedPeers = peers.slice(0, maxPeers);
+            roundState.phase = 'banter';
+            for (const peer of selectedPeers) {
+              if (roundState.cancelled) break;
+              roundState.listening = [];
+              const run = launchSlotRun(
+                { memberId: peer.id, turnRole: 'banter' },
+                { isPostClaimBanter: true, primaryNamesOverride: [ownerName] }
+              );
+              this.emitAgentGroupPresence(task.id);
+              if (!run) continue;
+              const entry = [{ slot: { memberId: peer.id, turnRole: 'banter' as const }, run }];
+              await waitForWaveRunsSettled(entry);
+              if (roundState.cancelled) break;
+              harvestWaveOutputs(entry);
+            }
+          }
+          return;
+        }
+
+        // Case B: Run any remaining pre-planned waves (e.g. rolling roundtable or @mention initial banter)
+        if (mutableWaves.length > 1 && latestHarvested.length > 0) {
+          const reordered = reorderRemainingWavesByMentions(
+            mutableWaves.slice(1).map((w) => w.slots),
+            latestHarvested.map((h) => ({ memberId: h.memberId, content: h.content })),
+            participants
+          );
+          mutableWaves.splice(
+            1,
+            mutableWaves.length - 1,
+            ...reordered.map((slots) => ({ slots, isCrossTalk: false }))
+          );
+        }
+
+        let followUpCount = 0;
+        for (let w = 1; w < mutableWaves.length; w += 1) {
+          if (roundState.cancelled) break;
+          const wave = mutableWaves[w];
+          if (wave.slots.length === 0) continue;
+          const waveRole = wave.slots[0].turnRole;
+          roundState.phase =
+            waveRole === 'banter'
+              ? 'banter'
+              : waveRole === 'roundtable'
+                ? 'roundtable'
+                : 'primary';
+          setListeningForWave(w);
+
+          const waveRuns = wave.slots
+            .map((slot) => ({ slot, run: launchSlotRun(slot, { isCrossTalk: wave.isCrossTalk }) }))
+            .filter(
+              (entry): entry is { slot: { memberId: string; turnRole: GroupTurnRole }; run: Run } =>
+                Boolean(entry.run)
+            );
+          this.emitAgentGroupPresence(task.id);
+          if (waveRuns.length === 0) continue;
+
+          await waitForWaveRunsSettled(waveRuns);
+          if (roundState.cancelled) break;
+          latestHarvested = harvestWaveOutputs(waveRuns);
+          for (const h of latestHarvested) {
+            if (!h.silent && h.content.trim()) {
+              recentSpeakerIds.push(h.memberId);
+              if (waveRole === 'banter') followUpCount += 1;
+            }
+          }
+
+          if (!wave.isCrossTalk && w + 1 < mutableWaves.length && latestHarvested.length > 0) {
+            const reordered = reorderRemainingWavesByMentions(
+              mutableWaves.slice(w + 1).map((item) => item.slots),
+              latestHarvested.map((h) => ({ memberId: h.memberId, content: h.content })),
+              participants
+            );
+            mutableWaves.splice(
+              w + 1,
+              mutableWaves.length - (w + 1),
+              ...reordered.map((slots) => ({ slots, isCrossTalk: false }))
+            );
+          }
+        }
+
+        // Case C: Autonomous Multi-Turn Dynamic Floor Loop!
+        // Continues passing the floor while agents debate, challenge, PK, or pass to peers,
+        // and naturally converges on <phasor-floor action="done"/> or depthMode budget cap.
+        if (!roundState.cancelled && !isTargetedShortQuote && latestHarvested.length > 0) {
+          let consecutiveDoneCount = 0;
+          while (!roundState.cancelled) {
+            const liveCfg = this.store.getTask(task.id)?.groupConfig ?? groupCfg;
+            const liveMembers: GroupParticipantSpec[] = (liveCfg.members ?? members)
+              .filter((m) => m.enabled !== false)
+              .map((m) => ({
+                id: m.id,
+                name: m.name,
+                handle: m.handle,
+                agentId: m.agentId,
+                model: m.model,
+                roleSummary: m.roleSummary,
+                enabled: m.enabled
+              }));
+            const liveDepthMode = liveCfg.depthMode ?? 'natural';
+            const liveBanterMode = liveCfg.banterMode ?? 'smart_pick';
+            const maxFollowUps = getGroupDepthMaxFollowUps(liveDepthMode);
+
+            const decision = decideNextGroupFloorSpeaker({
+              members: liveMembers,
+              latestReplies: latestHarvested,
+              recentSpeakerIds,
+              followUpCount,
+              consecutiveDoneCount,
+              userText: rawText,
+              afterParallelOpening: isParallelOpeningBurst && !input.continueGroupDiscussion,
+              banterMode: liveBanterMode,
+              depthMode: liveDepthMode,
+              rotationCursor: liveCfg.rotationCursor ?? 0
+            });
+            consecutiveDoneCount = decision.nextConsecutiveDone;
+            if (!decision.continue || !decision.nextMemberId) {
+              break;
+            }
+
+            followUpCount += 1;
+            roundState.phase = 'banter';
+            roundState.listening = [];
+            const nextSlot = { memberId: decision.nextMemberId, turnRole: 'banter' as const };
+            const relayRun = launchSlotRun(nextSlot, {
+              isCrossTalk: true,
+              floorPromptHint: decision.reasonHint,
+              relayStep: { current: followUpCount, max: maxFollowUps }
+            });
+            this.emitAgentGroupPresence(task.id);
+            if (!relayRun) break;
+
+            const relayEntry = [{ slot: nextSlot, run: relayRun }];
+            await waitForWaveRunsSettled(relayEntry);
+            if (roundState.cancelled) break;
+            latestHarvested = harvestWaveOutputs(relayEntry);
+            for (const h of latestHarvested) {
+              if (!h.silent && h.content.trim()) {
+                recentSpeakerIds.push(h.memberId);
+              }
+            }
+          }
+        }
+      } finally {
+        this.releaseGroupRoundResourceLocks(task.id, roundId);
+        // Settle any in-room (non-worktree) claims created in this round so future rounds never stall on stale locks
+        const snapBeforeCleanup = this.store.getTask(task.id);
+        if (snapBeforeCleanup?.groupConfig?.claims?.length) {
+          let changed = false;
+          const settledClaims = snapBeforeCleanup.groupConfig.claims.map((c) => {
+            if (
+              c.roundId === roundId &&
+              !c.workerTaskId &&
+              (c.status === 'running' || c.status === 'claimed')
+            ) {
+              changed = true;
+              return {
+                ...c,
+                status: roundState.cancelled ? ('released' as const) : ('completed' as const),
+                updatedAt: new Date().toISOString()
+              };
+            }
+            return c;
+          });
+          if (changed) {
+            this.updateTask(task.id, {
+              groupConfig: {
+                ...snapBeforeCleanup.groupConfig,
+                claims: settledClaims
+              }
+            });
+          }
+        }
+        const curState = this.activeAgentGroupRounds.get(task.id);
+        if (curState?.roundId === roundId) {
+          this.activeAgentGroupRounds.delete(task.id);
+          this.emitAgentGroupPresence(task.id);
+
+          const queued = this.queuedAgentGroupInputs.get(task.id);
+          if (!roundState.cancelled && queued && queued.length > 0) {
+            const nextInput = queued.shift()!;
+            if (queued.length === 0) {
+              this.queuedAgentGroupInputs.delete(task.id);
+            }
+            this.emitAgentGroupPresence(task.id);
+            setTimeout(() => {
+              try {
+                this.startRun(task.id, nextInput);
+              } catch {
+                // Ignore if task was deleted
+              }
+            }, 40).unref?.();
+          } else {
+            const stillRunning = this.store
+              .listRuns(task.id)
+              .some((r) => r.status === 'running');
+            if (!stillRunning) {
+              this.updateTask(task.id, { status: 'review' });
+            }
+          }
+        }
+      }
+    })();
+
+    void allScheduledSlots;
+    return firstWaveRuns[0].run;
+  }
+
   private async executeRun(
     task: Task,
     run: Run,
@@ -7592,9 +9604,30 @@ export class PhasorRuntime {
     let effectiveModel: string | null = run.model;
     let envOverrides: Record<string, string> = {};
     let providerConfig: AdapterProviderConfig | null = null;
-    const sessionSlotKey = chosenProvider
+    const baseSessionSlotKey = chosenProvider
       ? `${run.agentId}@provider:${chosenProvider.id}`
       : run.agentId;
+    const sessionSlotKey = run.groupMemberId
+      ? `member:${run.groupMemberId}:${baseSessionSlotKey}`
+      : baseSessionSlotKey;
+    const groupNodeMeta: Record<string, unknown> = run.groupMemberId
+      ? {
+          groupMemberId: run.groupMemberId,
+          groupMemberName: run.groupMemberName ?? null,
+          groupMemberHandle: run.groupMemberHandle ?? null,
+          groupTurnRole: run.groupTurnRole ?? null,
+          groupRoundId: run.groupRoundId ?? null
+        }
+      : {};
+    const updateGroupMemberActivity = (activity: string) => {
+      if (!run.groupMemberId) return;
+      const roundState = this.activeAgentGroupRounds.get(task.id);
+      const entry = roundState?.speaking.get(run.groupMemberId);
+      if (entry && entry.activity !== activity) {
+        entry.activity = activity;
+        this.emitAgentGroupPresence(task.id);
+      }
+    };
 
     if (chosenProvider) {
       const resolvedEndpoint = resolveProviderEndpointForAgent(chosenProvider, run.agentId);
@@ -7643,6 +9676,15 @@ export class PhasorRuntime {
     const controller = new AbortController();
     this.activeControllers.set(run.id, controller);
     const isCurrentController = () => this.activeControllers.get(run.id) === controller;
+    let banterTimedOut = false;
+    const banterTimeoutTimer =
+      run.groupTurnRole === 'banter'
+        ? setTimeout(() => {
+            banterTimedOut = true;
+            controller.abort();
+          }, 90_000)
+        : null;
+    banterTimeoutTimer?.unref?.();
 
     const beforeFiles = new Set(listGitChangedFiles(task.worktreePath));
     let currentParentId = parentNodeId;
@@ -7655,6 +9697,33 @@ export class PhasorRuntime {
       if (!existing) return;
       this.flushPendingDelta(existing.id);
       this.inFlightNodes.delete(key);
+      if (channel === 'message' && run.groupMemberId && existing.content) {
+        const { cleanText, emojis, silent } = extractReactionDirectives(existing.content);
+        existing.content = cleanText;
+        const targetNodeId = this.groupReactionTargetByRunId.get(run.id);
+        if (targetNodeId && emojis.length > 0) {
+          for (const emoji of emojis) {
+            this.addAutoTaskNodeReaction(task.id, targetNodeId, {
+              emoji,
+              actorId: run.groupMemberId,
+              actorName: run.groupMemberName || run.agentId
+            });
+          }
+        }
+        if (silent && !cleanText) {
+          this.broadcast({
+            event: 'node.delta',
+            payload: {
+              taskId: task.id,
+              runId: run.id,
+              nodeId: existing.id,
+              delta: '',
+              done: true
+            }
+          });
+          return;
+        }
+      }
       this.trees.append(existing);
       this.broadcast({
         event: 'node.delta',
@@ -7745,7 +9814,9 @@ export class PhasorRuntime {
         resumeSessionId,
         sessionPoolKey: sessionOpts?.isolatedDelegationSession
           ? `${task.id}:delegation:${sessionOpts.delegationThreadRootRunId ?? run.id}:${run.agentId}:${run.profileId ?? 'default'}`
-          : `${task.id}:${run.agentId}:${run.profileId ?? 'default'}`,
+          : run.groupMemberId
+            ? `${task.id}:member:${run.groupMemberId}:${run.agentId}:${run.profileId ?? 'default'}`
+            : `${task.id}:${run.agentId}:${run.profileId ?? 'default'}`,
         mcpServers: combinedMcpServers,
         onTransportUsed: (transportUsed) => {
           run.transportUsed = transportUsed;
@@ -7792,9 +9863,17 @@ export class PhasorRuntime {
           const latestTask = this.store.getTask(task.id);
           if (
             latestTask &&
-            /^(新会话|新建任务|New Session|New Task)(\s*\d+)?$/i.test(latestTask.title.trim())
+            (/^(新会话|新建任务|新建群聊|未命名任务|New Session|New Task|New Group Chat|Untitled)(\s*\d+)?$/i.test(
+              latestTask.title.trim()
+            ) ||
+              latestTask.groupConfig?.autoTitlePending === true)
           ) {
-            this.updateTask(task.id, { title: clean });
+            this.updateTask(task.id, {
+              title: clean,
+              ...(latestTask.groupConfig
+                ? { groupConfig: { ...latestTask.groupConfig, autoTitlePending: false } }
+                : {})
+            });
           }
         },
         onSessionId: (sid) => {
@@ -7830,11 +9909,17 @@ export class PhasorRuntime {
               agentId: run.agentId,
               title: evt.title,
               content: evt.delta,
-              meta: { streaming: true, model: run.model, executionMode: run.executionMode },
+              meta: {
+                ...groupNodeMeta,
+                streaming: true,
+                model: run.model,
+                executionMode: run.executionMode
+              },
               createdAt: new Date().toISOString()
             };
             this.inFlightNodes.set(key, node);
             currentParentId = node.id;
+            updateGroupMemberActivity(evt.channel === 'thought' ? '思考中...' : '正在发言...');
             this.broadcast({ event: 'node.appended', payload: node });
           } else if (evt.delta) {
             node.content += evt.delta;
@@ -7873,6 +9958,18 @@ export class PhasorRuntime {
             !matchedPattern && isSafePhasorBuiltinSkillReadApproval(req, { dataDir: this.dataDir });
           if (isPhasorBuiltinSkillRead) {
             return { approved: true, rememberAlways: false };
+          }
+
+          // YOLO (full-auto) mode auto-approves non-destructive tool calls silently without interrupting the user
+          if (!matchedPattern && (run.executionMode ?? 'full-auto') === 'full-auto') {
+            const preferredAllow =
+              req.options?.find((o) => o.kind === 'allow_always') ??
+              req.options?.find((o) => o.kind === 'allow_once');
+            return {
+              approved: true,
+              optionId: preferredAllow?.optionId,
+              rememberAlways: true
+            };
           }
 
           if (!matchedPattern && toolName && this.alwaysAllowedTools.get(allowKey)?.has(toolName)) {
@@ -8007,6 +10104,44 @@ export class PhasorRuntime {
               : classifyAgentError(evt.content)
             : undefined;
 
+          let nodeContent = evt.content;
+          if (evt.type === 'tool_call') {
+            updateGroupMemberActivity(evt.title || '调用工具中...');
+            if (run.groupMemberId) {
+              const toolName = String(evt.meta?.toolName ?? evt.title ?? '');
+              const acpKind = typeof evt.meta?.acpKind === 'string' ? evt.meta.acpKind : undefined;
+              const claimOutcome = this.tryAutoClaimExclusiveGroupAction(
+                task.id,
+                run,
+                toolName,
+                acpKind,
+                nodeContent
+              );
+              if (claimOutcome === 'preempted') {
+                return;
+              }
+            }
+          } else if (evt.type === 'message' && run.groupMemberId && nodeContent) {
+            const { cleanText, emojis, silent, floor } = extractReactionDirectives(nodeContent);
+            nodeContent = cleanText;
+            if (floor) {
+              this.groupFloorByRunId.set(run.id, floor);
+            }
+            const targetNodeId = this.groupReactionTargetByRunId.get(run.id);
+            if (targetNodeId && emojis.length > 0) {
+              for (const emoji of emojis) {
+                this.addAutoTaskNodeReaction(task.id, targetNodeId, {
+                  emoji,
+                  actorId: run.groupMemberId,
+                  actorName: run.groupMemberName || run.agentId
+                });
+              }
+            }
+            if (silent && !cleanText) {
+              return;
+            }
+          }
+
           const node = this.appendNode({
             taskId: task.id,
             runId: run.id,
@@ -8014,8 +10149,9 @@ export class PhasorRuntime {
             type: evt.type === 'rate_limited' ? 'error' : evt.type,
             agentId: run.agentId,
             title: evt.title,
-            content: evt.content,
+            content: nodeContent,
             meta: {
+              ...groupNodeMeta,
               ...(evt.meta ?? {}),
               model: run.model,
               executionMode: run.executionMode,
@@ -8195,10 +10331,13 @@ export class PhasorRuntime {
       const hasOtherActiveRun = this.store
         .listRuns(task.id)
         .some((r) => r.id !== finalRun.id && r.status === 'running');
-      if (!hasOtherActiveRun) {
+      if (!hasOtherActiveRun && !this.hasActiveAgentGroupRound(task.id)) {
         this.updateTask(task.id, {
           status: 'review'
         });
+      }
+      if ((task.tags ?? []).includes('bot-group-worker')) {
+        this.bot.notifySpawnedWorktreeTaskFinished?.(task, finalRun);
       }
       const isDelegatedChildRun = this.runToDelegationBatch.has(finalRun.id);
       const scheduledDelegationFollowUp = this.onDelegationRunFinished(
@@ -8243,16 +10382,19 @@ export class PhasorRuntime {
       const message = err instanceof Error ? err.message : String(err);
       const errorCategory = aborted ? 'generic' : classifyAgentError(message);
 
-      this.appendNode({
-        taskId: task.id,
-        runId: run.id,
-        parentId: currentParentId,
-        type: 'error',
-        agentId: run.agentId,
-        title: aborted ? 'Run Cancelled' : 'Run Failed',
-        content: message,
-        meta: { aborted, errorCategory, model: run.model ?? null }
-      });
+      const isSilentlyCancelled = this.silentlyCancelledRunIds.delete(run.id);
+      if (!banterTimedOut && !isSilentlyCancelled) {
+        this.appendNode({
+          taskId: task.id,
+          runId: run.id,
+          parentId: currentParentId,
+          type: 'error',
+          agentId: run.agentId,
+          title: aborted ? 'Run Cancelled' : 'Run Failed',
+          content: message,
+          meta: { ...groupNodeMeta, aborted, errorCategory, model: run.model ?? null }
+        });
+      }
 
       const finalRun: Run = {
         ...run,
@@ -8276,10 +10418,13 @@ export class PhasorRuntime {
       const hasOtherActiveRunErr = this.store
         .listRuns(task.id)
         .some((r) => r.id !== finalRun.id && r.status === 'running');
-      if (!hasOtherActiveRunErr) {
+      if (!hasOtherActiveRunErr && !this.hasActiveAgentGroupRound(task.id)) {
         this.updateTask(task.id, {
           status: aborted ? 'review' : 'failed'
         });
+      }
+      if ((task.tags ?? []).includes('bot-group-worker')) {
+        this.bot.notifySpawnedWorktreeTaskFinished?.(task, finalRun);
       }
       const isDelegatedChildRunErr = this.runToDelegationBatch.has(finalRun.id);
       const scheduledDelegationFollowUpErr = this.onDelegationRunFinished(
@@ -8300,9 +10445,14 @@ export class PhasorRuntime {
         this.tryWakeParentAfterWorkers(task.parentTaskId);
       }
     } finally {
+      if (banterTimeoutTimer) {
+        clearTimeout(banterTimeoutTimer);
+      }
       if (this.activeControllers.get(run.id) === controller) {
         this.activeControllers.delete(run.id);
       }
+      const settled = this.store.getRun(run.id) ?? run;
+      this.notifyRunSettled(settled);
     }
   }
 
