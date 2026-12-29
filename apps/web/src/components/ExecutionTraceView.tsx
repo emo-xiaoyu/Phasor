@@ -1350,23 +1350,23 @@ function SubagentStepIcon({ kind }: { kind: SubagentTraceStep['kind'] }) {
   );
   switch (kind) {
     case 'thought':
-      return <Brain className="mt-0.5 h-3 w-3 shrink-0 text-violet-500" />;
+      return <Brain className="h-2.5 w-2.5 shrink-0 text-violet-500" />;
     case 'read':
-      return <FileText className="mt-0.5 h-3 w-3 shrink-0 text-sky-600" />;
+      return <FileText className="h-2.5 w-2.5 shrink-0 text-sky-600" />;
     case 'edit':
-      return <FilePenLine className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />;
+      return <FilePenLine className="h-2.5 w-2.5 shrink-0 text-emerald-600" />;
     case 'search':
-      return <Search className="mt-0.5 h-3 w-3 shrink-0 text-indigo-500" />;
+      return <Search className="h-2.5 w-2.5 shrink-0 text-indigo-500" />;
     case 'command':
       return traceIconPreset === 'classic-minimal' ? (
-        <Terminal className="mt-0.5 h-3 w-3 shrink-0 text-amber-600" />
+        <Terminal className="h-2.5 w-2.5 shrink-0 text-amber-600" />
       ) : (
-        <SquareTerminal className="mt-0.5 h-3 w-3 shrink-0 text-amber-600" />
+        <SquareTerminal className="h-2.5 w-2.5 shrink-0 text-amber-600" />
       );
     case 'message':
-      return <MessageSquare className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />;
+      return <MessageSquare className="h-2.5 w-2.5 shrink-0 text-emerald-600" />;
     default:
-      return <Wrench className="mt-0.5 h-3 w-3 shrink-0 text-slate-500" />;
+      return <Wrench className="h-2.5 w-2.5 shrink-0 text-slate-500" />;
   }
 }
 
@@ -2691,13 +2691,13 @@ export function ExecutionTraceView({
                     })}
                   </div>
                 ) : isSubagentStep ? (
-                  <div className="rounded-xl border border-indigo-200/75 bg-indigo-50/35 p-2.5 space-y-2">
+                  <div className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/55 p-2.5">
                     <div className="flex items-center justify-between gap-2 text-[10.5px]">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-900">
-                        <Bot className="h-3.5 w-3.5 text-indigo-600" />
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                        <Bot className="h-3.5 w-3.5 text-sky-600" />
                         {t.trace.subagentStepsTitle}
                         {drilldownSteps.length > 0 && (
-                          <span className="rounded-full bg-white px-1.5 py-0 font-mono text-[9.5px] font-medium text-indigo-700 ring-1 ring-indigo-200/70">
+                          <span className="rounded-full border border-slate-200/80 bg-white px-1.5 py-0 font-mono text-[9.5px] font-medium text-slate-600">
                             {drilldownSteps.length} {t.trace.stepsUnit}
                           </span>
                         )}
@@ -2711,58 +2711,61 @@ export function ExecutionTraceView({
 
                     {subagentTracesLoading && drilldownSteps.length === 0 ? (
                       <div className="flex items-center gap-1.5 py-1 text-[10.5px] text-slate-500">
-                        <Loader2 className="h-3 w-3 animate-spin text-indigo-500" />
+                        <Loader2 className="h-3 w-3 animate-spin text-sky-500" />
                         <span>{t.trace.subagentLoadingTrace}</span>
                       </div>
                     ) : drilldownSteps.length > 0 ? (
-                      <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-indigo-100/90 bg-white/95 p-2">
-                        {drilldownSteps.map((s) => (
-                          <div
-                            key={s.id}
-                            className="flex items-start gap-1.5 rounded-md px-1.5 py-1 hover:bg-slate-50/90"
-                          >
-                            <SubagentStepIcon kind={s.kind} />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <span className="shrink-0 text-[9.5px] font-semibold text-slate-500">
-                                  {subagentStepKindLabel(s.kind, isZh)}
-                                </span>
-                                {s.filePath ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpenFile(s.filePath!)}
-                                    title={s.filePath}
-                                    className="truncate font-mono text-[10px] font-medium text-sky-700 underline-offset-2 hover:underline"
-                                  >
-                                    {stripWorkspacePrefix(s.filePath, worktreePath)}
-                                  </button>
-                                ) : (
-                                  <span className="truncate text-[10px] text-slate-700">
-                                    {s.title}
+                      <div className="max-h-64 overflow-y-auto rounded-lg border border-slate-200/75 bg-white p-2.5">
+                        <div className="relative space-y-2 pl-5">
+                          <div className="absolute top-2 bottom-2 left-[7px] w-px bg-slate-200/90" />
+                          {drilldownSteps.map((s) => (
+                            <div
+                              key={s.id}
+                              className="relative flex items-start gap-2 text-[11px] leading-relaxed"
+                            >
+                              <span className="absolute top-[2px] -left-[20px] flex h-4 w-4 items-center justify-center rounded-full border border-slate-200/90 bg-white">
+                                <SubagentStepIcon kind={s.kind} />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="shrink-0 font-medium text-slate-400">
+                                    {subagentStepKindLabel(s.kind, isZh)}
                                   </span>
+                                  {s.filePath ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenFile(s.filePath!)}
+                                      title={s.filePath}
+                                      className="truncate font-mono text-[11px] font-medium text-sky-700 underline-offset-2 hover:underline"
+                                    >
+                                      {stripWorkspacePrefix(s.filePath, worktreePath)}
+                                    </button>
+                                  ) : (
+                                    <span className="truncate text-slate-700">{s.title}</span>
+                                  )}
+                                </div>
+                                {s.kind === 'thought' && s.detail && (
+                                  <div className="mt-0.5 line-clamp-3 whitespace-pre-wrap text-[10.5px] leading-relaxed text-slate-500">
+                                    {s.detail}
+                                  </div>
+                                )}
+                                {s.kind === 'command' && s.detail && (
+                                  <div className="mt-0.5 truncate rounded bg-slate-100/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">
+                                    $ {s.detail}
+                                  </div>
+                                )}
+                                {s.kind === 'message' && s.detail && (
+                                  <div className="mt-0.5 line-clamp-4 whitespace-pre-wrap rounded border border-emerald-200/70 bg-emerald-50/60 px-2 py-1 text-[10.5px] text-emerald-900">
+                                    {s.detail}
+                                  </div>
                                 )}
                               </div>
-                              {s.kind === 'thought' && s.detail && (
-                                <div className="mt-0.5 line-clamp-3 whitespace-pre-wrap text-[10px] leading-relaxed text-slate-500">
-                                  {s.detail}
-                                </div>
-                              )}
-                              {s.kind === 'command' && s.detail && (
-                                <div className="mt-0.5 truncate rounded bg-slate-100/90 px-1.5 py-0.5 font-mono text-[9.5px] text-slate-700">
-                                  {s.detail}
-                                </div>
-                              )}
-                              {s.kind === 'message' && s.detail && (
-                                <div className="mt-0.5 line-clamp-4 whitespace-pre-wrap rounded bg-emerald-50/70 px-1.5 py-1 text-[10px] text-emerald-900">
-                                  {s.detail}
-                                </div>
-                              )}
                             </div>
-                          </div>
-                        ))}
+                          ))}
+                        </div>
                       </div>
                     ) : (
-                      <div className="rounded-lg bg-white/80 px-2.5 py-2 text-[10px] text-slate-500">
+                      <div className="rounded-lg border border-slate-100 bg-white px-2.5 py-2 text-[10.5px] text-slate-400">
                         {t.trace.subagentNoTraceYet}
                       </div>
                     )}
@@ -2972,17 +2975,9 @@ export function ExecutionTraceView({
               {entries.map((entry) => {
                 if (entry.kind === 'thinking') {
                   const isActiveThinking = entry.isStreaming && isActive;
-                  const hasActiveSubagents = Boolean(
-                    entry.implicit &&
-                      isActiveThinking &&
-                      activeSubagents &&
-                      activeSubagents.length > 0
-                  );
                   const hasPlaintextThought = !entry.implicit && entry.content.trim().length > 0;
-                  // Auto-collapse finished thinking steps; only auto-expand while actively streaming or waiting on subagents
-                  const isOpen =
-                    openStepIds[entry.id] ??
-                    (isActiveThinking && (hasPlaintextThought || hasActiveSubagents));
+                  // Auto-collapse finished thinking steps; only auto-expand while actively streaming plaintext thoughts
+                  const isOpen = openStepIds[entry.id] ?? (isActiveThinking && hasPlaintextThought);
                   const timeRange =
                     entry.startMs && entry.endMs && entry.endMs > entry.startMs
                       ? `${formatClock(entry.startMs)} → ${formatClock(entry.endMs)}`
@@ -3056,38 +3051,6 @@ export function ExecutionTraceView({
                                 taskId={entry.node?.taskId ?? resolvedTaskId}
                                 onOpenFile={onOpenFile}
                               />
-                            ) : hasActiveSubagents && activeSubagents ? (
-                              <div className="mt-1 ml-2 rounded-xl border border-slate-200/80 bg-white/95 p-2.5 text-xs shadow-2xs">
-                                <div className="space-y-2 text-[11px]">
-                                  <p className="text-slate-600">{t.trace.subagentWaitingNote}</p>
-                                  {activeSubagents.map((sa) => (
-                                    <div
-                                      key={sa.id}
-                                      className="rounded-lg border border-indigo-100 bg-indigo-50/40 p-2"
-                                    >
-                                      <div className="mb-1 flex items-center gap-1.5 font-medium text-indigo-900">
-                                        <Bot className="h-3 w-3 text-indigo-600" />
-                                        <span>{sa.role}</span>
-                                        {sa.typeName && (
-                                          <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-indigo-700">
-                                            {sa.typeName}
-                                          </span>
-                                        )}
-                                      </div>
-                                      {sa.prompt && (
-                                        <>
-                                          <div className="mb-0.5 text-[10px] font-semibold text-slate-400">
-                                            {t.trace.subagentTaskBrief}
-                                          </div>
-                                          <div className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded bg-white/90 p-2 text-[11px] leading-relaxed text-slate-700">
-                                            {sa.prompt}
-                                          </div>
-                                        </>
-                                      )}
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
                             ) : (
                               <div className="mt-1 ml-2 space-y-1 rounded-xl border border-slate-200/75 bg-slate-50/75 px-3 py-2 text-[11px] text-slate-500">
                                 <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-slate-600">

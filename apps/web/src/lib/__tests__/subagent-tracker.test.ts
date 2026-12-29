@@ -1,6 +1,12 @@
-import type { EventNode } from '@phasor/protocol';
+import type { EventNode, SubagentTraceStep } from '@phasor/protocol';
 import { describe, expect, it } from 'vitest';
-import { extractSubagentWorkers, summarizeLatestAgentActivity } from '../subagent-tracker.js';
+import {
+  extractSubagentWorkers,
+  resolveSubagentConsoleSelection,
+  type SubagentWorkerState,
+  summarizeLatestAgentActivity,
+  summarizeSubagentSteps
+} from '../subagent-tracker.js';
 
 function mkNode(partial: Partial<EventNode> & { id: string; type: EventNode['type'] }): EventNode {
   return {
@@ -243,5 +249,55 @@ describe('subagent-tracker', () => {
     expect(workers).toHaveLength(4);
     expect(workers.map((w) => w.role)).toEqual(['Greeter1', 'Greeter2', 'Greeter3', 'Greeter4']);
     expect(workers.every((w) => w.status === 'completed')).toBe(true);
+  });
+
+  it('resolves mission console worker selection with auto-follow and user pinning', () => {
+    const workers: SubagentWorkerState[] = [
+      {
+        id: 'w1',
+        role: 'Explorer',
+        typeName: 'Explore',
+        prompt: 'Inspect files',
+        status: 'completed',
+        startedAtMs: 1000,
+        finishedAtMs: 5000
+      },
+      {
+        id: 'w2',
+        role: 'Reviewer',
+        typeName: 'research',
+        prompt: 'Audit styles',
+        status: 'running',
+        startedAtMs: 2000
+      }
+    ];
+
+    // Auto-follows active running worker when not manually pinned
+    expect(resolveSubagentConsoleSelection(workers, 'w1', true, false)).toBe('w2');
+    // Respects user pin even when another worker is running
+    expect(resolveSubagentConsoleSelection(workers, 'w1', true, true)).toBe('w1');
+    // Keeps current selection once turn finishes
+    expect(resolveSubagentConsoleSelection(workers, 'w2', false, false)).toBe('w2');
+    // Falls back to first worker when previous selection no longer exists
+    expect(resolveSubagentConsoleSelection(workers, 'missing', false, true)).toBe('w1');
+    expect(resolveSubagentConsoleSelection([], null, true, false)).toBeNull();
+  });
+
+  it('summarizes subagent step counts across telemetry categories', () => {
+    const steps: SubagentTraceStep[] = [
+      { id: '1', kind: 'thought', title: 'Plan', detail: '', filePath: null, toolName: null, status: 'done', createdAt: '' },
+      { id: '2', kind: 'read', title: 'Read A', detail: '', filePath: 'a.ts', toolName: 'read', status: 'done', createdAt: '' },
+      { id: '3', kind: 'search', title: 'Grep', detail: '', filePath: null, toolName: 'grep', status: 'done', createdAt: '' },
+      { id: '4', kind: 'edit', title: 'Edit A', detail: '', filePath: 'a.ts', toolName: 'edit', status: 'done', createdAt: '' },
+      { id: '5', kind: 'command', title: 'Test', detail: 'pnpm test', filePath: null, toolName: 'bash', status: 'done', createdAt: '' },
+      { id: '6', kind: 'tool', title: 'Custom', detail: '', filePath: null, toolName: 'mcp', status: 'done', createdAt: '' },
+      { id: '7', kind: 'message', title: 'Report', detail: 'Done', filePath: null, toolName: null, status: 'done', createdAt: '' }
+    ];
+    expect(summarizeSubagentSteps(steps)).toEqual({
+      thought: 1,
+      read: 2,
+      edit: 1,
+      command: 2
+    });
   });
 });
