@@ -26,6 +26,7 @@ import {
   ShieldAlert,
   Terminal,
   Trophy,
+  Users,
   X
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
@@ -69,6 +70,9 @@ import {
 import { isSettingsTab, type MainViewMode, parsePhasorDeepLink, usePhasorStore } from './store';
 
 const ChatView = lazy(() => import('./components/ChatView').then((m) => ({ default: m.ChatView })));
+const AgentGroupLobbyView = lazy(() =>
+  import('./components/AgentGroupLobbyView').then((m) => ({ default: m.AgentGroupLobbyView }))
+);
 const MobileAppHome = lazy(() =>
   import('./components/MobileAppHome').then((m) => ({ default: m.MobileAppHome }))
 );
@@ -186,6 +190,7 @@ export function App() {
     showTerminal,
     showBotDock,
     showCreateModal,
+    showAgentGroupLobby,
     showQuotaModal,
     showSettingsModal,
     authModalOpen,
@@ -216,6 +221,7 @@ export function App() {
       showTerminal: s.showTerminal,
       showBotDock: s.showBotDock,
       showCreateModal: s.showCreateModal,
+      showAgentGroupLobby: s.showAgentGroupLobby,
       showQuotaModal: s.showQuotaModal,
       showSettingsModal: s.showSettingsModal,
       authModalOpen: Boolean(s.authModalState?.open),
@@ -253,6 +259,7 @@ export function App() {
     closeSettings,
     closeAuthModal,
     setShowCreateModal,
+    openAgentGroupLobby,
     bootstrap,
     refreshResources,
     applyWsEvent,
@@ -271,6 +278,7 @@ export function App() {
       closeSettings: s.closeSettings,
       closeAuthModal: s.closeAuthModal,
       setShowCreateModal: s.setShowCreateModal,
+      openAgentGroupLobby: s.openAgentGroupLobby,
       bootstrap: s.bootstrap,
       refreshResources: s.refreshResources,
       applyWsEvent: s.applyWsEvent,
@@ -1207,32 +1215,51 @@ export function App() {
             </div>
           </div>
 
-          {/* Segmented View Switcher */}
-          <nav aria-label="Main Views" className="apple-no-drag shrink-0">
-            <FluidPillBar
-              groupId="main-views"
-              variant="header"
-              value={viewMode}
-              onChange={(id) => setViewMode(id)}
-              buttonClassName="px-2 py-1 text-[11.5px] sm:px-3 sm:text-[12px]"
-              options={viewTabs.map((tab) => {
-                const Icon = tab.icon;
-                const active = viewMode === tab.id;
-                return {
-                  id: tab.id,
-                  label: (
-                    <>
-                      <Icon
-                        strokeWidth={1.75}
-                        className={`h-3.5 w-3.5 ${active ? 'text-[var(--phasor-accent)]' : 'text-slate-400'}`}
-                      />
-                      <span className="hidden sm:inline">{tab.label}</span>
-                    </>
-                  )
-                };
-              })}
-            />
-          </nav>
+          {/* Segmented View Switcher + Prominent Agent Group Chat Entry */}
+          <div className="apple-no-drag flex shrink-0 items-center gap-2">
+            <nav aria-label="Main Views" className="shrink-0">
+              <FluidPillBar
+                groupId="main-views"
+                variant="header"
+                value={viewMode}
+                onChange={(id) => setViewMode(id)}
+                buttonClassName="px-2 py-1 text-[11.5px] sm:px-3 sm:text-[12px]"
+                options={viewTabs.map((tab) => {
+                  const Icon = tab.icon;
+                  const active = viewMode === tab.id && !showAgentGroupLobby;
+                  return {
+                    id: tab.id,
+                    label: (
+                      <>
+                        <Icon
+                          strokeWidth={1.75}
+                          className={`h-3.5 w-3.5 ${active ? 'text-[var(--phasor-accent)]' : 'text-slate-400'}`}
+                        />
+                        <span className="hidden sm:inline">{tab.label}</span>
+                      </>
+                    )
+                  };
+                })}
+              />
+            </nav>
+
+            <button
+              type="button"
+              onClick={() => openAgentGroupLobby()}
+              title={t.botFleet.agentGroup.newGroupLongBtn}
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[11.5px] font-semibold transition sm:px-3 sm:text-[12px] ${
+                showAgentGroupLobby
+                  ? 'bg-sky-600 text-white shadow-xs ring-1 ring-sky-600'
+                  : 'border border-sky-200/90 bg-sky-50/80 text-sky-800 shadow-2xs hover:border-sky-300 hover:bg-sky-100/80 hover:text-sky-950'
+              }`}
+            >
+              <Users
+                strokeWidth={1.9}
+                className={`h-3.5 w-3.5 shrink-0 ${showAgentGroupLobby ? 'text-white' : 'text-sky-600'}`}
+              />
+              <span className="hidden sm:inline">{t.botFleet.agentGroup.navBtn}</span>
+            </button>
+          </div>
 
           {/* Right Controls — Quiet Unified Porcelain Actions */}
           <div className="apple-no-drag flex min-w-0 shrink-0 items-center gap-1 text-xs">
@@ -1506,11 +1533,13 @@ export function App() {
                           {viewMode === 'chat' && (
                             <motion.div
                               key={
-                                sidebarTab === 'bot'
-                                  ? botDockTab === 'chat'
-                                    ? 'view-bot-fleet'
-                                    : 'view-bot'
-                                  : 'view-chat'
+                                showAgentGroupLobby
+                                  ? 'view-agent-group-lobby'
+                                  : sidebarTab === 'bot'
+                                    ? botDockTab === 'chat'
+                                      ? 'view-bot-fleet'
+                                      : 'view-bot'
+                                    : 'view-chat'
                               }
                               variants={viewTransitionVariants}
                               initial="initial"
@@ -1518,7 +1547,9 @@ export function App() {
                               exit="exit"
                               className="flex h-full w-full flex-1 overflow-hidden"
                             >
-                              {sidebarTab === 'bot' && !isMobileViewport ? (
+                              {showAgentGroupLobby ? (
+                                <AgentGroupLobbyView />
+                              ) : sidebarTab === 'bot' && !isMobileViewport ? (
                                 botDockTab === 'chat' ? (
                                   <BotFleetWorkspace />
                                 ) : (

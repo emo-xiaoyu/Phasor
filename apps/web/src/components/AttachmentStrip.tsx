@@ -1,9 +1,14 @@
 import { FileText, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, getAttachmentUrl } from '../api';
+import {
+  compileAgentMentionMatcher,
+  renderTextWithAgentMentionIcons
+} from '../lib/agent-mention-render';
 import { modalBackdropVariants, modalPanelVariants, silkModalSpring } from '../lib/motion';
+import { usePhasorStore } from '../store';
 
 export interface UploadedAttachment {
   id: string;
@@ -247,6 +252,13 @@ export function parsePromptWithAttachments(content: string): {
 
 export function UserMessageWithAttachments({ content }: { content: string }) {
   const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null);
+  const selectedTaskId = usePhasorStore((s) => s.selectedTaskId);
+  const groupMembers = usePhasorStore((s) => {
+    if (!selectedTaskId) return null;
+    const tk = s.tasks.find((item) => item.id === selectedTaskId);
+    return tk?.groupConfig?.enabled ? tk.groupConfig.members : null;
+  });
+  const mentionMatcher = useMemo(() => compileAgentMentionMatcher(groupMembers), [groupMembers]);
 
   const lines = content.split(/\r?\n/);
   const images: Array<{ name: string; url: string }> = [];
@@ -302,7 +314,13 @@ export function UserMessageWithAttachments({ content }: { content: string }) {
           ))}
         </div>
       )}
-      {cleanText && <div className="whitespace-pre-wrap">{cleanText}</div>}
+      {cleanText && (
+        <div className="whitespace-pre-wrap">
+          {mentionMatcher
+            ? renderTextWithAgentMentionIcons(cleanText, mentionMatcher, 'usr-msg')
+            : cleanText}
+        </div>
+      )}
       {preview && (
         <ImageLightbox src={preview.src} alt={preview.alt} onClose={() => setPreview(null)} />
       )}

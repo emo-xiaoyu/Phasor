@@ -8,16 +8,19 @@ import type {
 import {
   ArrowDown,
   ArrowUp,
+  Brain,
   Check,
   Crown,
   FolderGit2,
+  Pin,
   Plus,
   RotateCcw,
   Save,
   Sparkles,
   Trash2,
   UserMinus,
-  Users
+  Users,
+  X
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
@@ -35,6 +38,8 @@ interface BotGroupInspectorPanelProps {
   onDeleteGroup: (id: string) => Promise<void>;
   onClearGroup: () => Promise<void>;
   onQuickPrompt: (text: string) => void;
+  onPinDecision?: (content: string) => Promise<void>;
+  onUnpinDecision?: (pinId: string) => Promise<void>;
 }
 
 export function BotGroupInspectorPanel({
@@ -46,7 +51,9 @@ export function BotGroupInspectorPanel({
   onUpdateGroup,
   onDeleteGroup,
   onClearGroup,
-  onQuickPrompt
+  onQuickPrompt,
+  onPinDecision,
+  onUnpinDecision
 }: BotGroupInspectorPanelProps) {
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
@@ -57,12 +64,25 @@ export function BotGroupInspectorPanel({
   const [missionDraft, setMissionDraft] = useState(group.systemPrompt ?? '');
   const [missionSaved, setMissionSaved] = useState(false);
   const [showAddMember, setShowAddMember] = useState(false);
+  const [groupMemoryDraft, setGroupMemoryDraft] = useState('');
+  const [groupMemorySaved, setGroupMemorySaved] = useState(false);
+  const [newPinDraft, setNewPinDraft] = useState('');
 
   useEffect(() => {
     setNameDraft(group.name);
     setDescDraft(group.description ?? '');
     setMissionDraft(group.systemPrompt ?? '');
     setShowAddMember(false);
+    let cancelled = false;
+    void api
+      .readBotGroupMemory(group.id)
+      .then((res) => {
+        if (!cancelled) setGroupMemoryDraft(res.content ?? '');
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [group.id, group.name, group.description, group.systemPrompt]);
 
   const members = group.memberBotIds
@@ -78,6 +98,11 @@ export function BotGroupInspectorPanel({
     label: string;
     desc: string;
   }> = [
+    {
+      id: 'roundtable',
+      label: gText.policyRoundtable,
+      desc: gText.policyDescRoundtable
+    },
     {
       id: 'coordinator',
       label: gText.policyCoordinator,
@@ -411,6 +436,70 @@ export function BotGroupInspectorPanel({
           })}
         </div>
 
+        {/* Roundtable Rhythm & Banter Vibe */}
+        <div className="space-y-2.5 rounded-xl border border-slate-200/80 bg-white p-3">
+          <div>
+            <div className="mb-1.5 text-[10.5px] font-semibold text-slate-600">
+              {gText.roundModeLabel}
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              {(
+                [
+                  ['parallel_burst', gText.roundModeParallel],
+                  ['rolling_roundtable', gText.roundModeRolling]
+                ] as const
+              ).map(([id, label]) => {
+                const active = (group.roundMode ?? 'parallel_burst') === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => void onUpdateGroup(group.id, { roundMode: id })}
+                    className={`truncate rounded-lg px-2 py-1 text-[10.5px] font-semibold transition ${
+                      active
+                        ? 'bg-slate-900 text-white shadow-2xs'
+                        : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="border-t border-slate-100 pt-2">
+            <div className="mb-1.5 text-[10.5px] font-semibold text-slate-600">
+              {gText.banterModeLabel}
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  ['smart_pick', gText.banterModeSmart],
+                  ['all_chime_in', gText.banterModeAll],
+                  ['off', gText.banterModeOff]
+                ] as const
+              ).map(([id, label]) => {
+                const active = (group.banterMode ?? 'smart_pick') === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => void onUpdateGroup(group.id, { banterMode: id })}
+                    className={`truncate rounded-lg px-1.5 py-1 text-[10px] font-semibold transition ${
+                      active
+                        ? 'bg-slate-900 text-white shadow-2xs'
+                        : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
         {/* Auto-Synthesize + Max Hops */}
         <div className="space-y-3 rounded-xl border border-slate-200/80 bg-white p-3">
           <div className="flex items-center justify-between gap-2">
@@ -475,6 +564,100 @@ export function BotGroupInspectorPanel({
           onChange={(e) => setMissionDraft(e.target.value)}
           placeholder={gText.systemPromptPlaceholder}
           className="w-full resize-none rounded-xl border border-slate-200/80 bg-white p-2.5 text-[11px] leading-relaxed text-slate-700 outline-none placeholder:text-slate-300 focus:border-slate-300"
+        />
+      </div>
+
+      {/* Pinned Group Decisions */}
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-1 px-1 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+          <Pin className="h-3 w-3 text-amber-500" />
+          <span>
+            {gText.pinnedTitle} ({(group.pinnedDecisions ?? []).length})
+          </span>
+        </div>
+        <div className="space-y-1.5 rounded-xl border border-slate-200/80 bg-white p-2.5">
+          {(group.pinnedDecisions ?? []).length > 0 && (
+            <div className="max-h-36 space-y-1 overflow-y-auto">
+              {(group.pinnedDecisions ?? []).map((pin) => (
+                <div
+                  key={pin.id}
+                  className="flex items-start justify-between gap-2 rounded-lg bg-amber-50/50 px-2 py-1.5 text-[11px] text-slate-700 ring-1 ring-amber-200/60"
+                >
+                  <span className="min-w-0 flex-1 leading-snug">{pin.content}</span>
+                  {onUnpinDecision && (
+                    <button
+                      type="button"
+                      onClick={() => void onUnpinDecision(pin.id)}
+                      title={gText.unpinDecision}
+                      className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {onPinDecision && (
+            <div className="flex items-center gap-1">
+              <input
+                value={newPinDraft}
+                onChange={(e) => setNewPinDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && newPinDraft.trim()) {
+                    e.preventDefault();
+                    const text = newPinDraft.trim();
+                    setNewPinDraft('');
+                    void onPinDecision(text);
+                  }
+                }}
+                placeholder={isZh ? '新增群置顶共识，回车固定...' : 'Add decision & press Enter...'}
+                className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50/70 px-2 py-1 text-[11px] text-slate-800 outline-none focus:border-sky-400 focus:bg-white"
+              />
+              <button
+                type="button"
+                disabled={!newPinDraft.trim()}
+                onClick={() => {
+                  const text = newPinDraft.trim();
+                  if (!text) return;
+                  setNewPinDraft('');
+                  void onPinDecision(text);
+                }}
+                className="rounded-lg bg-slate-900 px-2 py-1 text-[10.5px] font-semibold text-white hover:bg-slate-800 disabled:opacity-35"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Shared Group Memory (GROUP_MEMORY.md) */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between px-1">
+          <span className="inline-flex items-center gap-1 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+            <Brain className="h-3 w-3 text-sky-500" />
+            <span>{gText.groupMemoryTitle}</span>
+          </span>
+          <button
+            type="button"
+            onClick={async () => {
+              await api.writeBotGroupMemory(group.id, groupMemoryDraft);
+              setGroupMemorySaved(true);
+              window.setTimeout(() => setGroupMemorySaved(false), 1600);
+            }}
+            className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-slate-800"
+          >
+            {groupMemorySaved ? <Check className="h-2.5 w-2.5" /> : <Save className="h-2.5 w-2.5" />}
+            <span>{groupMemorySaved ? t.botFleet.files.saved : t.botFleet.files.save}</span>
+          </button>
+        </div>
+        <textarea
+          rows={4}
+          value={groupMemoryDraft}
+          onChange={(e) => setGroupMemoryDraft(e.target.value)}
+          placeholder={gText.groupMemoryPlaceholder}
+          className="w-full resize-none rounded-xl border border-slate-200/80 bg-white p-2.5 font-mono text-[10.5px] leading-relaxed text-slate-700 outline-none placeholder:text-slate-300 focus:border-slate-300"
         />
       </div>
 

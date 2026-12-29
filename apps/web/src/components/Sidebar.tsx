@@ -46,6 +46,7 @@ import type { MilestoneSummary } from '../lib/milestones';
 import { applePanelSpring, silkSnappySpring } from '../lib/motion';
 import { type BotSectionTab, type SidebarTab, usePhasorStore } from '../store';
 import { AgentBrandIcon } from './AgentBrandIcon';
+import { AgentGroupAvatar } from './AgentGroupAvatar';
 import { BotAvatarBadge, BotGroupAvatar } from './BotAvatarBadge';
 import type { BotTemplateSpec } from './bot-catalog';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
@@ -152,7 +153,10 @@ export function Sidebar({
     toggleBot,
     generateBotBriefing,
     runBotPatrol,
-    openSettings
+    openSettings,
+    openAgentGroupLobby,
+    continueAgentGroupRound,
+    stopAgentGroupRound
   } = usePhasorStore(
     useShallow((s) => ({
       tasks: s.tasks,
@@ -185,7 +189,10 @@ export function Sidebar({
       toggleBot: s.toggleBot,
       generateBotBriefing: s.generateBotBriefing,
       runBotPatrol: s.runBotPatrol,
-      openSettings: s.openSettings
+      openSettings: s.openSettings,
+      openAgentGroupLobby: s.openAgentGroupLobby,
+      continueAgentGroupRound: s.continueAgentGroupRound,
+      stopAgentGroupRound: s.stopAgentGroupRound
     }))
   );
   const { t, locale } = useI18n();
@@ -504,9 +511,10 @@ export function Sidebar({
                 type="button"
                 onClick={() => setShowCreateGroupModal(true)}
                 title={t.botFleet.newGroup}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-black/[0.05] hover:text-slate-900"
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-sky-200/80 bg-sky-50/75 px-2 text-[11px] font-semibold text-sky-800 transition hover:bg-sky-100/80"
               >
-                <Users strokeWidth={1.7} className="h-3.5 w-3.5" />
+                <Users strokeWidth={1.8} className="h-3 w-3 text-sky-600" />
+                <span>{t.botFleet.agentGroup.newGroupBtn}</span>
               </button>
               <button
                 type="button"
@@ -555,19 +563,23 @@ export function Sidebar({
                       activeBotTarget.kind === 'group' &&
                       activeBotTarget.id === group.id;
                     const policyTag =
-                      group.turnPolicy === 'coordinator'
+                      group.turnPolicy === 'roundtable'
                         ? isZh
-                          ? '协调'
-                          : 'Lead'
-                        : group.turnPolicy === 'parallel_broadcast'
+                          ? '圆桌'
+                          : 'Round'
+                        : group.turnPolicy === 'coordinator'
                           ? isZh
-                            ? '并行'
-                            : 'All'
-                          : group.turnPolicy === 'ordered_pipeline'
+                            ? '协调'
+                            : 'Lead'
+                          : group.turnPolicy === 'parallel_broadcast'
                             ? isZh
-                              ? '接力'
-                              : 'Pipe'
-                            : '@';
+                              ? '并行'
+                              : 'All'
+                            : group.turnPolicy === 'ordered_pipeline'
+                              ? isZh
+                                ? '接力'
+                                : 'Pipe'
+                              : '@';
                     return (
                       <button
                         key={group.id}
@@ -793,14 +805,28 @@ export function Sidebar({
               >
                 <FolderOpen strokeWidth={1.65} className="h-3.5 w-3.5" />
               </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
                 disabled={creatingSession}
                 onClick={() => void handleNewSession()}
-                title={t.sidebar.newSession}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface-card)] text-slate-800 shadow-2xs transition hover:border-[var(--phasor-accent-border)] hover:text-[var(--phasor-accent)] active:scale-95 disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-card)] px-2.5 py-1.5 text-[11.5px] font-semibold text-slate-800 shadow-2xs transition hover:border-slate-300 hover:bg-white active:scale-[0.98] disabled:opacity-50"
               >
-                <Plus strokeWidth={2} className="h-3.5 w-3.5" />
+                <Plus strokeWidth={2} className="h-3.5 w-3.5 text-slate-600" />
+                <span className="truncate">{t.sidebar.newSession}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  openAgentGroupLobby(sessionRepo || undefined);
+                  onCloseDrawer?.();
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-200/90 bg-sky-50/85 px-2.5 py-1.5 text-[11.5px] font-semibold text-sky-800 shadow-2xs transition hover:border-sky-300 hover:bg-sky-100/80 hover:text-sky-950 active:scale-[0.98]"
+              >
+                <Users strokeWidth={1.9} className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                <span className="truncate">{t.botFleet.agentGroup.newGroupBtn}</span>
               </button>
             </div>
             {sessionRepo && (
@@ -959,11 +985,31 @@ export function Sidebar({
               filteredSessions.map((item) => {
                 const selected = item.id === selectedTaskId && viewMode === 'chat';
                 const nodes = nodesByTask[item.id] ?? [];
-                const lastNode = nodes[nodes.length - 1];
-                const previewText =
-                  lastNode?.content?.replace(/\s+/g, ' ').trim() ||
-                  item.description?.trim() ||
-                  item.repoPath;
+                const cleanPreview = (raw?: string | null) =>
+                  (raw ?? '')
+                    .replace(/\uE200[\s\S]*?\uE201/g, '')
+                    .replace(/\uE200cite[^\r\n]*/gi, '')
+                    .replace(/[\uE200-\uE20F]/g, '')
+                    .replace(
+                      /<phasor-react(?:\s+emoji=["'][^"']*["'])?\s*(?:\/>|>[\s\S]*?<\/phasor-react>)/gi,
+                      ''
+                    )
+                    .replace(/<phasor-silent\s*\/>/gi, '')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+                let previewText = '';
+                for (let idx = nodes.length - 1; idx >= 0; idx -= 1) {
+                  const n = nodes[idx];
+                  if (n.type !== 'message' && n.type !== 'prompt') continue;
+                  const cleaned = cleanPreview(n.content);
+                  if (cleaned) {
+                    previewText = cleaned;
+                    break;
+                  }
+                }
+                if (!previewText) {
+                  previewText = item.description?.trim() || item.repoPath;
+                }
                 const isRunning =
                   item.status === 'running' ||
                   (runsByTask[item.id] ?? []).some((r) => r.status === 'running');
@@ -1011,18 +1057,33 @@ export function Sidebar({
                     )}
                     <div className="relative z-10 flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
-                        <span
-                          className={`relative flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${
-                            selected ? 'bg-slate-100' : 'bg-black/[0.04]'
-                          } ${isRunning ? 'ring-1 ring-sky-400/50' : ''}`}
-                        >
-                          <AgentBrandIcon agentId={item.activeAgentId} size={14} />
+                        {item.groupConfig?.enabled && item.groupConfig.members.length > 0 ? (
+                          <span className="relative inline-flex shrink-0">
+                            <AgentGroupAvatar
+                              members={item.groupConfig.members}
+                              size="sm"
+                              className={isRunning ? 'ring-1 ring-sky-400/60' : ''}
+                            />
+                            <span
+                              className={`absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full ring-1 ring-white ${
+                                STATUS_DOT[item.status] ?? STATUS_DOT.todo
+                              }`}
+                            />
+                          </span>
+                        ) : (
                           <span
-                            className={`absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-white ${
-                              STATUS_DOT[item.status] ?? STATUS_DOT.todo
-                            }`}
-                          />
-                        </span>
+                            className={`relative flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${
+                              selected ? 'bg-slate-100' : 'bg-black/[0.04]'
+                            } ${isRunning ? 'ring-1 ring-sky-400/50' : ''}`}
+                          >
+                            <AgentBrandIcon agentId={item.activeAgentId} size={14} />
+                            <span
+                              className={`absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-white ${
+                                STATUS_DOT[item.status] ?? STATUS_DOT.todo
+                              }`}
+                            />
+                          </span>
+                        )}
                         {renamingTaskId === item.id ? (
                           <input
                             autoFocus
@@ -1056,6 +1117,11 @@ export function Sidebar({
                             >
                               {item.title}
                             </span>
+                            {item.groupConfig?.enabled && item.groupConfig.members.length > 0 && (
+                              <span className="shrink-0 rounded bg-sky-50 px-1 py-0 text-[9.5px] font-semibold text-sky-700">
+                                {item.groupConfig.members.length}
+                              </span>
+                            )}
                           </>
                         )}
                       </div>
@@ -1931,6 +1997,211 @@ export function Sidebar({
           const target = contextMenu.data.task;
           const activeRun = (runsByTask[target.id] ?? []).find((r) => r.status === 'running');
           const workDir = target.worktreePath || target.repoPath;
+
+          // Dedicated context menu for Multi-Agent Group Chats
+          if (target.groupConfig?.enabled) {
+            const grpCfg = target.groupConfig;
+            const curRoundMode = grpCfg.roundMode ?? 'parallel_burst';
+            const curBanterMode = grpCfg.banterMode ?? 'smart_pick';
+            const exportGroupMarkdown = () => {
+              const nodes = nodesByTask[target.id] ?? [];
+              const md = [
+                `# ${target.title}`,
+                `- ${isZh ? '群成员' : 'Members'}: ${grpCfg.members.map((m) => `${m.name} (@${m.handle})`).join('、')}`,
+                `- ${isZh ? '工作区' : 'Repo'}: ${target.repoPath}`,
+                '',
+                ...nodes
+                  .filter((n) => n.type === 'prompt' || n.type === 'message')
+                  .map((n) => {
+                    const speaker =
+                      n.type === 'prompt'
+                        ? isZh
+                          ? '用户'
+                          : 'User'
+                        : typeof n.meta?.groupMemberName === 'string' && n.meta.groupMemberName
+                          ? n.meta.groupMemberName
+                          : n.agentId;
+                    return `## ${speaker}\n\n${n.content}\n`;
+                  })
+              ].join('\n');
+              const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `${target.title.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, '_') || 'group-chat'}.md`;
+              a.click();
+              URL.revokeObjectURL(url);
+            };
+
+            return [
+              {
+                kind: 'label',
+                label: isZh
+                  ? `Agent 群聊 · ${grpCfg.members.length} 位成员`
+                  : `Agent Group · ${grpCfg.members.length} members`
+              },
+              {
+                id: 'grp-continue',
+                label: t.botFleet.group.continueRound,
+                icon: <MessageCircle className="h-3.5 w-3.5 text-sky-600" />,
+                accent: 'sky',
+                onSelect: () => {
+                  void selectTask(target.id);
+                  setViewMode('chat');
+                  void continueAgentGroupRound(target.id);
+                }
+              },
+              ...(activeRun
+                ? [
+                    {
+                      id: 'grp-stop',
+                      label: t.botFleet.group.stopAll,
+                      icon: <Square className="h-3 w-3 fill-rose-500 text-rose-500" />,
+                      danger: true,
+                      onSelect: () => void stopAgentGroupRound(target.id)
+                    }
+                  ]
+                : []),
+              {
+                id: 'grp-rhythm-sub',
+                label: isZh ? '切换发言节奏' : 'Speaking Rhythm',
+                icon: <Users className="h-3.5 w-3.5 text-slate-500" />,
+                children: [
+                  {
+                    id: 'grp-mode-parallel',
+                    label: t.botFleet.group.roundModeParallel,
+                    active: curRoundMode === 'parallel_burst',
+                    onSelect: () =>
+                      void api.updateTask(target.id, {
+                        groupConfig: { ...grpCfg, roundMode: 'parallel_burst' }
+                      })
+                  },
+                  {
+                    id: 'grp-mode-rolling',
+                    label: t.botFleet.group.roundModeRolling,
+                    active: curRoundMode === 'rolling_roundtable',
+                    onSelect: () =>
+                      void api.updateTask(target.id, {
+                        groupConfig: { ...grpCfg, roundMode: 'rolling_roundtable' }
+                      })
+                  }
+                ]
+              },
+              {
+                id: 'grp-banter-sub',
+                label: isZh ? '切换 @ 后闲聊' : 'Ambient Banter',
+                icon: <Sparkles className="h-3.5 w-3.5 text-violet-500" />,
+                children: [
+                  {
+                    id: 'grp-banter-smart',
+                    label: t.botFleet.group.banterModeSmart,
+                    active: curBanterMode === 'smart_pick',
+                    onSelect: () =>
+                      void api.updateTask(target.id, {
+                        groupConfig: { ...grpCfg, banterMode: 'smart_pick' }
+                      })
+                  },
+                  {
+                    id: 'grp-banter-all',
+                    label: t.botFleet.group.banterModeAll,
+                    active: curBanterMode === 'all_chime_in',
+                    onSelect: () =>
+                      void api.updateTask(target.id, {
+                        groupConfig: { ...grpCfg, banterMode: 'all_chime_in' }
+                      })
+                  },
+                  {
+                    id: 'grp-banter-off',
+                    label: t.botFleet.group.banterModeOff,
+                    active: curBanterMode === 'off',
+                    onSelect: () =>
+                      void api.updateTask(target.id, {
+                        groupConfig: { ...grpCfg, banterMode: 'off' }
+                      })
+                  }
+                ]
+              },
+              { kind: 'separator' },
+              {
+                id: 'grp-open-canvas',
+                label: onCanvasIds.has(target.id)
+                  ? isZh
+                    ? '在空间画布中定位'
+                    : 'Focus on Spatial Canvas'
+                  : isZh
+                    ? '在空间画布中打开'
+                    : 'Open on Spatial Canvas',
+                icon: <LayoutGrid className="h-3.5 w-3.5 text-sky-600" />,
+                onSelect: () => {
+                  setViewMode('canvas');
+                  addTaskToCanvas(target.id, undefined, true);
+                }
+              },
+              {
+                id: 'grp-export-md',
+                label: isZh ? '导出群聊纪要 (.md)' : 'Export Group Transcript (.md)',
+                icon: <Download className="h-3.5 w-3.5 text-emerald-600" />,
+                onSelect: exportGroupMarkdown
+              },
+              {
+                id: 'grp-copy-path',
+                label: isZh ? '复制工作区路径' : 'Copy Workspace Path',
+                icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
+                disabled: !workDir,
+                onSelect: () => void navigator.clipboard?.writeText(workDir)
+              },
+              { kind: 'separator' },
+              {
+                id: 'grp-pin',
+                label: target.pinned
+                  ? isZh
+                    ? '取消置顶群聊'
+                    : 'Unpin Group'
+                  : isZh
+                    ? '置顶群聊'
+                    : 'Pin Group',
+                icon: target.pinned ? (
+                  <PinOff className="h-3.5 w-3.5 text-sky-500" />
+                ) : (
+                  <Pin className="h-3.5 w-3.5 text-sky-500" />
+                ),
+                onSelect: () => void api.updateTask(target.id, { pinned: !target.pinned })
+              },
+              {
+                id: 'grp-rename',
+                label: isZh ? '修改群名称' : 'Rename Group',
+                icon: <Pencil className="h-3.5 w-3.5 text-slate-500" />,
+                onSelect: () => {
+                  setRenamingTaskId(target.id);
+                  setRenameDraft(target.title);
+                }
+              },
+              {
+                id: 'grp-archive',
+                label: target.archived
+                  ? isZh
+                    ? '取消归档群聊'
+                    : 'Restore Group'
+                  : isZh
+                    ? '归档群聊'
+                    : 'Archive Group',
+                icon: target.archived ? (
+                  <ArchiveRestore className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <Archive className="h-3.5 w-3.5 text-slate-500" />
+                ),
+                onSelect: () => void api.updateTask(target.id, { archived: !target.archived })
+              },
+              { kind: 'separator' },
+              {
+                id: 'grp-delete',
+                label: isZh ? '解散并删除群聊' : 'Delete Group Chat',
+                icon: <Trash2 className="h-3.5 w-3.5" />,
+                danger: true,
+                onSelect: () => requestDeleteTask(target.id)
+              }
+            ];
+          }
           const statusOptions: Array<{ id: TaskStatus; label: string }> = [
             { id: 'todo', label: isZh ? '待开始 (Todo)' : 'Todo' },
             { id: 'planning', label: isZh ? '规划中 (Planning)' : 'Planning' },
