@@ -54,6 +54,53 @@ export const simulatorAdapter: AgentAdapter = {
   async run(ctx) {
     const activeModel = ctx.model ?? 'sim-standard';
     const activeMode = ctx.executionMode ?? 'full-auto';
+
+    if (ctx.prompt.includes('[Phasor Group Chat Room:')) {
+      const idMatch = ctx.prompt.match(/你的群内(?:身份|昵称)：([^\n(]+)\s*\(@([^)\s，,]+)/);
+      const speakerName = idMatch?.[1]?.trim() || 'Sim Member';
+      const speakerHandle = idMatch?.[2]?.trim() || 'sim';
+      const isBanter =
+        ctx.prompt.includes('Ambient Banter') ||
+        ctx.prompt.includes('Cross-Talk') ||
+        ctx.prompt.includes('Post-Claim Bystander');
+      const isContinue = ctx.prompt.includes('+1 深入讨论');
+      const userMatch = ctx.prompt.match(/\[User Message\]\s*\r?\n+([\s\S]*)$/i);
+      const rawTopic = (userMatch?.[1] ?? ctx.prompt).trim().slice(0, 120);
+
+      if (isBanter) {
+        await sleep(120, ctx.signal);
+        const banterText = `赞同刚才的分析，从 @${speakerHandle} 的角度补充一点：边界异常处理也记得顺手兜底。<phasor-react emoji="👍"/>`;
+        if (ctx.emitDelta) {
+          ctx.emitDelta({ channel: 'message', title: speakerName, delta: banterText });
+          ctx.emitDelta({ channel: 'message', title: speakerName, delta: '', done: true });
+        } else {
+          ctx.emit({ type: 'message', title: speakerName, content: banterText });
+        }
+        return;
+      }
+
+      ctx.emit({
+        type: 'thought',
+        title: 'Group Turn Analysis',
+        content: `${speakerName} (@${speakerHandle}) reviewing room context (${activeModel})`
+      });
+      await sleep(150, ctx.signal);
+      const reply = isContinue
+        ? `结合前面群友的讨论，我（**${speakerName}**）建议把下一步收敛为独立 Worktree 验证，先把核心路径跑通。`
+        : `我是 **${speakerName}**（\`@${speakerHandle}\`），针对「${rawTopic.slice(0, 48)}」给出我的增量建议：优先保持协议契约清晰并隔离状态变更。`;
+      if (ctx.emitDelta) {
+        const chunks = reply.match(/.{1,16}/gs) ?? [reply];
+        for (const chunk of chunks) {
+          ctx.emitDelta({ channel: 'message', title: speakerName, delta: chunk });
+          await sleep(20, ctx.signal);
+        }
+        ctx.emitDelta({ channel: 'message', title: speakerName, delta: '', done: true });
+      } else {
+        ctx.emit({ type: 'message', title: speakerName, content: reply });
+      }
+      return;
+    }
+
     ctx.emit({
       type: 'thought',
       title: 'Execution Plan',

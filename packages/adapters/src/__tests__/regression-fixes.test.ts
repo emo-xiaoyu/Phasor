@@ -15,7 +15,13 @@ import {
 import { antigravityAdapter } from '../antigravity.js';
 import { claudeAdapter } from '../claude.js';
 import { codebuddyAdapter } from '../codebuddy.js';
-import { buildCodexExecFallbackArgs, codexAdapter, extractCodexUsageReport } from '../codex.js';
+import {
+  buildCodexExecFallbackArgs,
+  codexAdapter,
+  extractCodexUsageReport,
+  saveCodexGeneratedImageFromItem,
+  stripInternalCitationMarkers
+} from '../codex.js';
 import {
   clearDiscoveryCache,
   discoverAgentsAsync,
@@ -419,6 +425,33 @@ describe('Codex nested tokenUsage extraction and -- prompt guard', () => {
     });
 
     expect(extractCodexUsageReport(null)).toBeNull();
+  });
+
+  it('strips Codex PUA web-search citation markers and persists image_gen.generation base64 images', () => {
+    expect(
+      stripInternalCitationMarkers(
+        '惠州今天多云。\uE200cite\uE202turn0search0\uE202turn0search2\uE201'
+      )
+    ).toBe('惠州今天多云。');
+
+    const tmpData = makeTempDir('phasor-codex-img-');
+    // 1x1 PNG padded to >64 bytes for sanity check
+    const samplePngB64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const saved = saveCodexGeneratedImageFromItem(
+      {
+        type: 'Extension',
+        kind: 'image_gen.generation',
+        id: 'exec-kitten-1',
+        revisedPrompt: '一只橘白相间的可爱小猫',
+        result: samplePngB64
+      },
+      tmpData
+    );
+    expect(saved).not.toBeNull();
+    expect(saved!.filePath.endsWith('.png')).toBe(true);
+    expect(saved!.caption).toContain('一只橘白相间的可爱小猫');
+    expect(fs.existsSync(saved!.filePath)).toBe(true);
   });
 
   it('inserts -- sentinel before prompt for both fresh exec and resume fallback args', () => {

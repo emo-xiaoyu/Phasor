@@ -7,6 +7,10 @@ import readline from 'node:readline';
 import type { AcpProbeResult, ApprovalOption } from '@phasor/protocol';
 import { normalizeAcpToolKind } from '../acp-registry.js';
 import {
+  extractImagesFromContentBlocks,
+  isImageGenerationToolName
+} from '../media-helper.js';
+import {
   buildSubprocessEnv,
   isRateLimitText,
   killChildProcessTree,
@@ -19,11 +23,24 @@ import type { AdapterRunContext } from '../types.js';
 const MAX_POOLED_ACP_SESSIONS = 6;
 const ACP_POOL_IDLE_TTL_MS = 10 * 60 * 1000;
 const ACP_CONTROL_RPC_TIMEOUT_MS = 30_000;
+const ACP_REUSED_FIRST_EVENT_TIMEOUT_MS = 45_000;
+const ACP_FRESH_FIRST_EVENT_TIMEOUT_MS = 120_000;
+const ACP_STREAM_IDLE_TIMEOUT_MS = 180_000;
+
+class AcpStalePooledSessionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AcpStalePooledSessionError';
+  }
+}
 
 interface ActiveTurnState {
   ctx: AdapterRunContext;
   agentLabel: string;
   acceptingUpdates: boolean;
+  receivedAnyUpdate: boolean;
+  lastActivityAt: number;
+  waitingOnApproval: boolean;
   messageBuffer: string;
   thoughtBuffer: string;
   streamedMessage: boolean;
@@ -266,6 +283,7 @@ export interface AcpRunOptions {
   effortConfigId?: string;
   unsetEnvKeys?: string[];
   controlRpcTimeoutMs?: number;
+  disablePoolReuse?: boolean;
   ctx: AdapterRunContext;
 }
 
@@ -482,6 +500,8 @@ function spawnPooledAcpProcess(key: string, options: AcpRunOptions): PooledAcpSe
           : undefined;
 
         if (turn?.ctx.requestApproval && (turn.ctx.executionMode ?? 'full-auto') !== 'full-auto') {
+          turn.waitingOnApproval = true;
+          turn.lastActivityAt = Date.now();
           void turn.ctx
             .requestApproval({
               title: `${turn.agentLabel}: ${toolName}`,
@@ -493,6 +513,8 @@ function spawnPooledAcpProcess(key: string, options: AcpRunOptions): PooledAcpSe
               options: mappedOptions
             })
             .then((res) => {
+              turn.waitingOnApproval = false;
+              turn.lastActivityAt = Date.now();
               const fallbackAllow = mappedOptions.find(
                 (o) => o.kind === 'allow_once' || o.kind === 'allow_always'
               );
@@ -508,6 +530,8 @@ function spawnPooledAcpProcess(key: string, options: AcpRunOptions): PooledAcpSe
               });
             })
             .catch(() => {
+              turn.waitingOnApproval = false;
+              turn.lastActivityAt = Date.now();
               entry.sendMessage({
                 id: msg.id,
                 result: { outcome: { outcome: 'cancelled' } }
@@ -554,6 +578,10 @@ function spawnPooledAcpProcess(key: string, options: AcpRunOptions): PooledAcpSe
         kind !== 'available_commands_update'
       ) {
         return;
+      }
+      if (turn.acceptingUpdates) {
+        turn.receivedAnyUpdate = true;
+        turn.lastActivityAt = Date.now();
       }
       const contentObj = update.content as { text?: string } | undefined;
       const text = typeof contentObj?.text === 'string' ? contentObj.text : '';
@@ -678,16 +706,32 @@ function spawnPooledAcpProcess(key: string, options: AcpRunOptions): PooledAcpSe
         }
       }
 
-      if (kind === 'agent_message_chunk' && text) {
-        if (turn.ctx.emitDelta) {
-          turn.streamedMessage = true;
-          turn.ctx.emitDelta({
-            channel: 'message',
-            title: `${turn.agentLabel} Response`,
-            delta: text
-          });
-        } else {
-          turn.messageBuffer += text;
+      if (kind === 'agent_message_chunk') {
+        if (text) {
+          if (turn.ctx.emitDelta) {
+            turn.streamedMessage = true;
+            turn.ctx.emitDelta({
+              channel: 'message',
+              title: `${turn.agentLabel} Response`,
+              delta: text
+            });
+          } else {
+            turn.messageBuffer += text;
+          }
+        }
+        const extractedImgs = extractImagesFromContentBlocks(update.content, {
+          prefix: 'acp',
+          captionFallback: `${turn.agentLabel} Image`
+        });
+        if (extractedImgs.length > 0) {
+          flushTurnBuffers(turn);
+          for (const img of extractedImgs) {
+            turn.ctx.emit({
+              type: 'message',
+              title: `${turn.agentLabel} Response`,
+              content: `![${img.caption}](${img.filePath})`
+            });
+          }
         }
       } else if (kind === 'agent_thought_chunk' && text) {
         if (turn.ctx.emitDelta) {
@@ -842,6 +886,19 @@ function spawnPooledAcpProcess(key: string, options: AcpRunOptions): PooledAcpSe
               hasError: status !== 'completed'
             }
           });
+          if (status === 'completed' && isImageGenerationToolName(toolName)) {
+            const imgs = extractImagesFromContentBlocks(update.content, {
+              prefix: 'acp',
+              captionFallback: `${turn.agentLabel} Image`
+            });
+            for (const img of imgs) {
+              turn.ctx.emit({
+                type: 'message',
+                title: `${turn.agentLabel} Response`,
+                content: `![${img.caption}](${img.filePath})`
+              });
+            }
+          }
         }
       } else if (kind === 'usage_update') {
         const used = typeof update.used === 'number' ? update.used : null;
@@ -959,6 +1016,7 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
   let reused = false;
 
   if (
+    !options.disablePoolReuse &&
     entry &&
     !entry.closed &&
     !entry.activeTurn &&
@@ -987,6 +1045,9 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     ctx,
     agentLabel,
     acceptingUpdates: false,
+    receivedAnyUpdate: false,
+    lastActivityAt: Date.now(),
+    waitingOnApproval: false,
     messageBuffer: '',
     thoughtBuffer: '',
     streamedMessage: false,
@@ -1188,6 +1249,7 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     }
 
     turn.acceptingUpdates = true;
+    turn.lastActivityAt = Date.now();
     const promptBlocks: Array<Record<string, unknown>> = [{ type: 'text', text: ctx.prompt }];
     if (entry.supportsImagePrompt) {
       const allowedImageExts = new Map<string, string>([
@@ -1238,10 +1300,55 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
         }
       }
     }
-    const promptRes = await entry.sendRequest('session/prompt', {
-      sessionId,
-      prompt: promptBlocks
-    });
+    let stallTimer: ReturnType<typeof setInterval> | null = null;
+    let promptRes: Record<string, unknown>;
+    try {
+      const promptPromise = entry.sendRequest('session/prompt', {
+        sessionId,
+        prompt: promptBlocks
+      });
+      const stallPromise = new Promise<never>((_, reject) => {
+        const firstEventLimitMs = reused
+          ? ACP_REUSED_FIRST_EVENT_TIMEOUT_MS
+          : ACP_FRESH_FIRST_EVENT_TIMEOUT_MS;
+        stallTimer = setInterval(() => {
+          if (ctx.signal.aborted || turn.waitingOnApproval) return;
+          const idleMs = Date.now() - turn.lastActivityAt;
+          if (!turn.receivedAnyUpdate && idleMs >= firstEventLimitMs) {
+            shouldEvict = true;
+            evictPooledSession(poolKey, turnEntry);
+            if (reused) {
+              reject(
+                new AcpStalePooledSessionError(
+                  `${agentLabel} pooled ACP session stalled for ${Math.round(idleMs / 1000)}s with no response`
+                )
+              );
+            } else {
+              reject(
+                new Error(
+                  `${agentLabel} ACP session timed out after ${Math.round(idleMs / 1000)}s waiting for response`
+                )
+              );
+            }
+          } else if (turn.receivedAnyUpdate && idleMs >= ACP_STREAM_IDLE_TIMEOUT_MS) {
+            shouldEvict = true;
+            evictPooledSession(poolKey, turnEntry);
+            reject(
+              new Error(
+                `${agentLabel} ACP stream stalled with no activity for ${Math.round(idleMs / 1000)}s`
+              )
+            );
+          }
+        }, 2000);
+        stallTimer.unref?.();
+      });
+      promptRes = await Promise.race([promptPromise, stallPromise]);
+    } finally {
+      if (stallTimer) {
+        clearInterval(stallTimer);
+        stallTimer = null;
+      }
+    }
     const usageObj = promptRes?.usage as Record<string, unknown> | undefined;
     if (usageObj) {
       const inTok =
@@ -1270,6 +1377,16 @@ export async function runAcpSession(options: AcpRunOptions): Promise<void> {
     }
   } catch (err) {
     shouldEvict = true;
+    if (
+      err instanceof AcpStalePooledSessionError &&
+      reused &&
+      !options.disablePoolReuse &&
+      !ctx.signal.aborted
+    ) {
+      turnEntry.activeTurn = null;
+      evictPooledSession(poolKey, turnEntry);
+      return runAcpSession({ ...options, disablePoolReuse: true });
+    }
     throw err;
   } finally {
     ctx.signal.removeEventListener('abort', onAbort);

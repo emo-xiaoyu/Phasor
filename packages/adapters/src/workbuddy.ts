@@ -6,6 +6,10 @@ import readline from 'node:readline';
 import { normalizeAcpToolKind } from './acp-registry.js';
 import { ensureCodeBuddyProviderConfigDir } from './codebuddy.js';
 import {
+  extractImagesFromContentBlocks,
+  isImageGenerationToolName
+} from './media-helper.js';
+import {
   buildSubprocessEnv,
   getCustomCommandPath,
   killChildProcessTree,
@@ -884,6 +888,20 @@ export function processWorkBuddyStreamLine(
             content: block.text
           });
         }
+      } else if (bType === 'image') {
+        const imgs = extractImagesFromContentBlocks(block, {
+          prefix: 'workbuddy',
+          captionFallback: 'WorkBuddy Generated Image'
+        });
+        for (const img of imgs) {
+          if (!parentToolUseId) state.emittedFinalMessage = true;
+          ctx.emit({
+            type: 'message',
+            title: 'WorkBuddy',
+            content: `![${img.caption}](${img.filePath})`,
+            ...(parentToolUseId ? { meta: { parentToolUseId } } : {})
+          });
+        }
       } else if (bType === 'tool_use') {
         if (!parentToolUseId) {
           flushWorkBuddyStepStreams(state, ctx);
@@ -974,6 +992,21 @@ export function processWorkBuddyStreamLine(
             ...(parentToolUseId ? { parentToolUseId } : {})
           }
         });
+        if (!block.is_error && isImageGenerationToolName(toolName)) {
+          const imgs = extractImagesFromContentBlocks(block.content, {
+            prefix: 'workbuddy',
+            captionFallback: 'WorkBuddy Generated Image'
+          });
+          for (const img of imgs) {
+            if (!parentToolUseId) state.emittedFinalMessage = true;
+            ctx.emit({
+              type: 'message',
+              title: 'WorkBuddy',
+              content: `![${img.caption}](${img.filePath})`,
+              ...(parentToolUseId ? { meta: { parentToolUseId } } : {})
+            });
+          }
+        }
       }
     }
     return;

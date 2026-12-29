@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  cliSelfOpensBrowser,
   ensureInteractiveTtyShim,
   getAgentLifecycleMeta,
   pickAuthLoginUrl,
@@ -115,5 +116,21 @@ describe('Pi OAuth login driver & URL picker', () => {
     );
     expect(untouched.command).toBe(nativeBin);
     expect(untouched.args).toEqual(['login']);
+  });
+
+  it('identifies CLIs that self-launch the system browser to prevent duplicate login tabs', () => {
+    expect(cliSelfOpensBrowser('pi', 'browser_oauth')).toBe(true);
+    expect(cliSelfOpensBrowser('omp', 'browser_oauth')).toBe(true);
+    expect(cliSelfOpensBrowser('opencode', 'browser_oauth')).toBe(true);
+    expect(cliSelfOpensBrowser('antigravity', 'browser_oauth')).toBe(true);
+
+    // Device code / headless modes do not open a browser directly, so Phasor should open once
+    expect(cliSelfOpensBrowser('pi', 'device_auth')).toBe(false);
+    expect(cliSelfOpensBrowser('opencode', 'device_auth', 'chatgpt-headless')).toBe(false);
+    expect(cliSelfOpensBrowser('opencode', 'browser_oauth', 'chatgpt-headless')).toBe(false);
+
+    // Pure HTTP web OAuth flows always need Phasor to open the browser once
+    expect(cliSelfOpensBrowser('codebuddy', 'browser_oauth')).toBe(false);
+    expect(cliSelfOpensBrowser('workbuddy', 'browser_oauth')).toBe(false);
   });
 });
