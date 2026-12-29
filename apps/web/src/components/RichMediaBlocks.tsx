@@ -42,6 +42,7 @@ import {
 } from '../lib/previewUtils';
 import { usePhasorStore } from '../store';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
+import { LatentMatrixLoader, LatentRevealShock } from './LatentMatrixLoader';
 import { MultiCursorOverlay } from './MultiCursorOverlay';
 
 export function InlinePreviewCursorLayer({
@@ -587,10 +588,12 @@ export function MermaidDiagramBlock({
 export function SvgPreviewBlock({
   code,
   fillHeight = false,
+  isStreaming = false,
   isZh = true
 }: {
   code: string;
   fillHeight?: boolean;
+  isStreaming?: boolean;
   isZh?: boolean;
 }) {
   const [tab, setTab] = useState<'preview' | 'code'>('preview');
@@ -720,7 +723,7 @@ export function SvgPreviewBlock({
             </div>
           </div>
         ) : (
-          <FloatingPreviewCapsule alwaysVisible={tab === 'code'}>
+          <FloatingPreviewCapsule alwaysVisible={tab === 'code' || isStreaming}>
             <button
               type="button"
               onClick={() => setTab('preview')}
@@ -789,33 +792,52 @@ export function SvgPreviewBlock({
         )}
 
         {tab === 'preview' ? (
-          <div
-            onClick={() => {
-              if (!fillHeight && svgDataUri) {
-                setZoom(1);
-                setPan({ x: 0, y: 0 });
-                setFullscreen(true);
+          isStreaming ? (
+            <div
+              className={
+                fillHeight
+                  ? 'relative flex min-h-0 flex-1 flex-col overflow-hidden'
+                  : 'relative overflow-hidden'
               }
-            }}
-            className={`flex items-center justify-center overflow-auto bg-[radial-gradient(#e2e8f0_1px,transparent_1px)] [background-size:14px_14px] p-5 ${
-              fillHeight ? 'min-h-0 flex-1' : svgDataUri ? 'cursor-zoom-in' : ''
-            }`}
-          >
-            {svgDataUri ? (
-              <img
-                src={svgDataUri}
-                alt="SVG preview"
-                draggable={false}
-                className={`h-auto max-w-full object-contain select-none ${
-                  fillHeight ? 'max-h-full' : 'max-h-[340px]'
-                }`}
+            >
+              <LatentMatrixLoader
+                kind="svg"
+                isZh={isZh}
+                heightClass={fillHeight ? 'min-h-0 flex-1' : 'h-[200px]'}
               />
-            ) : (
-              <div className="px-3 py-6 text-center text-xs text-slate-400">
-                {isZh ? '无效或不受支持的 SVG 标记' : 'Invalid or unsupported SVG markup'}
-              </div>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div
+              onClick={() => {
+                if (!fillHeight && svgDataUri) {
+                  setZoom(1);
+                  setPan({ x: 0, y: 0 });
+                  setFullscreen(true);
+                }
+              }}
+              className={`relative flex items-center justify-center overflow-hidden bg-[radial-gradient(#e2e8f0_1px,transparent_1px)] [background-size:14px_14px] p-5 ${
+                fillHeight ? 'min-h-0 flex-1 overflow-auto' : svgDataUri ? 'cursor-zoom-in' : ''
+              }`}
+            >
+              {svgDataUri ? (
+                <>
+                  <img
+                    src={svgDataUri}
+                    alt="SVG preview"
+                    draggable={false}
+                    className={`phasor-latent-reveal h-auto max-w-full object-contain select-none ${
+                      fillHeight ? 'max-h-full' : 'max-h-[340px]'
+                    }`}
+                  />
+                  <LatentRevealShock kind="svg" />
+                </>
+              ) : (
+                <div className="px-3 py-6 text-center text-xs text-slate-400">
+                  {isZh ? '无效或不受支持的 SVG 标记' : 'Invalid or unsupported SVG markup'}
+                </div>
+              )}
+            </div>
+          )
         ) : (
           <pre
             className={`overflow-auto bg-slate-50/70 p-3 font-mono text-[12px] leading-relaxed text-slate-800 ${
@@ -1304,7 +1326,13 @@ export function HtmlWidgetPreviewBlock({
         )}
 
         {tab === 'preview' && !isStreaming ? (
-          <div className={fillHeight ? 'flex min-h-0 flex-1 flex-col' : 'relative'}>
+          <div
+            className={
+              fillHeight
+                ? 'phasor-latent-reveal relative flex min-h-0 flex-1 flex-col overflow-hidden'
+                : 'phasor-latent-reveal relative overflow-hidden'
+            }
+          >
             <iframe
               key={`${widgetId}-${reloadNonce}`}
               srcDoc={inlineSrcDoc}
@@ -1319,6 +1347,7 @@ export function HtmlWidgetPreviewBlock({
                     }`
               }
             />
+            <LatentRevealShock kind="html" />
             {!fillHeight && (
               <PreviewResizeHandle
                 currentHeight={manualHeight ?? height}
@@ -1330,6 +1359,21 @@ export function HtmlWidgetPreviewBlock({
             )}
             <InlinePreviewCursorLayer isStreaming={isStreaming} code={code} />
           </div>
+        ) : tab === 'preview' && isStreaming ? (
+          <div
+            className={
+              fillHeight
+                ? 'relative flex min-h-0 flex-1 flex-col overflow-hidden'
+                : 'relative overflow-hidden'
+            }
+          >
+            <LatentMatrixLoader
+              kind="html"
+              isZh={isZh}
+              heightClass={fillHeight ? 'min-h-0 flex-1' : 'h-[220px]'}
+            />
+            <InlinePreviewCursorLayer isStreaming={isStreaming} code={code} />
+          </div>
         ) : (
           <div
             className={
@@ -1338,14 +1382,6 @@ export function HtmlWidgetPreviewBlock({
                 : 'relative bg-slate-50/70'
             }
           >
-            {tab === 'preview' && isStreaming && (
-              <div className="flex items-center gap-1.5 border-b border-slate-200/70 bg-slate-50 px-3 py-1.5 pr-28 text-[10.5px] text-slate-500">
-                <Sparkles className="h-3 w-3 animate-pulse text-indigo-500" />
-                <span>
-                  {isZh ? '交互组件生成中，完成后自动渲染...' : 'Generating interactive preview...'}
-                </span>
-              </div>
-            )}
             {isStreaming && <InlinePreviewCursorLayer isStreaming={isStreaming} code={code} />}
             <pre
               className={`overflow-auto p-3 font-mono text-[12px] leading-relaxed text-slate-800 ${
@@ -1597,14 +1633,27 @@ export function InlineImageCard({
   isZh?: boolean;
 }) {
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [lightbox, setLightbox] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [bgMode, setBgMode] = useState<'checker' | 'light' | 'dark'>('checker');
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
     null
   );
+
+  useEffect(() => {
+    setFailed(false);
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setLoaded(true);
+      setNaturalSize({ w: el.naturalWidth, h: el.naturalHeight });
+    } else {
+      setLoaded(false);
+    }
+  }, [src]);
 
   if (failed) {
     return (
@@ -1645,45 +1694,59 @@ export function InlineImageCard({
         <div
           className={
             fillPane
-              ? 'group relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[var(--surface-inspector)] bg-[radial-gradient(var(--color-slate-300)_1px,transparent_1px)] [background-size:16px_16px] p-4'
-              : 'group relative bg-slate-50/60'
+              ? 'group relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[var(--surface-inspector)] bg-[radial-gradient(var(--color-slate-300)_1px,transparent_1px)] [background-size:16px_16px] p-4'
+              : 'group relative overflow-hidden bg-slate-50/60'
           }
         >
+          {!loaded && (
+            <LatentMatrixLoader
+              kind="image"
+              isZh={isZh}
+              heightClass={fillPane ? 'h-full' : 'h-[210px] w-[320px] max-w-full'}
+            />
+          )}
           <img
+            ref={imgRef}
             src={src}
             alt={alt || 'Generated image'}
             onError={() => setFailed(true)}
             onLoad={(e) => {
               const img = e.currentTarget;
+              setLoaded(true);
               if (img.naturalWidth > 0 && img.naturalHeight > 0) {
                 setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
               }
             }}
             onClick={openLightbox}
             className={
-              fillPane
-                ? 'block max-h-full max-w-full cursor-zoom-in rounded-lg object-contain shadow-xs'
-                : 'block max-h-[420px] max-w-full cursor-zoom-in object-contain'
+              loaded
+                ? fillPane
+                  ? 'phasor-latent-reveal block max-h-full max-w-full cursor-zoom-in rounded-lg object-contain shadow-xs'
+                  : 'phasor-latent-reveal block max-h-[420px] max-w-full cursor-zoom-in object-contain'
+                : 'pointer-events-none absolute h-px w-px opacity-0'
             }
           />
-          <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
-            <button
-              type="button"
-              onClick={openLightbox}
-              title={isZh ? '放大预览' : 'Zoom'}
-              className="rounded-lg bg-white/90 p-1.5 text-slate-700 shadow-sm ring-1 ring-slate-200/80 backdrop-blur-xs hover:bg-white hover:text-slate-950"
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
-            <a
-              href={src}
-              download={alt || 'image'}
-              title={isZh ? '下载图片' : 'Download'}
-              className="rounded-lg bg-white/90 p-1.5 text-slate-700 shadow-sm ring-1 ring-slate-200/80 backdrop-blur-xs hover:bg-white hover:text-slate-950"
-            >
-              <Download className="h-3.5 w-3.5" />
-            </a>
-          </div>
+          {loaded && <LatentRevealShock kind="image" />}
+          {loaded && (
+            <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+              <button
+                type="button"
+                onClick={openLightbox}
+                title={isZh ? '放大预览' : 'Zoom'}
+                className="rounded-lg bg-white/90 p-1.5 text-slate-700 shadow-sm ring-1 ring-slate-200/80 backdrop-blur-xs hover:bg-white hover:text-slate-950"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+              <a
+                href={src}
+                download={alt || 'image'}
+                title={isZh ? '下载图片' : 'Download'}
+                className="rounded-lg bg-white/90 p-1.5 text-slate-700 shadow-sm ring-1 ring-slate-200/80 backdrop-blur-xs hover:bg-white hover:text-slate-950"
+              >
+                <Download className="h-3.5 w-3.5" />
+              </a>
+            </div>
+          )}
         </div>
         {(alt || naturalSize || (rawPath && onOpenFile)) && (
           <figcaption className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/70 px-3 py-1.5 text-[11px] text-slate-500">
@@ -2178,12 +2241,7 @@ function InlineCsvUrlPreview({
   }, [src]);
 
   if (loading) {
-    return (
-      <div className="flex h-full items-center justify-center gap-2 text-xs text-slate-400">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        <span>{isZh ? '正在读取表格…' : 'Loading table…'}</span>
-      </div>
-    );
+    return <LatentMatrixLoader kind="excel" isZh={isZh} heightClass="h-full" />;
   }
   if (error) {
     return (
@@ -2192,7 +2250,57 @@ function InlineCsvUrlPreview({
       </div>
     );
   }
-  return <CsvTablePreview content={content} filePath={fileName} isZh={isZh} />;
+  return (
+    <div className="phasor-latent-reveal relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <CsvTablePreview content={content} filePath={fileName} isZh={isZh} />
+      <LatentRevealShock kind="excel" />
+    </div>
+  );
+}
+
+function InlineHtmlUrlPreview({
+  src,
+  isZh = true
+}: {
+  src: string;
+  isZh?: boolean;
+}) {
+  const [content, setContent] = useState<string>('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    void (async () => {
+      try {
+        const res = await fetch(src);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        if (!cancelled) setContent(text);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [src]);
+
+  if (loading) {
+    return <LatentMatrixLoader kind="html" isZh={isZh} heightClass="h-full" />;
+  }
+  if (error) {
+    return (
+      <div className="m-3 rounded-xl border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-700">
+        {isZh ? `HTML 预览加载失败：${error}` : `HTML preview load failed: ${error}`}
+      </div>
+    );
+  }
+  return <HtmlWidgetPreviewBlock code={content} lang="html" defaultPreview fillHeight isZh={isZh} />;
 }
 
 const DOC_BADGE_META: Record<
@@ -2208,6 +2316,11 @@ const DOC_BADGE_META: Record<
     tag: 'CSV',
     badgeClass: 'bg-teal-50 text-teal-700 ring-1 ring-teal-200/70',
     heightClass: 'h-[340px]'
+  },
+  html: {
+    tag: 'HTML',
+    badgeClass: 'bg-sky-50 text-sky-700 ring-1 ring-sky-200/70',
+    heightClass: 'h-[360px]'
   },
   word: {
     tag: 'WORD',
@@ -2289,19 +2402,12 @@ export function InlineDocumentPreviewCard({
       .pop() || 'document';
   const displayTitle = label?.trim() ? label.trim() : fileName;
   const meta = DOC_BADGE_META[kind];
-  const needsHeaderDownload = kind === 'word' || kind === 'pdf' || kind === 'csv';
+  const needsHeaderDownload = kind === 'word' || kind === 'pdf' || kind === 'csv' || kind === 'html';
 
   const renderPreviewBody = (isModal = false) => {
     if (kind === 'excel') {
       return (
-        <Suspense
-          fallback={
-            <div className="flex h-full items-center justify-center gap-2 text-xs text-slate-400">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>{isZh ? '正在加载 Excel 预览…' : 'Loading Excel preview…'}</span>
-            </div>
-          }
-        >
+        <Suspense fallback={<LatentMatrixLoader kind="excel" isZh={isZh} heightClass="h-full" />}>
           <LazyExcelPreview
             src={effectiveSrc}
             fileName={fileName}
@@ -2348,6 +2454,9 @@ export function InlineDocumentPreviewCard({
       return (
         <PdfEmbedPreview src={effectiveSrc} fileName={fileName} embedded={!isModal} isZh={isZh} />
       );
+    }
+    if (kind === 'html') {
+      return <InlineHtmlUrlPreview src={effectiveSrc} isZh={isZh} />;
     }
     return <InlineCsvUrlPreview src={effectiveSrc} fileName={fileName} isZh={isZh} />;
   };

@@ -13,6 +13,7 @@ import {
   ZoomOut
 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
+import { LatentMatrixLoader, LatentRevealShock } from '../LatentMatrixLoader';
 import {
   FloatingPreviewCapsule,
   InlinePreviewCursorLayer,
@@ -611,12 +612,28 @@ ${
               {compileError}
             </pre>
           </div>
-        ) : isStreaming ? (
-          <div className="flex h-28 items-center justify-center text-xs text-slate-400">
-            {isZh ? '正在接收组件代码…' : 'Streaming component code…'}
+        ) : isStreaming || !inlineDoc ? (
+          <div
+            className={
+              fillHeight
+                ? 'relative flex min-h-0 flex-1 flex-col overflow-hidden'
+                : 'relative overflow-hidden'
+            }
+          >
+            <LatentMatrixLoader
+              kind="html"
+              isZh={isZh}
+              heightClass={fillHeight ? 'min-h-0 flex-1' : 'h-[220px]'}
+            />
           </div>
         ) : (
-          <div className={fillHeight ? 'flex min-h-0 flex-1 flex-col' : 'relative'}>
+          <div
+            className={
+              fillHeight
+                ? 'phasor-latent-reveal relative flex min-h-0 flex-1 flex-col overflow-hidden'
+                : 'phasor-latent-reveal relative overflow-hidden'
+            }
+          >
             <iframe
               key={`${widgetId}-${nonce}`}
               title="Phasor JSX Component Preview"
@@ -631,6 +648,7 @@ ${
                     }`
               }
             />
+            <LatentRevealShock kind="html" />
             {!fillHeight && (
               <PreviewResizeHandle
                 currentHeight={manualHeight ?? height}
