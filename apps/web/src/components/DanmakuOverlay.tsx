@@ -435,10 +435,24 @@ export function OpticalPulseStage({
   );
 }
 
+const HUD_LED_SLOTS = Array.from({ length: 9 }, (_, i) => ({
+  idx: i,
+  delay: `${((i % 3) * 0.16 + Math.floor(i / 3) * 0.18).toFixed(2)}s`,
+  even: i % 2 === 0
+}));
+
+function formatHudElapsed(startedAtMs: number, nowMs: number): string {
+  const sec = Math.max(0, Math.floor((nowMs - startedAtMs) / 1000));
+  if (sec < 60) return `${String(sec).padStart(2, '0')}s`;
+  const mins = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return `${mins}m${String(rem).padStart(2, '0')}s`;
+}
+
 /**
- * Top-center Apple Dynamic Island live telemetry hub.
- * Rests as a compact breathing capsule when agents are running, and morphs open
- * via spring physics when approvals are pending or the user clicks to inspect.
+ * Top-center Tactile Porcelain Telemetry Instrument HUD (Style G).
+ * Sits cleanly inside the header whitespace as a precision warm-porcelain instrument
+ * with a 3×3 optical LED matrix and monospace readout, morphing open on click or urgent approval.
  */
 function DynamicIslandHub({
   onJumpTask,
@@ -456,27 +470,46 @@ function DynamicIslandHub({
   const isZh = locale === 'zh';
   const [expanded, setExpanded] = useState(false);
   const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const runningSessions = useMemo(() => {
     const out: Array<{
       taskId: string;
       title: string;
       agentId: string;
+      activeAgentIds: string[];
+      activeRunCount: number;
+      startedAtMs: number;
       isSubTopic: boolean;
       activeSubagents: SubagentWorkerState[];
     }> = [];
     for (const [taskId, runs] of Object.entries(runsByTask)) {
-      const activeRun = runs.find((r) => r.status === 'running');
-      if (!activeRun) continue;
+      const activeRuns = runs.filter((r) => r.status === 'running');
+      if (activeRuns.length === 0) continue;
+      const primaryRun = activeRuns[0];
       const task = tasks.find((t) => t.id === taskId);
-      const taskNodes = (nodesByTask[taskId] ?? []).filter((n) => n.runId === activeRun.id);
+      const activeRunIds = new Set(activeRuns.map((r) => r.id));
+      const taskNodes = (nodesByTask[taskId] ?? []).filter((n) => activeRunIds.has(n.runId));
       const activeSubagents = extractSubagentWorkers(taskNodes, false).filter(
         (w) => w.status === 'running'
       );
+      const uniqueAgentIds: string[] = [];
+      for (const r of activeRuns) {
+        if (!uniqueAgentIds.includes(r.agentId)) {
+          uniqueAgentIds.push(r.agentId);
+        }
+      }
+      const earliestStartedMs = activeRuns.reduce((min, r) => {
+        const ms = r.startedAt ? Date.parse(r.startedAt) : Date.now();
+        return Number.isFinite(ms) && ms < min ? ms : min;
+      }, Date.now());
       out.push({
         taskId,
         title: task?.title ?? taskId,
-        agentId: activeRun.agentId,
+        agentId: primaryRun.agentId,
+        activeAgentIds: uniqueAgentIds,
+        activeRunCount: activeRuns.length,
+        startedAtMs: earliestStartedMs,
         isSubTopic: Boolean(task?.parentTaskId),
         activeSubagents
       });
@@ -484,19 +517,48 @@ function DynamicIslandHub({
     return out;
   }, [runsByTask, nodesByTask, tasks]);
 
+  const totalActiveAgents = useMemo(
+    () => runningSessions.reduce((acc, s) => acc + s.activeRunCount, 0),
+    [runningSessions]
+  );
+
   const totalActiveSubagents = useMemo(
     () => runningSessions.reduce((acc, s) => acc + s.activeSubagents.length, 0),
     [runningSessions]
   );
 
+  const displayAgentIds = useMemo(() => {
+    const out: string[] = [];
+    for (const s of runningSessions) {
+      for (const aid of s.activeAgentIds) {
+        if (!out.includes(aid)) out.push(aid);
+      }
+    }
+    return out.slice(0, 4);
+  }, [runningSessions]);
+
   const urgentApproval = approvals[0] ?? null;
   const visible = runningSessions.length > 0 || Boolean(urgentApproval);
 
   useEffect(() => {
-    if (!visible) setExpanded(false);
+    if (!visible) {
+      setExpanded(false);
+      return;
+    }
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
   }, [visible]);
 
   const showExpandedCard = expanded || Boolean(urgentApproval);
+  const isWarn = Boolean(urgentApproval);
+  const runBadgeCode = isWarn
+    ? 'GATE'
+    : `RUN·${String(Math.min(99, totalActiveAgents)).padStart(2, '0')}`;
+  const earliestStartMs = runningSessions.reduce(
+    (min, s) => (s.startedAtMs < min ? s.startedAtMs : min),
+    nowMs
+  );
 
   return (
     <AnimatePresence>
@@ -504,81 +566,112 @@ function DynamicIslandHub({
         <motion.div
           key="phasor-dynamic-island"
           layout
-          initial={{ opacity: 0, y: -14, scale: 0.86 }}
+          initial={{ opacity: 0, y: -10, scale: 0.92 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -12, scale: 0.88 }}
+          exit={{ opacity: 0, y: -8, scale: 0.94 }}
           transition={applePanelSpring}
-          className="pointer-events-auto fixed top-[58px] left-1/2 z-40 hidden -translate-x-1/2 md:block"
+          className="pointer-events-auto fixed top-[49px] left-1/2 z-40 hidden -translate-x-1/2 md:block"
         >
           <motion.div
             layout
             transition={applePanelSpring}
-            className={`apple-dynamic-island overflow-hidden text-white ${
-              showExpandedCard ? 'w-[360px] max-w-[92vw] rounded-[22px]' : 'rounded-full'
-            }`}
+            className={`overflow-hidden text-[#24221F] ${
+              isWarn ? 'phasor-hud-instrument-warn' : 'phasor-hud-instrument'
+            } ${showExpandedCard ? 'w-[364px] max-w-[92vw] rounded-2xl' : 'rounded-xl'}`}
           >
-            {/* Compact Header Row */}
+            {/* Precision Instrument Compact Header Row */}
             <motion.button
               layout="position"
               type="button"
               onClick={() => setExpanded((v) => !v)}
-              className="flex w-full items-center justify-between gap-2.5 px-3.5 py-1.5 text-left text-[11.5px]"
+              className="flex w-full items-center justify-between gap-2.5 px-2.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-white/75"
             >
               <div className="flex min-w-0 items-center gap-2">
-                {urgentApproval ? (
-                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-amber-400/20 text-amber-300">
-                    <ShieldAlert className="h-3 w-3 animate-pulse" />
-                  </span>
-                ) : (
-                  <span className="relative flex h-2 w-2 shrink-0">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-sky-400 opacity-70" />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-sky-400" />
-                  </span>
-                )}
+                {/* 3×3 Recessed Optical LED Matrix */}
+                <div className="grid shrink-0 grid-cols-3 gap-[2px] rounded-md border border-[#E7E3DA] bg-white p-1 shadow-2xs">
+                  {HUD_LED_SLOTS.map((slot) => (
+                    <span
+                      key={slot.idx}
+                      className="phasor-hud-led h-[3px] w-[3px] rounded-[1px]"
+                      style={{
+                        backgroundColor: isWarn
+                          ? '#F59E0B'
+                          : slot.even
+                            ? '#0EA5E9'
+                            : '#10B981',
+                        animationDelay: slot.delay
+                      }}
+                    />
+                  ))}
+                </div>
 
+                {/* Monospace Instrument Status Code */}
+                <span
+                  className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wider ${
+                    isWarn
+                      ? 'bg-amber-100/90 text-amber-800'
+                      : 'bg-[#F0EDE6] text-[#4B4741]'
+                  }`}
+                >
+                  {runBadgeCode}
+                </span>
+
+                {/* Active Summary / Approval Title */}
                 {urgentApproval ? (
-                  <span className="truncate font-medium text-amber-100">
+                  <span className="truncate font-medium text-amber-950">
                     {isZh
-                      ? `${urgentApproval.agentId} 等待审批`
+                      ? `${urgentApproval.agentId} 等待权限放行`
                       : `${urgentApproval.agentId} awaiting approval`}
                   </span>
                 ) : (
-                  <span className="truncate font-medium text-slate-100">
-                    {totalActiveSubagents > 0
-                      ? isZh
-                        ? `${runningSessions.length} 个 Agent · ${totalActiveSubagents} 个子智能体运行中`
-                        : `${runningSessions.length} Agent · ${totalActiveSubagents} Subagent${totalActiveSubagents > 1 ? 's' : ''} running`
-                      : isZh
-                        ? `${runningSessions.length} 个 Agent 运行中`
-                        : `${runningSessions.length} Agent${runningSessions.length > 1 ? 's' : ''} running`}
+                  <span className="max-w-[168px] truncate font-medium text-[#24221F]">
+                    {runningSessions.length === 1
+                      ? totalActiveSubagents > 0
+                        ? `${runningSessions[0].title} · +${totalActiveSubagents}`
+                        : runningSessions[0].title
+                      : totalActiveSubagents > 0
+                        ? isZh
+                          ? `${runningSessions.length} 个会话 · ${totalActiveSubagents} 子代理`
+                          : `${runningSessions.length} sessions · ${totalActiveSubagents} subagents`
+                        : isZh
+                          ? `${runningSessions.length} 个会话并行中`
+                          : `${runningSessions.length} sessions active`}
                   </span>
                 )}
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
-                {!urgentApproval &&
-                  runningSessions.slice(0, 3).map((s) => (
-                    <span
-                      key={s.taskId}
-                      className="flex h-4 w-4 items-center justify-center rounded-full bg-white/12"
-                    >
-                      <AgentBrandIcon agentId={s.agentId} size={10} />
-                    </span>
-                  ))}
+                {!urgentApproval && displayAgentIds.length > 0 && (
+                  <div className="flex items-center gap-1">
+                    {displayAgentIds.map((aid) => (
+                      <AgentBrandIcon
+                        key={aid}
+                        agentId={aid}
+                        size={15}
+                        className="rounded-[3px]"
+                      />
+                    ))}
+                  </div>
+                )}
+                {!urgentApproval && runningSessions.length > 0 && (
+                  <span className="font-mono text-[10px] text-[#8A857D]">
+                    {formatHudElapsed(earliestStartMs, nowMs)}
+                  </span>
+                )}
                 {approvals.length > 1 && (
-                  <span className="rounded-full bg-amber-400/25 px-1.5 py-0 text-[10px] font-semibold text-amber-200">
+                  <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-800">
                     +{approvals.length - 1}
                   </span>
                 )}
                 <ChevronDown
-                  className={`h-3 w-3 text-slate-400 transition-transform duration-200 ${
+                  className={`h-3.5 w-3.5 text-[#8A857D] transition-transform duration-200 ${
                     showExpandedCard ? 'rotate-180' : ''
                   }`}
                 />
               </div>
             </motion.button>
 
-            {/* Expanded Action Body */}
+            {/* Expanded Porcelain Telemetry Card */}
             <AnimatePresence initial={false}>
               {showExpandedCard && (
                 <motion.div
@@ -587,26 +680,31 @@ function DynamicIslandHub({
                   animate={{ opacity: 1, height: 'auto' }}
                   exit={{ opacity: 0, height: 0 }}
                   transition={appleSpring}
-                  className="overflow-hidden border-t border-white/10"
+                  className="overflow-hidden border-t border-[#EFECE6] bg-white/95"
                 >
                   {urgentApproval ? (
                     <div className="space-y-2.5 px-3.5 py-3 text-xs">
-                      <div className="min-w-0">
-                        <div className="truncate font-semibold text-white">
-                          {urgentApproval.title}
+                      <div className="flex items-start gap-2">
+                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-amber-100/80 text-amber-700">
+                          <ShieldAlert className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-semibold text-[#1F1D1A]">
+                            {urgentApproval.title}
+                          </div>
+                          {urgentApproval.description && (
+                            <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-[#6E6A63]">
+                              {urgentApproval.description}
+                            </p>
+                          )}
                         </div>
-                        {urgentApproval.description && (
-                          <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-slate-300">
-                            {urgentApproval.description}
-                          </p>
-                        )}
                       </div>
                       <div className="flex items-center justify-end gap-1.5">
                         <motion.button
                           whileTap={appleTap}
                           type="button"
                           onClick={() => onInspectDiff(urgentApproval.taskId)}
-                          className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:bg-white/18"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#E5E1D8] bg-white px-2.5 py-1 text-[11px] font-medium text-[#57534E] transition hover:bg-[#F5F3EE]"
                         >
                           <GitCompareArrows className="h-3 w-3" />
                           <span>{isZh ? '查看 Diff' : 'Diff'}</span>
@@ -621,7 +719,7 @@ function DynamicIslandHub({
                               setApprovingId((cur) => (cur === urgentApproval.id ? null : cur))
                             );
                           }}
-                          className="inline-flex items-center gap-1 rounded-full bg-rose-500/85 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-600 transition hover:bg-rose-100 disabled:opacity-50"
                         >
                           <X className="h-3 w-3" />
                           <span>{isZh ? '拒绝' : 'Reject'}</span>
@@ -636,7 +734,7 @@ function DynamicIslandHub({
                               setApprovingId((cur) => (cur === urgentApproval.id ? null : cur))
                             );
                           }}
-                          className="inline-flex items-center gap-1 rounded-full bg-emerald-500 px-3 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-400 disabled:opacity-50"
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white shadow-2xs transition hover:bg-emerald-500 disabled:opacity-50"
                         >
                           <Check className="h-3 w-3" />
                           <span>{isZh ? '批准放行' : 'Approve'}</span>
@@ -644,7 +742,7 @@ function DynamicIslandHub({
                       </div>
                     </div>
                   ) : (
-                    <div className="max-h-56 space-y-1.5 overflow-y-auto px-2.5 py-2">
+                    <div className="max-h-56 space-y-1 overflow-y-auto p-2">
                       {runningSessions.map((item) => (
                         <div key={item.taskId} className="space-y-1">
                           <button
@@ -653,27 +751,39 @@ function DynamicIslandHub({
                               onJumpTask(item.taskId);
                               setExpanded(false);
                             }}
-                            className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11.5px] text-slate-200 transition hover:bg-white/10"
+                            className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11.5px] text-[#24221F] transition hover:bg-[#F5F3EE]"
                           >
                             <span className="flex min-w-0 items-center gap-2">
-                              <AgentBrandIcon agentId={item.agentId} size={13} />
-                              <span className="truncate font-medium">{item.title}</span>
+                              <span className="flex shrink-0 items-center gap-0.5">
+                                {item.activeAgentIds.slice(0, 3).map((aid) => (
+                                  <AgentBrandIcon
+                                    key={aid}
+                                    agentId={aid}
+                                    size={15}
+                                    className="rounded-[3px]"
+                                  />
+                                ))}
+                              </span>
+                              <span className="truncate font-semibold">{item.title}</span>
                               {item.isSubTopic && (
-                                <span className="shrink-0 rounded bg-violet-500/25 px-1.5 py-0 text-[9.5px] font-semibold text-violet-200">
+                                <span className="shrink-0 rounded bg-violet-50 px-1.5 py-0 text-[9.5px] font-semibold text-violet-700 ring-1 ring-violet-200/80">
                                   {isZh ? '派发' : 'Dispatched'}
                                 </span>
                               )}
                             </span>
-                            <ArrowUpRight className="h-3 w-3 shrink-0 text-slate-400" />
+                            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] font-medium text-sky-600">
+                              <span>{formatHudElapsed(item.startedAtMs, nowMs)}</span>
+                              <ArrowUpRight className="h-3 w-3" />
+                            </span>
                           </button>
                           {item.activeSubagents.length > 0 && (
-                            <div className="flex flex-wrap gap-1 pl-7 pr-2 pb-0.5">
+                            <div className="flex flex-wrap gap-1 pr-2 pb-0.5 pl-7">
                               {item.activeSubagents.map((sa) => (
                                 <span
                                   key={sa.id}
-                                  className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] text-sky-200 ring-1 ring-sky-400/30"
+                                  className="inline-flex items-center gap-1 rounded-full border border-sky-200/75 bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-700"
                                 >
-                                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />
+                                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />
                                   <span className="max-w-36 truncate">{sa.role}</span>
                                 </span>
                               ))}
