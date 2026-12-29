@@ -161,8 +161,9 @@ export type InlineMediaUrlKind =
   | 'word'
   | 'pptx'
   | 'pdf'
-  | 'csv';
-export type InlineDocumentUrlKind = 'excel' | 'word' | 'pptx' | 'pdf' | 'csv';
+  | 'csv'
+  | 'html';
+export type InlineDocumentUrlKind = 'excel' | 'word' | 'pptx' | 'pdf' | 'csv' | 'html';
 
 export function classifyMediaUrlKind(rawUrl: string): InlineMediaUrlKind {
   const clean = rawUrl.trim();
@@ -177,11 +178,19 @@ export function classifyMediaUrlKind(rawUrl: string): InlineMediaUrlKind {
   if (PPTX_EXTS.has(ext)) return 'pptx';
   if (ext === '.pdf') return 'pdf';
   if (ext === '.csv' || ext === '.tsv') return 'csv';
+  if (ext === '.html' || ext === '.htm') return 'html';
   return 'image';
 }
 
 export function isInlineDocumentKind(kind: InlineMediaUrlKind): kind is InlineDocumentUrlKind {
-  return kind === 'excel' || kind === 'word' || kind === 'pptx' || kind === 'pdf' || kind === 'csv';
+  return (
+    kind === 'excel' ||
+    kind === 'word' ||
+    kind === 'pptx' ||
+    kind === 'pdf' ||
+    kind === 'csv' ||
+    kind === 'html'
+  );
 }
 
 export interface ParsedPptxSlide {
@@ -325,7 +334,9 @@ export function extractInlineDocumentRefs(
     const raw = candidate.trim();
     if (!raw || raw.length > 260 || /\s/.test(raw) || /^https?:\/\//i.test(raw)) return;
     const kind = classifyMediaUrlKind(raw);
-    if (!isInlineDocumentKind(kind)) return;
+    // Keep bare prose mentions of `.html` (like `index.html` during code review) from auto-expanding;
+    // explicit `![Title](page.html)` embeds still render inline HTML previews via MarkdownView.
+    if (!isInlineDocumentKind(kind) || kind === 'html') return;
     const normKey = raw
       .replace(/^file:\/\/\/?/i, '')
       .replace(/[#?].*$/, '')

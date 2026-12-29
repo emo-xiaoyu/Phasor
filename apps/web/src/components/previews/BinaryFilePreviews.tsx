@@ -23,6 +23,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
 import { sanitizeGfmHtmlSnippet } from '../../lib/markdown-html';
+import { LatentMatrixLoader, LatentRevealShock } from '../LatentMatrixLoader';
 import {
   type ArchiveEntryItem,
   getFileExtension,
@@ -150,10 +151,12 @@ export function ExcelPreview({
 
   if (loading) {
     return (
-      <div className="flex h-full items-center justify-center gap-2 text-xs text-slate-400">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        <span>{isZh ? '正在解析工作簿…' : 'Parsing workbook…'}</span>
-      </div>
+      <LatentMatrixLoader
+        kind="excel"
+        isZh={isZh}
+        subtitle={fileName}
+        heightClass="h-full min-h-[220px]"
+      />
     );
   }
   if (error) {
@@ -165,7 +168,8 @@ export function ExcelPreview({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-white">
+    <div className="phasor-latent-reveal relative flex h-full min-h-0 flex-col bg-white">
+      <LatentRevealShock kind="excel" />
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200/80 bg-slate-50/80 px-3 py-1.5">
         {!embedded && (
           <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">

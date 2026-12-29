@@ -68,6 +68,7 @@ import {
 import { usePhasorStore } from '../store';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from './ContextMenu';
 import { GitFileHistoryModal } from './GitFileHistoryModal';
+import { LatentMatrixLoader, LatentRevealShock } from './LatentMatrixLoader';
 import { MarkdownView } from './MarkdownView';
 import {
   ArchivePreview,
@@ -2759,10 +2760,28 @@ export function WorkspaceFilesPane({
                     isZh={isZh}
                   />
                 ) : loadingPath === activePath ? (
-                  <div className="flex flex-1 items-center justify-center text-xs text-slate-400">
-                    <Sparkles className="mr-1.5 h-3.5 w-3.5 animate-spin text-sky-500" />
-                    {isZh ? '加载文件中...' : 'Loading file...'}
-                  </div>
+                  activeFileKind === 'html' ||
+                  activeFileKind === 'jsx' ||
+                  activeFileKind === 'svg' ||
+                  activeFileKind === 'csv' ? (
+                    <LatentMatrixLoader
+                      kind={
+                        activeFileKind === 'svg'
+                          ? 'svg'
+                          : activeFileKind === 'csv'
+                            ? 'excel'
+                            : 'html'
+                      }
+                      subtitle={activePath.split('/').pop()}
+                      isZh={isZh}
+                      heightClass="flex-1"
+                    />
+                  ) : (
+                    <div className="flex flex-1 items-center justify-center text-xs text-slate-400">
+                      <Sparkles className="mr-1.5 h-3.5 w-3.5 animate-spin text-sky-500" />
+                      {isZh ? '加载文件中...' : 'Loading file...'}
+                    </div>
+                  )
                 ) : activeReadError ? (
                   <div className="flex flex-1 flex-col items-center justify-center gap-2.5 bg-white px-6 text-center">
                     <div className="rounded-xl border border-rose-200/80 bg-rose-50/70 px-4 py-3 text-xs text-rose-700">
@@ -2809,7 +2828,10 @@ export function WorkspaceFilesPane({
                     <SvgPreviewBlock code={activeContent} fillHeight isZh={isZh} />
                   </div>
                 ) : fileViewMode === 'preview' && activeFileKind === 'csv' ? (
-                  <CsvTablePreview content={activeContent} filePath={activePath} isZh={isZh} />
+                  <div className="phasor-latent-reveal relative flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
+                    <CsvTablePreview content={activeContent} filePath={activePath} isZh={isZh} />
+                    <LatentRevealShock kind="excel" />
+                  </div>
                 ) : fileViewMode === 'preview' && activeFileKind === 'html' ? (
                   <div className="flex min-h-0 flex-1 overflow-hidden bg-white">
                     <HtmlWidgetPreviewBlock
