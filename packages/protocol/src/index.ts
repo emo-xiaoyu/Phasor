@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  BotGroupPresenceSchema,
   BotGroupSchema,
   BotInboundEventSchema,
   BotInboxItemSchema,
@@ -23,6 +24,12 @@ import {
   type AgentId,
   AgentIdSchema,
   ExecutionModeSchema,
+  GroupBanterModeSchema,
+  GroupDepthModeSchema,
+  GroupMessageReactionSchema,
+  GroupReplyQuoteSchema,
+  GroupRoundModeSchema,
+  GroupTurnRoleSchema,
   ReasoningEffortSchema,
   TaskStatusSchema,
   TransportKindSchema,
@@ -862,6 +869,130 @@ export const TaskContextSummarySchema = z.object({
 });
 export type TaskContextSummary = z.infer<typeof TaskContextSummarySchema>;
 
+export const AgentGroupMemberSchema = z.object({
+  id: z.string().min(1),
+  agentId: AgentIdSchema,
+  profileId: z.string().nullable().default(null),
+  model: z.string().nullable().default(null),
+  reasoningEffort: ReasoningEffortSchema.default('medium'),
+  name: z.string().min(1),
+  handle: z.string().min(1),
+  roleSummary: z.string().default(''),
+  enabled: z.boolean().default(true)
+});
+export type AgentGroupMember = z.infer<typeof AgentGroupMemberSchema>;
+
+export const AgentGroupTaskClaimStatusSchema = z.enum([
+  'claimed',
+  'running',
+  'completed',
+  'failed',
+  'released'
+]);
+export type AgentGroupTaskClaimStatus = z.infer<typeof AgentGroupTaskClaimStatusSchema>;
+
+export const AgentGroupTaskClaimSchema = z.object({
+  id: z.string(),
+  claimKey: z.string().min(1),
+  title: z.string().min(1),
+  claimedByMemberId: z.string(),
+  claimedByName: z.string(),
+  claimedByHandle: z.string(),
+  claimedByAgentId: AgentIdSchema,
+  workerTaskId: z.string().nullable().default(null),
+  status: AgentGroupTaskClaimStatusSchema.default('claimed'),
+  roundId: z.string().nullable().default(null),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+export type AgentGroupTaskClaim = z.infer<typeof AgentGroupTaskClaimSchema>;
+
+export const AgentGroupConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  members: z.array(AgentGroupMemberSchema).min(1),
+  roundMode: GroupRoundModeSchema.default('parallel_burst'),
+  banterMode: GroupBanterModeSchema.default('smart_pick'),
+  depthMode: GroupDepthModeSchema.optional(),
+  systemPrompt: z.string().default(''),
+  rotationCursor: z.number().int().min(0).default(0),
+  readCursors: z.record(z.string(), z.string()).default({}),
+  claims: z.array(AgentGroupTaskClaimSchema).optional(),
+  autoTitlePending: z.boolean().optional()
+});
+export type AgentGroupConfig = z.infer<typeof AgentGroupConfigSchema>;
+
+export const AgentGroupEligibilityReasonSchema = z.enum([
+  'ok',
+  'not_installed',
+  'unauthenticated',
+  'proxy_offline',
+  'quota_exhausted'
+]);
+export type AgentGroupEligibilityReason = z.infer<typeof AgentGroupEligibilityReasonSchema>;
+
+export const AgentGroupEligibilitySchema = z.object({
+  agentId: AgentIdSchema,
+  label: z.string(),
+  eligible: z.boolean(),
+  reasonCode: AgentGroupEligibilityReasonSchema,
+  reasonZh: z.string(),
+  reasonEn: z.string(),
+  usedPercent: z.number().min(0).max(100).nullable().default(null),
+  remainingPercent: z.number().min(0).max(100).nullable().default(null),
+  viaProviderId: z.string().nullable().default(null),
+  viaProviderName: z.string().nullable().default(null),
+  quotaLabelZh: z.string().nullable().default(null),
+  quotaLabelEn: z.string().nullable().default(null)
+});
+export type AgentGroupEligibility = z.infer<typeof AgentGroupEligibilitySchema>;
+
+export const AgentGroupPresenceSchema = z.object({
+  taskId: z.string(),
+  activeRoundId: z.string().nullable().default(null),
+  phase: z.enum(['idle', 'primary', 'roundtable', 'banter']).default('idle'),
+  speakingMembers: z
+    .array(
+      z.object({
+        memberId: z.string(),
+        name: z.string(),
+        agentId: AgentIdSchema,
+        turnRole: GroupTurnRoleSchema,
+        activity: z.string().default('')
+      })
+    )
+    .default([]),
+  listeningMembers: z
+    .array(
+      z.object({
+        memberId: z.string(),
+        name: z.string(),
+        agentId: AgentIdSchema,
+        nextRole: GroupTurnRoleSchema
+      })
+    )
+    .default([]),
+  queuedCount: z.number().int().min(0).default(0),
+  queuedPreviews: z.array(z.string()).default([])
+});
+export type AgentGroupPresence = z.infer<typeof AgentGroupPresenceSchema>;
+
+export const SpawnAgentGroupWorktreeInputSchema = z.object({
+  memberId: z.string().optional(),
+  agentId: AgentIdSchema.optional(),
+  model: z.string().nullable().optional(),
+  title: z.string().min(1).max(160),
+  prompt: z.string().min(1),
+  sourceNodeId: z.string().nullable().optional()
+});
+export type SpawnAgentGroupWorktreeInput = z.infer<typeof SpawnAgentGroupWorktreeInputSchema>;
+
+export const ToggleTaskNodeReactionInputSchema = z.object({
+  emoji: z.string().min(1).max(16),
+  actorId: z.string().default('user'),
+  actorName: z.string().default('You')
+});
+export type ToggleTaskNodeReactionInput = z.infer<typeof ToggleTaskNodeReactionInputSchema>;
+
 export const TaskSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -887,6 +1018,8 @@ export const TaskSchema = z.object({
   priority: TaskPrioritySchema.default('normal'),
   tags: z.array(z.string()).default([]),
   checklist: z.array(TaskChecklistItemSchema).default([]),
+  groupConfig: AgentGroupConfigSchema.nullable().optional(),
+  nodeReactions: z.record(z.string(), z.array(GroupMessageReactionSchema)).optional(),
   archived: z.boolean().default(false),
   pinned: z.boolean().default(false),
   contextSummary: TaskContextSummarySchema.nullable().optional(),
@@ -896,7 +1029,7 @@ export const TaskSchema = z.object({
 export type Task = z.infer<typeof TaskSchema>;
 
 export const CreateTaskInputSchema = z.object({
-  title: z.string().min(1),
+  title: z.string().default(''),
   description: z.string().default(''),
   repoPath: z.string().min(1),
   useWorktree: z.boolean().default(true),
@@ -915,7 +1048,8 @@ export const CreateTaskInputSchema = z.object({
   worktreeMode: WorktreeModeSchema.optional(),
   priority: TaskPrioritySchema.optional(),
   tags: z.array(z.string()).optional(),
-  checklist: z.array(TaskChecklistItemSchema).optional()
+  checklist: z.array(TaskChecklistItemSchema).optional(),
+  groupConfig: AgentGroupConfigSchema.nullable().optional()
 });
 export type CreateTaskInput = z.infer<typeof CreateTaskInputSchema>;
 
@@ -938,6 +1072,9 @@ export const UpdateTaskInputSchema = z.object({
   priority: TaskPrioritySchema.optional(),
   tags: z.array(z.string()).optional(),
   checklist: z.array(TaskChecklistItemSchema).optional(),
+  sessionIds: z.record(z.string(), z.string()).optional(),
+  groupConfig: AgentGroupConfigSchema.nullable().optional(),
+  nodeReactions: z.record(z.string(), z.array(GroupMessageReactionSchema)).optional(),
   archived: z.boolean().optional(),
   pinned: z.boolean().optional()
 });
@@ -1001,6 +1138,11 @@ export const RunSchema = z.object({
   outputTokens: z.number().nullable().default(null),
   contextUsedTokens: z.number().nullable().default(null),
   contextWindowSize: z.number().nullable().default(null),
+  groupMemberId: z.string().nullable().optional(),
+  groupMemberName: z.string().nullable().optional(),
+  groupMemberHandle: z.string().nullable().optional(),
+  groupTurnRole: GroupTurnRoleSchema.nullable().optional(),
+  groupRoundId: z.string().nullable().optional(),
   startedAt: z.string(),
   endedAt: z.string().nullable()
 });
@@ -1126,7 +1268,9 @@ export const StartRunInputSchema = z.object({
   reasoningEffort: ReasoningEffortSchema.optional(),
   preferredTransport: TransportPreferenceSchema.optional(),
   parentNodeId: z.string().nullable().optional(),
-  activeTurnBehavior: ActiveTurnBehaviorSchema.optional()
+  activeTurnBehavior: ActiveTurnBehaviorSchema.optional(),
+  replyQuote: GroupReplyQuoteSchema.nullable().optional(),
+  continueGroupDiscussion: z.boolean().optional()
 });
 export type StartRunInput = z.infer<typeof StartRunInputSchema>;
 
@@ -1310,6 +1454,7 @@ export const AgentLoginSessionSchema = z.object({
   oauthMethod: z.string().nullable().default(null),
   status: AgentLoginSessionStatusSchema,
   authUrl: z.string().nullable().default(null),
+  browserOpenedByCli: z.boolean().optional(),
   deviceCode: z.string().nullable().default(null),
   needsCodeInput: z.boolean().default(false),
   logs: z.array(z.string()).default([]),
@@ -3016,6 +3161,14 @@ export const WsEventSchema = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('bot.group.deleted'),
     payload: z.object({ id: z.string() })
+  }),
+  z.object({
+    event: z.literal('bot.group.presence'),
+    payload: z.lazy(() => BotGroupPresenceSchema)
+  }),
+  z.object({
+    event: z.literal('task.group.presence'),
+    payload: AgentGroupPresenceSchema
   }),
   z.object({
     event: z.literal('bot.item.updated'),

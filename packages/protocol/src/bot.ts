@@ -1,6 +1,15 @@
 import { z } from 'zod';
 import { CanvasAccentSchema } from './canvas.js';
-import { AgentIdSchema, ReasoningEffortSchema, TransportPreferenceSchema } from './primitives.js';
+import {
+  AgentIdSchema,
+  GroupBanterModeSchema,
+  GroupMessageReactionSchema,
+  GroupReplyQuoteSchema,
+  GroupRoundModeSchema,
+  GroupTurnRoleSchema,
+  ReasoningEffortSchema,
+  TransportPreferenceSchema
+} from './primitives.js';
 
 // Phase 2.7: Phasor Bot Personal Assistant Hub
 export const BotPersonaStyleSchema = z.enum(['chief-of-staff', 'concise', 'coach', 'custom']);
@@ -154,6 +163,11 @@ export const BotMessageSchema = z.object({
   thinking: z.string().default(''),
   trace: z.array(BotMessageTraceStepSchema).default([]),
   replyToMessageId: z.string().nullable().default(null),
+  replyQuote: GroupReplyQuoteSchema.nullable().optional(),
+  turnRole: GroupTurnRoleSchema.nullable().optional(),
+  roundId: z.string().nullable().optional(),
+  reactions: z.array(GroupMessageReactionSchema).optional(),
+  spawnedTaskId: z.string().nullable().optional(),
   actions: z.array(BotActionCardSchema).default([]),
   relatedTaskIds: z.array(z.string()).default([]),
   createdAt: z.string()
@@ -296,6 +310,7 @@ export const UpdateBotProfileInputSchema = z.object({
 export type UpdateBotProfileInput = z.infer<typeof UpdateBotProfileInputSchema>;
 
 export const BotGroupTurnPolicySchema = z.enum([
+  'roundtable',
   'mention_or_default',
   'coordinator',
   'parallel_broadcast',
@@ -303,13 +318,26 @@ export const BotGroupTurnPolicySchema = z.enum([
 ]);
 export type BotGroupTurnPolicy = z.infer<typeof BotGroupTurnPolicySchema>;
 
+export const BotGroupPinnedDecisionSchema = z.object({
+  id: z.string(),
+  content: z.string().min(1),
+  sourceMessageId: z.string().nullable().default(null),
+  authorName: z.string().nullable().default(null),
+  createdAt: z.string()
+});
+export type BotGroupPinnedDecision = z.infer<typeof BotGroupPinnedDecisionSchema>;
+
 export const BotGroupSchema = z.object({
   id: z.string(),
   name: z.string().min(1),
   description: z.string().default(''),
   memberBotIds: z.array(z.string()).min(1),
   defaultReplyBotId: z.string().nullable().default(null),
-  turnPolicy: BotGroupTurnPolicySchema.default('coordinator'),
+  turnPolicy: BotGroupTurnPolicySchema.default('roundtable'),
+  roundMode: GroupRoundModeSchema.optional(),
+  banterMode: GroupBanterModeSchema.optional(),
+  rotationCursor: z.number().int().min(0).optional(),
+  pinnedDecisions: z.array(BotGroupPinnedDecisionSchema).optional(),
   maxBotHops: z.number().int().min(0).max(6).default(2),
   boundProjectPath: z.string().nullable().default(null),
   systemPrompt: z.string().default(''),
@@ -327,6 +355,8 @@ export const CreateBotGroupInputSchema = z.object({
   memberBotIds: z.array(z.string()).min(1),
   defaultReplyBotId: z.string().nullable().optional(),
   turnPolicy: BotGroupTurnPolicySchema.optional(),
+  roundMode: GroupRoundModeSchema.optional(),
+  banterMode: GroupBanterModeSchema.optional(),
   maxBotHops: z.number().int().min(0).max(6).optional(),
   boundProjectPath: z.string().nullable().optional(),
   systemPrompt: z.string().optional(),
@@ -340,6 +370,10 @@ export const UpdateBotGroupInputSchema = z.object({
   memberBotIds: z.array(z.string()).min(1).optional(),
   defaultReplyBotId: z.string().nullable().optional(),
   turnPolicy: BotGroupTurnPolicySchema.optional(),
+  roundMode: GroupRoundModeSchema.optional(),
+  banterMode: GroupBanterModeSchema.optional(),
+  rotationCursor: z.number().int().min(0).optional(),
+  pinnedDecisions: z.array(BotGroupPinnedDecisionSchema).optional(),
   maxBotHops: z.number().int().min(0).max(6).optional(),
   boundProjectPath: z.string().nullable().optional(),
   systemPrompt: z.string().optional(),
@@ -347,6 +381,43 @@ export const UpdateBotGroupInputSchema = z.object({
   archived: z.boolean().optional()
 });
 export type UpdateBotGroupInput = z.infer<typeof UpdateBotGroupInputSchema>;
+
+export const BotGroupPresenceSchema = z.object({
+  groupId: z.string(),
+  activeRoundId: z.string().nullable().default(null),
+  phase: z.enum(['idle', 'primary', 'roundtable', 'banter', 'synthesis']).default('idle'),
+  speakingBots: z
+    .array(
+      z.object({
+        botId: z.string(),
+        name: z.string(),
+        agentId: AgentIdSchema,
+        turnRole: GroupTurnRoleSchema,
+        activity: z.string().default('')
+      })
+    )
+    .default([]),
+  listeningBots: z
+    .array(
+      z.object({
+        botId: z.string(),
+        name: z.string(),
+        agentId: AgentIdSchema,
+        nextRole: GroupTurnRoleSchema
+      })
+    )
+    .default([]),
+  queuedMessages: z
+    .array(
+      z.object({
+        id: z.string(),
+        content: z.string(),
+        createdAt: z.string()
+      })
+    )
+    .default([])
+});
+export type BotGroupPresence = z.infer<typeof BotGroupPresenceSchema>;
 
 export const BotWorkItemSchema = z.object({
   id: z.string(),
@@ -651,6 +722,7 @@ export const BotStateSnapshotSchema = z.object({
   status: BotRuntimeStatusSchema,
   profiles: z.array(BotProfileSchema).default([]),
   groups: z.array(BotGroupSchema).default([]),
+  groupPresences: z.record(z.string(), BotGroupPresenceSchema).optional(),
   workItems: z.array(BotWorkItemSchema).default([]),
   jobs: z.array(BotJobSchema).default([]),
   runs: z.array(BotRunSchema).default([]),
@@ -670,9 +742,29 @@ export const BotChatInputSchema = z.object({
   channelId: z.string().optional(),
   botId: z.string().optional(),
   groupId: z.string().optional(),
-  defaultReplyBotId: z.string().nullable().optional()
+  defaultReplyBotId: z.string().nullable().optional(),
+  replyToMessageId: z.string().nullable().optional(),
+  replyQuote: GroupReplyQuoteSchema.nullable().optional(),
+  busyBehavior: z.enum(['steer', 'queue']).optional(),
+  continueDiscussion: z.boolean().optional()
 });
 export type BotChatInput = z.infer<typeof BotChatInputSchema>;
+
+export const SpawnBotGroupWorktreeInputSchema = z.object({
+  botId: z.string().min(1),
+  title: z.string().min(1).max(160),
+  prompt: z.string().min(1),
+  sourceMessageId: z.string().nullable().optional(),
+  repoPath: z.string().optional()
+});
+export type SpawnBotGroupWorktreeInput = z.infer<typeof SpawnBotGroupWorktreeInputSchema>;
+
+export const ToggleBotMessageReactionInputSchema = z.object({
+  emoji: z.string().min(1).max(16),
+  actorId: z.string().default('user'),
+  actorName: z.string().default('You')
+});
+export type ToggleBotMessageReactionInput = z.infer<typeof ToggleBotMessageReactionInputSchema>;
 
 export const BotExecuteActionInputSchema = z.object({
   botId: z.string().optional(),

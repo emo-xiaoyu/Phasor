@@ -2,18 +2,29 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { type AdapterProviderConfig, buildAgentApiKeyEnv, getAdapter } from '@phasor/adapters';
 import {
+  appendBotGroupMemoryBullet,
   appendBotMemoryBullet,
+  buildGroupTurnRoleInstructions,
   deleteBotSkill,
   ensureBotWorkspaceFiles,
+  extractReactionDirectives,
   formatBotSkillsPromptContext,
+  type GroupParticipantSpec,
   listBotSkills,
   listBotWorkspaceFiles,
   type PhasorStore,
+  parseGroupMentions,
+  planGroupCrossTalkWaves,
+  planGroupTurnWaves,
+  readBotGroupMemory,
   readBotPromptContextFiles,
   readBotWorkspaceFile,
+  reorderRemainingWavesByMentions,
   resolveBotWorkspaceDir,
   toggleBotSkill,
+  toggleMessageReaction,
   upsertBotSkill,
+  writeBotGroupMemory,
   writeBotWorkspaceFile
 } from '@phasor/core';
 import type {
@@ -23,6 +34,8 @@ import type {
   BotAutomationRule,
   BotErrorCategory,
   BotGroup,
+  BotGroupPinnedDecision,
+  BotGroupPresence,
   BotMessage,
   BotMessageSource,
   BotMessageStatus,
@@ -36,6 +49,12 @@ import type {
   CreateBotGroupInput,
   CreateBotProfileInput,
   ExecutionMode,
+  GroupReplyQuote,
+  GroupTurnRole,
+  Run,
+  SpawnBotGroupWorktreeInput,
+  Task,
+  ToggleBotMessageReactionInput,
   UpdateBotGroupInput,
   UpdateBotProfileInput,
   UpsertBotSkillInput,
@@ -66,57 +85,17 @@ export function mapAutonomyToExecutionMode(autonomy: BotProfile['autonomyLevel']
 
 export function parseMentionedBots(
   text: string,
-  candidates: Array<Pick<BotProfile, 'id' | 'handle' | 'name'>>
+  candidates: Array<Pick<BotProfile, 'id' | 'handle' | 'name'> & { agentId?: AgentId }>
 ): { mentionedIds: string[]; everyone: boolean } {
-  const everyoneRe = /(?:^|[^a-zA-Z0-9._-])@(?:everyone|all|所有人|全员)(?=$|[^a-zA-Z0-9_-])/i;
-  if (everyoneRe.test(text)) {
-    return { mentionedIds: candidates.map((b) => b.id), everyone: true };
-  }
-
-  type CandidateToken = { botId: string; token: string; hasNonAscii: boolean };
-  const tokens: CandidateToken[] = [];
-  for (const bot of candidates) {
-    const name = bot.name.trim();
-    const handle = bot.handle.trim();
-    if (name) {
-      tokens.push({ botId: bot.id, token: name, hasNonAscii: /[^\x00-\x7F]/.test(name) });
-    }
-    if (handle && handle.toLowerCase() !== name.toLowerCase()) {
-      tokens.push({ botId: bot.id, token: handle, hasNonAscii: /[^\x00-\x7F]/.test(handle) });
-    }
-  }
-  tokens.sort((a, b) => b.token.length - a.token.length);
-
-  const hits: Array<{ index: number; botId: string }> = [];
-  const occupied = new Array<boolean>(text.length).fill(false);
-
-  for (const item of tokens) {
-    const escaped = item.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const endLookahead = item.hasNonAscii ? '' : '(?=$|[^a-zA-Z0-9_-])';
-    const re = new RegExp(`(?:^|[^a-zA-Z0-9._-])@(${escaped})${endLookahead}`, 'gi');
-    for (const match of text.matchAll(re)) {
-      const atPos = (match.index ?? 0) + match[0].indexOf('@');
-      const endPos = atPos + 1 + match[1].length;
-      let overlaps = false;
-      for (let i = atPos; i < endPos; i += 1) {
-        if (occupied[i]) {
-          overlaps = true;
-          break;
-        }
-      }
-      if (!overlaps) {
-        for (let i = atPos; i < endPos; i += 1) occupied[i] = true;
-        hits.push({ index: atPos, botId: item.botId });
-      }
-    }
-  }
-
-  hits.sort((a, b) => a.index - b.index);
-  const orderedIds: string[] = [];
-  for (const h of hits) {
-    if (!orderedIds.includes(h.botId)) orderedIds.push(h.botId);
-  }
-  return { mentionedIds: orderedIds, everyone: false };
+  return parseGroupMentions(
+    text,
+    candidates.map((c) => ({
+      id: c.id,
+      name: c.name,
+      handle: c.handle,
+      agentId: c.agentId ?? ('antigravity' as AgentId)
+    }))
+  );
 }
 
 const SILENT_TAG = /<phasor-silent\s*\/>/i;
@@ -186,6 +165,43 @@ export class BotFleetService {
   private readonly groupControllers = new Map<string, Set<AbortController>>();
   private readonly cancelledGroups = new Set<string>();
   private readonly botQueues = new Map<string, Promise<void>>();
+  private readonly activeGroupRounds = new Map<
+    string,
+    {
+      roundId: string;
+      cancelled: boolean;
+      phase: BotGroupPresence['phase'];
+      speaking: Map<
+        string,
+        {
+          botId: string;
+          name: string;
+          agentId: AgentId;
+          turnRole: GroupTurnRole;
+          activity: string;
+        }
+      >;
+      listening: Array<{
+        botId: string;
+        name: string;
+        agentId: AgentId;
+        nextRole: GroupTurnRole;
+      }>;
+    }
+  >();
+  private readonly groupMessageQueues = new Map<
+    string,
+    Array<{
+      id: string;
+      content: string;
+      source: BotMessageSource;
+      defaultReplyBotId?: string | null;
+      repoPath?: string;
+      replyToMessageId?: string | null;
+      replyQuote?: GroupReplyQuote | null;
+      createdAt: string;
+    }>
+  >();
   private automationTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -706,7 +722,11 @@ export class BotFleetService {
         input.defaultReplyBotId && validMembers.includes(input.defaultReplyBotId)
           ? input.defaultReplyBotId
           : validMembers[0],
-      turnPolicy: input.turnPolicy ?? 'coordinator',
+      turnPolicy: input.turnPolicy ?? 'roundtable',
+      roundMode: input.roundMode ?? 'parallel_burst',
+      banterMode: input.banterMode ?? 'smart_pick',
+      rotationCursor: 0,
+      pinnedDecisions: [],
       maxBotHops: input.maxBotHops ?? 2,
       boundProjectPath: input.boundProjectPath ?? null,
       systemPrompt: input.systemPrompt?.trim() || '',
@@ -718,6 +738,21 @@ export class BotFleetService {
     };
     this.store.upsertBotGroup(group);
     this.broadcast({ event: 'bot.group.updated', payload: group });
+    const memberNames = validMembers
+      .map((mid) => this.store.getBotProfile(mid)?.name)
+      .filter((n): n is string => Boolean(n));
+    if (memberNames.length > 0) {
+      this.appendChannelMessage({
+        channelKind: 'group',
+        channelId: group.id,
+        role: 'assistant',
+        senderKind: 'system',
+        senderBotId: null,
+        senderName: 'System',
+        source: 'desktop',
+        content: `${memberNames.join('、')} 加入了群聊`
+      });
+    }
     this.onStatusChanged();
     return group;
   }
@@ -746,6 +781,10 @@ export class BotFleetService {
       memberBotIds: nextMembers,
       defaultReplyBotId: nextDefault,
       ...(patch.turnPolicy !== undefined ? { turnPolicy: patch.turnPolicy } : {}),
+      ...(patch.roundMode !== undefined ? { roundMode: patch.roundMode } : {}),
+      ...(patch.banterMode !== undefined ? { banterMode: patch.banterMode } : {}),
+      ...(patch.rotationCursor !== undefined ? { rotationCursor: patch.rotationCursor } : {}),
+      ...(patch.pinnedDecisions !== undefined ? { pinnedDecisions: patch.pinnedDecisions } : {}),
       ...(patch.maxBotHops !== undefined ? { maxBotHops: patch.maxBotHops } : {}),
       ...(patch.boundProjectPath !== undefined ? { boundProjectPath: patch.boundProjectPath } : {}),
       ...(patch.systemPrompt !== undefined ? { systemPrompt: patch.systemPrompt } : {}),
@@ -755,6 +794,40 @@ export class BotFleetService {
     };
     this.store.upsertBotGroup(updated);
     this.broadcast({ event: 'bot.group.updated', payload: updated });
+    if (patch.memberBotIds) {
+      const addedBotNames = nextMembers
+        .filter((mid) => !cur.memberBotIds.includes(mid))
+        .map((mid) => this.store.getBotProfile(mid)?.name)
+        .filter((n): n is string => Boolean(n));
+      const removedBotNames = cur.memberBotIds
+        .filter((mid) => !nextMembers.includes(mid))
+        .map((mid) => this.store.getBotProfile(mid)?.name)
+        .filter((n): n is string => Boolean(n));
+      if (addedBotNames.length > 0) {
+        this.appendChannelMessage({
+          channelKind: 'group',
+          channelId: updated.id,
+          role: 'assistant',
+          senderKind: 'system',
+          senderBotId: null,
+          senderName: 'System',
+          source: 'desktop',
+          content: `${addedBotNames.join('、')} 加入了群聊`
+        });
+      }
+      if (removedBotNames.length > 0) {
+        this.appendChannelMessage({
+          channelKind: 'group',
+          channelId: updated.id,
+          role: 'assistant',
+          senderKind: 'system',
+          senderBotId: null,
+          senderName: 'System',
+          source: 'desktop',
+          content: `${removedBotNames.join('、')} 退出了群聊`
+        });
+      }
+    }
     this.onStatusChanged();
     return updated;
   }
@@ -848,6 +921,11 @@ export class BotFleetService {
     thinking?: string;
     trace?: BotMessageTraceStep[];
     replyToMessageId?: string | null;
+    replyQuote?: GroupReplyQuote | null;
+    turnRole?: GroupTurnRole | null;
+    roundId?: string | null;
+    reactions?: BotMessage['reactions'];
+    spawnedTaskId?: string | null;
     actions?: BotActionCard[];
     relatedTaskIds?: string[];
   }): BotMessage {
@@ -874,6 +952,11 @@ export class BotFleetService {
       thinking: input.thinking ?? '',
       trace: input.trace ?? [],
       replyToMessageId: input.replyToMessageId ?? null,
+      replyQuote: input.replyQuote ?? null,
+      turnRole: input.turnRole ?? null,
+      roundId: input.roundId ?? null,
+      reactions: input.reactions ?? [],
+      spawnedTaskId: input.spawnedTaskId ?? null,
       actions: input.actions ?? [],
       relatedTaskIds: input.relatedTaskIds ?? [],
       createdAt: new Date().toISOString()
@@ -912,7 +995,35 @@ export class BotFleetService {
       });
     }
 
-    // 2. /remember <text> or 记住：...
+    // 2a. /remember-group <text> or 群记住：... -> shared group memory & pinned decision
+    const groupMemMatch =
+      ctx.channelKind === 'group'
+        ? (text.match(/^\/remember-group\s+(.+)$/i) ??
+          text.match(/^(?:群记住|群记忆|群共识|群规范)\s*[:：]\s*(.+)$/i))
+        : null;
+    if (groupMemMatch?.[1] && ctx.channelKind === 'group') {
+      const bullet = groupMemMatch[1].trim();
+      this.pinGroupDecision(ctx.channelId, {
+        content: bullet,
+        sourceMessageId: ctx.replyToMessageId,
+        authorName: 'You'
+      });
+      return this.appendChannelMessage({
+        channelKind: 'group',
+        channelId: ctx.channelId,
+        role: 'assistant',
+        senderKind: 'bot',
+        senderBotId: ctx.bot.id,
+        senderName: ctx.bot.name,
+        source: ctx.source,
+        engineId: ctx.bot.agentId,
+        modelId: ctx.bot.model,
+        replyToMessageId: ctx.replyToMessageId,
+        content: `📌 已将这条共识写入本群共享记忆（\`GROUP_MEMORY.md\` 与置顶共识栏）：\n> ${bullet}`
+      });
+    }
+
+    // 2b. /remember <text> or 记住：...
     const memMatch =
       text.match(/^\/remember\s+(.+)$/i) ??
       text.match(/^(?:记住|记忆|偏好|规范|remember)\s*[:：]\s*(.+)$/i);
@@ -1092,15 +1203,328 @@ export class BotFleetService {
     );
   }
 
+  getGroupPresence(groupId: string): BotGroupPresence {
+    const state = this.activeGroupRounds.get(groupId);
+    const queued = this.groupMessageQueues.get(groupId) ?? [];
+    if (!state || state.cancelled) {
+      return {
+        groupId,
+        activeRoundId: null,
+        phase: 'idle',
+        speakingBots: [],
+        listeningBots: [],
+        queuedMessages: queued.map((q) => ({
+          id: q.id,
+          content: q.content,
+          createdAt: q.createdAt
+        }))
+      };
+    }
+    return {
+      groupId,
+      activeRoundId: state.roundId,
+      phase: state.phase,
+      speakingBots: Array.from(state.speaking.values()),
+      listeningBots: state.listening,
+      queuedMessages: queued.map((q) => ({
+        id: q.id,
+        content: q.content,
+        createdAt: q.createdAt
+      }))
+    };
+  }
+
+  listGroupPresences(): Record<string, BotGroupPresence> {
+    const out: Record<string, BotGroupPresence> = {};
+    for (const grp of this.store.listBotGroups()) {
+      out[grp.id] = this.getGroupPresence(grp.id);
+    }
+    return out;
+  }
+
+  private emitGroupPresence(groupId: string): void {
+    this.broadcast({
+      event: 'bot.group.presence',
+      payload: this.getGroupPresence(groupId)
+    });
+  }
+
+  removeQueuedGroupMessage(groupId: string, queueId: string): boolean {
+    const list = this.groupMessageQueues.get(groupId);
+    if (!list) return false;
+    const next = list.filter((item) => item.id !== queueId);
+    if (next.length === list.length) return false;
+    if (next.length > 0) {
+      this.groupMessageQueues.set(groupId, next);
+    } else {
+      this.groupMessageQueues.delete(groupId);
+    }
+    this.emitGroupPresence(groupId);
+    return true;
+  }
+
+  readGroupMemory(groupId: string): { groupId: string; content: string } {
+    const grp = this.store.getBotGroup(groupId);
+    if (!grp) throw new Error('Bot group not found');
+    return {
+      groupId,
+      content: readBotGroupMemory(this.dataDir, groupId, grp.name)
+    };
+  }
+
+  writeGroupMemory(groupId: string, content: string): { groupId: string; content: string } {
+    const grp = this.store.getBotGroup(groupId);
+    if (!grp) throw new Error('Bot group not found');
+    return {
+      groupId,
+      content: writeBotGroupMemory(this.dataDir, groupId, content, grp.name)
+    };
+  }
+
+  pinGroupDecision(
+    groupId: string,
+    input: { content: string; sourceMessageId?: string | null; authorName?: string | null }
+  ): BotGroup | null {
+    const grp = this.store.getBotGroup(groupId);
+    if (!grp) return null;
+    const trimmed = input.content.trim();
+    if (!trimmed) return grp;
+    const pin: BotGroupPinnedDecision = {
+      id: `pin-${crypto.randomUUID().slice(0, 8)}`,
+      content: trimmed,
+      sourceMessageId: input.sourceMessageId ?? null,
+      authorName: input.authorName ?? null,
+      createdAt: new Date().toISOString()
+    };
+    const nextPins = [...(grp.pinnedDecisions ?? []), pin].slice(-30);
+    appendBotGroupMemoryBullet(this.dataDir, groupId, trimmed, grp.name);
+    return this.updateGroup(groupId, { pinnedDecisions: nextPins });
+  }
+
+  unpinGroupDecision(groupId: string, pinId: string): BotGroup | null {
+    const grp = this.store.getBotGroup(groupId);
+    if (!grp) return null;
+    const nextPins = (grp.pinnedDecisions ?? []).filter((p) => p.id !== pinId);
+    return this.updateGroup(groupId, { pinnedDecisions: nextPins });
+  }
+
+  toggleMessageReaction(
+    messageId: string,
+    input: ToggleBotMessageReactionInput
+  ): BotMessage | null {
+    const msg = this.store.getBotMessage(messageId);
+    if (!msg) return null;
+    const nextReactions = toggleMessageReaction(msg.reactions ?? [], {
+      emoji: input.emoji,
+      actorId: input.actorId || 'user',
+      actorName: input.actorName || 'You'
+    });
+    const updated: BotMessage = {
+      ...msg,
+      reactions: nextReactions
+    };
+    this.store.upsertBotMessage(updated);
+    this.broadcast({ event: 'bot.message', payload: updated });
+    return updated;
+  }
+
+  private addAutoBotMessageReaction(
+    messageId: string,
+    input: { emoji: string; actorId: string; actorName: string }
+  ): void {
+    const msg = this.store.getBotMessage(messageId);
+    if (!msg) return;
+    const nextReactions = toggleMessageReaction(msg.reactions ?? [], input, 'add');
+    const updated: BotMessage = {
+      ...msg,
+      reactions: nextReactions
+    };
+    this.store.upsertBotMessage(updated);
+    this.broadcast({ event: 'bot.message', payload: updated });
+  }
+
+  spawnGroupWorktreeTask(
+    groupId: string,
+    input: SpawnBotGroupWorktreeInput
+  ): { task: Task; run: Run; message: BotMessage } {
+    const group = this.store.getBotGroup(groupId);
+    if (!group) throw new Error('Bot group not found');
+    const bot = this.store.getBotProfile(input.botId);
+    if (!bot) throw new Error('Bot profile not found');
+
+    const settings = this.store.getSettings();
+    const repoPath =
+      input.repoPath?.trim() ||
+      group.boundProjectPath?.trim() ||
+      bot.boundProjectPath?.trim() ||
+      settings.projects[0]?.repoPath?.trim() ||
+      process.cwd();
+
+    const createdTask = this.host.createTask({
+      title: input.title.trim(),
+      description: input.prompt.trim(),
+      repoPath,
+      useWorktree: true,
+      worktreeMode: 'isolated',
+      activeAgentId: bot.agentId,
+      activeProfileId: bot.profileId ?? null,
+      activeModel: bot.model ?? null,
+      executionMode: 'full-auto',
+      reasoningEffort: bot.reasoningEffort ?? 'medium',
+      previewUrl: null,
+      tags: ['bot-group-worker', `bot-group:${group.id}`, `bot-id:${bot.id}`]
+    });
+
+    const run = this.host.startRun(createdTask.id, {
+      prompt: input.prompt.trim(),
+      agentId: bot.agentId,
+      profileId: bot.profileId ?? null,
+      model: bot.model ?? null
+    });
+
+    const now = new Date().toISOString();
+    this.upsertWorkItem({
+      id: `wi-wt-${createdTask.id.slice(0, 8)}`,
+      scopeKind: 'group',
+      scopeId: group.id,
+      botId: bot.id,
+      title: `独立 Worktree：${createdTask.title}`,
+      detail: `${bot.name} (${bot.agentId}) · 分支 ${createdTask.branchName}`,
+      status: 'working',
+      linkedTaskId: createdTask.id,
+      linkedApprovalId: null,
+      createdAt: now,
+      updatedAt: now
+    });
+
+    const message = this.appendChannelMessage({
+      channelKind: 'group',
+      channelId: group.id,
+      role: 'assistant',
+      senderKind: 'bot',
+      senderBotId: bot.id,
+      senderName: bot.name,
+      source: 'desktop',
+      engineId: bot.agentId,
+      modelId: bot.model,
+      turnRole: 'primary',
+      replyToMessageId: input.sourceMessageId ?? null,
+      spawnedTaskId: createdTask.id,
+      relatedTaskIds: [createdTask.id],
+      content: `🌿 已为你启动独立 Git Worktree 隔离编码任务：**${createdTask.title}**（分支 \`${createdTask.branchName}\`），完成后会自动在群内汇报改动结果。`
+    });
+
+    return { task: createdTask, run, message };
+  }
+
+  onSpawnedWorktreeTaskFinished(task: Task, finalRun: Run): void {
+    const groupTag = (task.tags ?? []).find((t) => t.startsWith('bot-group:'));
+    if (!groupTag) return;
+    const groupId = groupTag.slice('bot-group:'.length);
+    const group = this.store.getBotGroup(groupId);
+    if (!group) return;
+
+    const botTag = (task.tags ?? []).find((t) => t.startsWith('bot-id:'));
+    const botId = botTag ? botTag.slice('bot-id:'.length) : group.defaultReplyBotId;
+    const bot = (botId && this.store.getBotProfile(botId)) || null;
+
+    const diff = this.host.getDiff(task.id);
+    const changedCount = diff?.changedFiles?.length ?? 0;
+    const succeeded = finalRun.status === 'completed';
+
+    this.upsertWorkItem({
+      id: `wi-wt-${task.id.slice(0, 8)}`,
+      scopeKind: 'group',
+      scopeId: group.id,
+      botId: bot?.id ?? null,
+      title: `独立 Worktree：${task.title}`,
+      detail: succeeded
+        ? `已完成 · ${changedCount} 个文件变更 (${task.branchName})`
+        : `执行结束 (${finalRun.status})${finalRun.errorMessage ? `：${finalRun.errorMessage}` : ''}`,
+      status: succeeded ? 'done' : 'failed',
+      linkedTaskId: task.id,
+      linkedApprovalId: null,
+      createdAt: task.createdAt,
+      updatedAt: new Date().toISOString()
+    });
+
+    const filesLine =
+      changedCount > 0 && diff?.changedFiles
+        ? `\n- 变更文件（${changedCount}）：${diff.changedFiles
+            .slice(0, 6)
+            .map((f) => `\`${f}\``)
+            .join('、')}${changedCount > 6 ? ' 等' : ''}`
+        : '';
+
+    this.appendChannelMessage({
+      channelKind: 'group',
+      channelId: group.id,
+      role: 'assistant',
+      senderKind: 'bot',
+      senderBotId: bot?.id ?? null,
+      senderName: bot?.name ?? task.activeAgentId,
+      source: 'desktop',
+      engineId: bot?.agentId ?? task.activeAgentId,
+      modelId: finalRun.model ?? bot?.model ?? null,
+      turnRole: 'primary',
+      spawnedTaskId: task.id,
+      relatedTaskIds: [task.id],
+      content: succeeded
+        ? `✅ 独立 Worktree 任务 **${task.title}**（\`${task.branchName}\`）已执行完成！${filesLine}\n你可以直接点击下方任务卡片查看 Diff 或一键合并回主分支。`
+        : `⚠️ 独立 Worktree 任务 **${task.title}**（\`${task.branchName}\`）未完成（状态：\`${finalRun.status}\`${finalRun.errorMessage ? `，原因：${finalRun.errorMessage}` : ''}）。`
+    });
+  }
+
+  continueGroupDiscussion(groupId: string, prompt?: string): Promise<BotMessage[]> {
+    const group = this.store.getBotGroup(groupId);
+    if (!group) throw new Error('Bot group not found');
+    return this.sendGroupMessage(
+      groupId,
+      prompt?.trim() || '请大家继续接着刚才的话题深入聊一轮，碰撞分歧并给出下一步落地建议。',
+      'desktop',
+      group.defaultReplyBotId,
+      group.boundProjectPath ?? undefined,
+      { continueDiscussion: true, busyBehavior: 'steer' }
+    );
+  }
+
   async sendGroupMessage(
     groupId: string,
     rawText: string,
     source: BotMessageSource = 'desktop',
     defaultReplyBotOverride?: string | null,
-    repoPath?: string
+    repoPath?: string,
+    extraOpts?: {
+      replyToMessageId?: string | null;
+      replyQuote?: GroupReplyQuote | null;
+      busyBehavior?: 'steer' | 'queue';
+      continueDiscussion?: boolean;
+    }
   ): Promise<BotMessage[]> {
     const group = this.store.getBotGroup(groupId);
     if (!group) throw new Error('Bot group not found');
+
+    const activeState = this.activeGroupRounds.get(groupId);
+    if (activeState && !activeState.cancelled) {
+      if (extraOpts?.busyBehavior === 'queue') {
+        const list = this.groupMessageQueues.get(groupId) ?? [];
+        list.push({
+          id: `q-${crypto.randomUUID().slice(0, 8)}`,
+          content: rawText.trim(),
+          source,
+          defaultReplyBotId: defaultReplyBotOverride,
+          repoPath,
+          replyToMessageId: extraOpts.replyToMessageId ?? null,
+          replyQuote: extraOpts.replyQuote ?? null,
+          createdAt: new Date().toISOString()
+        });
+        this.groupMessageQueues.set(groupId, list);
+        this.emitGroupPresence(groupId);
+        return [];
+      }
+      // Steer / interrupt: gracefully stop pending waves and active turns while keeping message queue
+      this.cancelGroup(groupId, { keepQueue: true });
+    }
 
     if (defaultReplyBotOverride && group.memberBotIds.includes(defaultReplyBotOverride)) {
       this.updateGroup(groupId, { defaultReplyBotId: defaultReplyBotOverride });
@@ -1120,6 +1544,38 @@ export class BotFleetService {
     const text = rawText.trim();
     const { mentionedIds, everyone } = parseMentionedBots(text, members);
 
+    // Resolve quoted bot target if user used Quote Reply
+    let resolvedReplyQuote: GroupReplyQuote | null = extraOpts?.replyQuote ?? null;
+    if (!resolvedReplyQuote && extraOpts?.replyToMessageId) {
+      const targetMsg = this.store.getBotMessage(extraOpts.replyToMessageId);
+      if (targetMsg) {
+        const quotedBot = targetMsg.senderBotId
+          ? members.find((m) => m.id === targetMsg.senderBotId)
+          : null;
+        resolvedReplyQuote = {
+          messageId: targetMsg.id,
+          senderName: targetMsg.senderName || quotedBot?.name || 'User',
+          senderHandle: quotedBot?.handle ?? null,
+          senderId: targetMsg.senderBotId ?? null,
+          excerpt: targetMsg.content.slice(0, 220)
+        };
+      }
+    }
+
+    let quotedMemberId: string | null = null;
+    if (resolvedReplyQuote) {
+      const matched = members.find(
+        (m) =>
+          (resolvedReplyQuote?.senderId && m.id === resolvedReplyQuote.senderId) ||
+          (resolvedReplyQuote?.senderHandle &&
+            m.handle.toLowerCase() === resolvedReplyQuote.senderHandle.toLowerCase()) ||
+          m.name.toLowerCase() === resolvedReplyQuote?.senderName.toLowerCase()
+      );
+      quotedMemberId = matched?.id ?? null;
+    }
+
+    const roundId = `bgrp-round-${crypto.randomUUID().slice(0, 8)}`;
+
     const userMsg = this.appendChannelMessage({
       channelKind: 'group',
       channelId: freshGroup.id,
@@ -1130,6 +1586,9 @@ export class BotFleetService {
       mentionedBotIds: mentionedIds,
       hopDepth: 0,
       source,
+      replyToMessageId: extraOpts?.replyToMessageId ?? resolvedReplyQuote?.messageId ?? null,
+      replyQuote: resolvedReplyQuote,
+      roundId,
       content: text
     });
 
@@ -1142,50 +1601,191 @@ export class BotFleetService {
     });
     if (fastReply) return [fastReply];
 
+    const participants: GroupParticipantSpec[] = members.map((m) => ({
+      id: m.id,
+      name: m.name,
+      handle: m.handle,
+      agentId: m.agentId,
+      model: m.model,
+      roleSummary: m.roleSummary,
+      enabled: m.enabled
+    }));
+
+    const policy = freshGroup.turnPolicy ?? 'roundtable';
+    const planned = planGroupTurnWaves({
+      members: participants,
+      userText: text,
+      mentionedIds,
+      everyone,
+      quotedMemberId,
+      policy,
+      roundMode: freshGroup.roundMode ?? 'parallel_burst',
+      banterMode: freshGroup.banterMode ?? 'smart_pick',
+      rotationCursor: freshGroup.rotationCursor ?? 0,
+      leadMemberId: leadBot.id,
+      autoSynthesize: freshGroup.autoSynthesize,
+      continueDiscussion: Boolean(extraOpts?.continueDiscussion)
+    });
+
+    if (planned.nextRotationCursor !== (freshGroup.rotationCursor ?? 0)) {
+      this.updateGroup(freshGroup.id, { rotationCursor: planned.nextRotationCursor });
+    }
+
     this.cancelledGroups.delete(freshGroup.id);
+    const roundState: {
+      roundId: string;
+      cancelled: boolean;
+      phase: BotGroupPresence['phase'];
+      speaking: Map<
+        string,
+        {
+          botId: string;
+          name: string;
+          agentId: AgentId;
+          turnRole: GroupTurnRole;
+          activity: string;
+        }
+      >;
+      listening: Array<{
+        botId: string;
+        name: string;
+        agentId: AgentId;
+        nextRole: GroupTurnRole;
+      }>;
+    } = {
+      roundId,
+      cancelled: false,
+      phase:
+        planned.waves[0]?.[0]?.turnRole === 'banter'
+          ? 'banter'
+          : planned.waves[0]?.[0]?.turnRole === 'roundtable'
+            ? 'roundtable'
+            : 'primary',
+      speaking: new Map(),
+      listening: []
+    };
+    this.activeGroupRounds.set(freshGroup.id, roundState);
+
     const visitCounts = new Map<string, number>();
     const replies: BotMessage[] = [];
-    const policy = freshGroup.turnPolicy ?? 'coordinator';
+    const priorRoundReplies: Array<{
+      senderName: string;
+      senderHandle: string;
+      content: string;
+      turnRole: GroupTurnRole;
+    }> = [];
+    const primaryTargetNames = planned.primaryMemberIds
+      .map((id) => members.find((m) => m.id === id)?.name)
+      .filter((n): n is string => Boolean(n));
+    let latestPrimaryMsgId = userMsg.id;
+
+    const mutableWaves: Array<{
+      slots: Array<{
+        memberId: string;
+        turnRole: GroupTurnRole;
+        pipelineStage?: { index: number; total: number };
+      }>;
+      isCrossTalk: boolean;
+    }> = planned.waves.map((wave) => ({
+      slots: wave.map((s) => ({
+        memberId: s.memberId,
+        turnRole: s.turnRole,
+        pipelineStage: s.pipelineStage
+      })),
+      isCrossTalk: false
+    }));
+
+    const setListeningFromWaves = (fromWaveIdx: number) => {
+      const remaining = mutableWaves.slice(fromWaveIdx).flatMap((w) => w.slots);
+      roundState.listening = remaining
+        .map((s) => {
+          const b = members.find((m) => m.id === s.memberId);
+          if (!b) return null;
+          return {
+            botId: b.id,
+            name: b.name,
+            agentId: b.agentId,
+            nextRole: s.turnRole
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+    };
 
     const runOne = async (
       botId: string,
       hopDepth: number,
-      extra?: {
-        groupRoleHint?:
-          | 'coordinator'
-          | 'parallel_member'
-          | 'pipeline_stage'
-          | 'synthesizer'
-          | 'specialist';
-        pipelineStage?: { index: number; total: number };
-      }
+      turnRole: GroupTurnRole,
+      pipelineStage?: { index: number; total: number },
+      isCrossTalk = false
     ): Promise<BotMessage | null> => {
-      if (this.cancelledGroups.has(freshGroup.id)) return null;
+      if (this.cancelledGroups.has(freshGroup.id) || roundState.cancelled) return null;
       const count = visitCounts.get(botId) ?? 0;
-      const maxVisits = extra?.groupRoleHint === 'synthesizer' ? 3 : 2;
+      const maxVisits = turnRole === 'synthesis' ? 3 : 2;
       if (count >= maxVisits) return null;
       visitCounts.set(botId, count + 1);
-      const msg = await this.dispatchGroupBotTurn(
-        freshGroup.id,
-        botId,
-        source,
-        hopDepth,
-        effectiveRepo,
-        userMsg.id,
-        extra
-      );
-      if (msg) replies.push(msg);
-      return msg;
+
+      const botObj = members.find((m) => m.id === botId);
+      if (botObj) {
+        roundState.speaking.set(botId, {
+          botId,
+          name: botObj.name,
+          agentId: botObj.agentId,
+          turnRole,
+          activity: turnRole === 'banter' ? '准备接话...' : '正在思考...'
+        });
+        this.emitGroupPresence(freshGroup.id);
+      }
+
+      try {
+        const msg = await this.dispatchGroupBotTurn(
+          freshGroup.id,
+          botId,
+          source,
+          hopDepth,
+          effectiveRepo,
+          userMsg.id,
+          {
+            turnRole,
+            roundId,
+            pipelineStage,
+            priorRoundReplies: [...priorRoundReplies],
+            primaryTargetNames,
+            replyQuote: resolvedReplyQuote,
+            continueDiscussion: Boolean(extraOpts?.continueDiscussion),
+            isCrossTalk,
+            reactionTargetMessageId: turnRole === 'banter' ? latestPrimaryMsgId : userMsg.id
+          }
+        );
+        if (msg) {
+          replies.push(msg);
+          if (msg.content.trim() && botObj) {
+            priorRoundReplies.push({
+              senderName: botObj.name,
+              senderHandle: botObj.handle,
+              content: msg.content.trim(),
+              turnRole
+            });
+          }
+          if (turnRole === 'primary' || turnRole === 'roundtable') {
+            latestPrimaryMsgId = msg.id;
+          }
+        }
+        return msg;
+      } finally {
+        roundState.speaking.delete(botId);
+        this.emitGroupPresence(freshGroup.id);
+      }
     };
 
     const runCoordinatedHops = async (
       seedReplies: BotMessage[],
       currentDepth: number
     ): Promise<number> => {
-      if (this.cancelledGroups.has(freshGroup.id)) return 0;
+      if (this.cancelledGroups.has(freshGroup.id) || roundState.cancelled) return 0;
       const nextDepth = currentDepth + 1;
       if (nextDepth > freshGroup.maxBotHops) return 0;
 
+      const scheduledInPlan = new Set(planned.waves.flat().map((s) => s.memberId));
       const hopTargets: string[] = [];
       for (const reply of seedReplies) {
         if (!reply.content.trim() || reply.status === 'failed' || reply.status === 'aborted') {
@@ -1194,13 +1794,16 @@ export class BotFleetService {
         const otherMembers = members.filter((m) => m.id !== reply.senderBotId);
         const parsed = parseMentionedBots(reply.content, otherMembers);
         for (const tid of parsed.mentionedIds) {
-          if (!hopTargets.includes(tid)) hopTargets.push(tid);
+          if (policy === 'coordinator' || !scheduledInPlan.has(tid)) {
+            if (!hopTargets.includes(tid)) hopTargets.push(tid);
+          }
         }
       }
       if (hopTargets.length === 0) return 0;
 
+      roundState.phase = 'primary';
       const hopResults = await Promise.all(
-        hopTargets.slice(0, 4).map((tid) => runOne(tid, nextDepth, { groupRoleHint: 'specialist' }))
+        hopTargets.slice(0, 4).map((tid) => runOne(tid, nextDepth, 'primary'))
       );
       const validHopReplies = hopResults.filter((m): m is BotMessage => Boolean(m));
       const nestedCount =
@@ -1208,98 +1811,161 @@ export class BotFleetService {
       return validHopReplies.length + nestedCount;
     };
 
+    const isParallelOpeningBurst =
+      policy === 'roundtable' &&
+      mutableWaves.length === 1 &&
+      mutableWaves[0].slots.length >= 2 &&
+      mutableWaves[0].slots[0]?.turnRole === 'roundtable';
+
     try {
-      if (everyone) {
-        const initial = (
+      const wave0Replies: BotMessage[] = [];
+      for (let w = 0; w < mutableWaves.length; w += 1) {
+        if (this.cancelledGroups.has(freshGroup.id) || roundState.cancelled) break;
+        const wave = mutableWaves[w];
+        if (wave.slots.length === 0) continue;
+        const waveRole = wave.slots[0].turnRole;
+        roundState.phase =
+          waveRole === 'banter'
+            ? 'banter'
+            : waveRole === 'roundtable'
+              ? 'roundtable'
+              : 'primary';
+        setListeningFromWaves(w + 1);
+        this.emitGroupPresence(freshGroup.id);
+
+        const waveResults = (
           await Promise.all(
-            members.map((m) => runOne(m.id, 0, { groupRoleHint: 'parallel_member' }))
-          )
-        ).filter((m): m is BotMessage => Boolean(m));
-        await runCoordinatedHops(initial, 0);
-        if (
-          freshGroup.autoSynthesize &&
-          initial.length >= 2 &&
-          !this.cancelledGroups.has(freshGroup.id)
-        ) {
-          await runOne(leadBot.id, 1, { groupRoleHint: 'synthesizer' });
-        }
-      } else if (mentionedIds.length > 0) {
-        if (policy === 'ordered_pipeline') {
-          const initial: BotMessage[] = [];
-          for (let i = 0; i < mentionedIds.length; i += 1) {
-            const msg = await runOne(mentionedIds[i], 0, {
-              groupRoleHint: 'pipeline_stage',
-              pipelineStage: { index: i + 1, total: mentionedIds.length }
-            });
-            if (msg) initial.push(msg);
-          }
-          await runCoordinatedHops(initial, 0);
-        } else {
-          const initial = (
-            await Promise.all(
-              mentionedIds.map((bid) =>
-                runOne(bid, 0, {
-                  groupRoleHint: mentionedIds.length > 1 ? 'parallel_member' : 'specialist'
-                })
+            wave.slots.map((slot) =>
+              runOne(
+                slot.memberId,
+                slot.turnRole === 'banter' ? 1 : 0,
+                slot.turnRole,
+                slot.pipelineStage,
+                wave.isCrossTalk
               )
             )
-          ).filter((m): m is BotMessage => Boolean(m));
-          await runCoordinatedHops(initial, 0);
-          if (
-            freshGroup.autoSynthesize &&
-            initial.length >= 2 &&
-            !this.cancelledGroups.has(freshGroup.id)
-          ) {
-            await runOne(leadBot.id, 1, { groupRoleHint: 'synthesizer' });
-          }
-        }
-      } else if (policy === 'ordered_pipeline') {
-        const initial: BotMessage[] = [];
-        for (let i = 0; i < members.length; i += 1) {
-          const msg = await runOne(members[i].id, 0, {
-            groupRoleHint: 'pipeline_stage',
-            pipelineStage: { index: i + 1, total: members.length }
-          });
-          if (msg) initial.push(msg);
-        }
-        await runCoordinatedHops(initial, 0);
-      } else if (policy === 'parallel_broadcast') {
-        const initial = (
-          await Promise.all(
-            members.map((m) => runOne(m.id, 0, { groupRoleHint: 'parallel_member' }))
           )
         ).filter((m): m is BotMessage => Boolean(m));
-        await runCoordinatedHops(initial, 0);
-        if (
-          freshGroup.autoSynthesize &&
-          initial.length >= 2 &&
-          !this.cancelledGroups.has(freshGroup.id)
-        ) {
-          await runOne(leadBot.id, 1, { groupRoleHint: 'synthesizer' });
-        }
-      } else if (policy === 'coordinator') {
-        const leadReply = await runOne(leadBot.id, 0, { groupRoleHint: 'coordinator' });
-        if (leadReply) {
-          const specialistCount = await runCoordinatedHops([leadReply], 0);
-          if (
-            freshGroup.autoSynthesize &&
-            specialistCount > 0 &&
-            !this.cancelledGroups.has(freshGroup.id)
+
+        if (w === 0) {
+          wave0Replies.push(...waveResults);
+          if (policy === 'coordinator' && wave0Replies.length > 0) {
+            const specialistCount = await runCoordinatedHops(wave0Replies, 0);
+            if (
+              freshGroup.autoSynthesize &&
+              specialistCount > 0 &&
+              !this.cancelledGroups.has(freshGroup.id) &&
+              !roundState.cancelled
+            ) {
+              roundState.phase = 'synthesis';
+              roundState.listening = [];
+              this.emitGroupPresence(freshGroup.id);
+              await runOne(
+                leadBot.id,
+                Math.min(freshGroup.maxBotHops + 1, 6),
+                'synthesis'
+              );
+            }
+          } else if (
+            isParallelOpeningBurst &&
+            !extraOpts?.continueDiscussion &&
+            wave0Replies.length >= 2 &&
+            (freshGroup.banterMode ?? 'smart_pick') !== 'off'
           ) {
-            await runOne(leadBot.id, Math.min(freshGroup.maxBotHops + 1, 6), {
-              groupRoleHint: 'synthesizer'
+            const openingReplies = wave0Replies
+              .filter((m) => Boolean(m.senderBotId) && m.content.trim().length > 0)
+              .map((m) => {
+                const b = members.find((x) => x.id === m.senderBotId);
+                return {
+                  memberId: m.senderBotId!,
+                  senderName: b?.name ?? m.senderName ?? 'Bot',
+                  senderHandle: b?.handle ?? 'bot',
+                  content: m.content.trim()
+                };
+              });
+            const crossTalkWaves = planGroupCrossTalkWaves({
+              members: participants,
+              openingReplies,
+              userText: rawText,
+              banterMode: freshGroup.banterMode ?? 'smart_pick',
+              rotationCursor: freshGroup.rotationCursor ?? 0
             });
+            for (const ctWave of crossTalkWaves) {
+              mutableWaves.push({
+                slots: ctWave.map((s) => ({ memberId: s.memberId, turnRole: s.turnRole })),
+                isCrossTalk: true
+              });
+            }
           }
         }
-      } else {
-        // mention_or_default
-        const leadReply = await runOne(leadBot.id, 0);
-        if (leadReply) {
-          await runCoordinatedHops([leadReply], 0);
+
+        if (!wave.isCrossTalk && w + 1 < mutableWaves.length && waveResults.length > 0) {
+          const latest = waveResults
+            .filter((m) => Boolean(m.senderBotId) && m.content.trim().length > 0)
+            .map((m) => ({ memberId: m.senderBotId!, content: m.content }));
+          const reordered = reorderRemainingWavesByMentions(
+            mutableWaves.slice(w + 1).map((item) => item.slots),
+            latest,
+            participants
+          );
+          mutableWaves.splice(
+            w + 1,
+            mutableWaves.length - (w + 1),
+            ...reordered.map((slots) => ({ slots, isCrossTalk: false }))
+          );
         }
       }
+
+      if (
+        policy !== 'coordinator' &&
+        wave0Replies.length > 0 &&
+        !this.cancelledGroups.has(freshGroup.id) &&
+        !roundState.cancelled
+      ) {
+        await runCoordinatedHops(wave0Replies, 0);
+      }
+
+      if (
+        planned.shouldSynthesizeWithLeadId &&
+        replies.length >= 2 &&
+        !this.cancelledGroups.has(freshGroup.id) &&
+        !roundState.cancelled
+      ) {
+        roundState.phase = 'synthesis';
+        roundState.listening = [];
+        this.emitGroupPresence(freshGroup.id);
+        await runOne(planned.shouldSynthesizeWithLeadId, 1, 'synthesis');
+      }
     } finally {
-      this.cancelledGroups.delete(freshGroup.id);
+      if (this.activeGroupRounds.get(freshGroup.id)?.roundId === roundId) {
+        this.activeGroupRounds.delete(freshGroup.id);
+        this.cancelledGroups.delete(freshGroup.id);
+        this.emitGroupPresence(freshGroup.id);
+
+        // Auto-drain next queued user message if group was not forcefully cleared
+        const queue = this.groupMessageQueues.get(freshGroup.id);
+        if (!roundState.cancelled && queue && queue.length > 0) {
+          const nextItem = queue.shift()!;
+          if (queue.length === 0) {
+            this.groupMessageQueues.delete(freshGroup.id);
+          }
+          this.emitGroupPresence(freshGroup.id);
+          setTimeout(() => {
+            void this.sendGroupMessage(
+              freshGroup.id,
+              nextItem.content,
+              nextItem.source,
+              nextItem.defaultReplyBotId,
+              nextItem.repoPath,
+              {
+                replyToMessageId: nextItem.replyToMessageId,
+                replyQuote: nextItem.replyQuote,
+                busyBehavior: 'steer'
+              }
+            ).catch(() => {});
+          }, 50).unref?.();
+        }
+      }
     }
 
     return replies;
@@ -1383,13 +2049,20 @@ export class BotFleetService {
     repoPath?: string,
     replyToMessageId?: string | null,
     extra?: {
-      groupRoleHint?:
-        | 'coordinator'
-        | 'parallel_member'
-        | 'pipeline_stage'
-        | 'synthesizer'
-        | 'specialist';
+      turnRole?: GroupTurnRole;
+      roundId?: string;
       pipelineStage?: { index: number; total: number };
+      priorRoundReplies?: Array<{
+        senderName: string;
+        senderHandle: string;
+        content: string;
+        turnRole: GroupTurnRole;
+      }>;
+      primaryTargetNames?: string[];
+      replyQuote?: GroupReplyQuote | null;
+      continueDiscussion?: boolean;
+      isCrossTalk?: boolean;
+      reactionTargetMessageId?: string | null;
     },
     reuseMessageId?: string
   ): Promise<BotMessage | null> {
@@ -1404,7 +2077,7 @@ export class BotFleetService {
     const allMsgs = this.store.listBotMessages('group', group.id);
     const cursorId = group.readCursors[bot.id];
     let deltaMsgs = allMsgs;
-    if (cursorId && extra?.groupRoleHint !== 'synthesizer') {
+    if (cursorId && extra?.turnRole !== 'synthesis') {
       const idx = allMsgs.findIndex((m) => m.id === cursorId);
       if (idx >= 0) {
         deltaMsgs = allMsgs.slice(idx + 1);
@@ -1425,8 +2098,13 @@ export class BotFleetService {
       deltaMessages: deltaMsgs,
       hopDepth,
       repoPath: effectiveRepo,
-      groupRoleHint: extra?.groupRoleHint,
-      pipelineStage: extra?.pipelineStage
+      turnRole: extra?.turnRole ?? 'primary',
+      pipelineStage: extra?.pipelineStage,
+      priorRoundReplies: extra?.priorRoundReplies,
+      primaryTargetNames: extra?.primaryTargetNames,
+      replyQuote: extra?.replyQuote,
+      continueDiscussion: extra?.continueDiscussion,
+      isCrossTalk: extra?.isCrossTalk
     });
 
     const result = await this.enqueueBotTurn(bot.id, () =>
@@ -1439,6 +2117,9 @@ export class BotFleetService {
         repoPath: effectiveRepo,
         replyToMessageId: replyToMessageId ?? null,
         groupId: group.id,
+        turnRole: extra?.turnRole ?? null,
+        roundId: extra?.roundId ?? null,
+        reactionTargetMessageId: extra?.reactionTargetMessageId ?? null,
         reuseMessageId
       })
     );
@@ -1469,13 +2150,18 @@ export class BotFleetService {
       deltaMessages?: BotMessage[];
       hopDepth?: number;
       repoPath?: string;
-      groupRoleHint?:
-        | 'coordinator'
-        | 'parallel_member'
-        | 'pipeline_stage'
-        | 'synthesizer'
-        | 'specialist';
+      turnRole?: GroupTurnRole;
       pipelineStage?: { index: number; total: number };
+      priorRoundReplies?: Array<{
+        senderName: string;
+        senderHandle: string;
+        content: string;
+        turnRole: GroupTurnRole;
+      }>;
+      primaryTargetNames?: string[];
+      replyQuote?: GroupReplyQuote | null;
+      continueDiscussion?: boolean;
+      isCrossTalk?: boolean;
     }
   ): string {
     const files = readBotPromptContextFiles(bot.workspaceDir);
@@ -1521,12 +2207,48 @@ export class BotFleetService {
     ].filter(Boolean);
 
     if (ctx.channelKind === 'group' && ctx.group) {
-      const roster = (ctx.members ?? [])
-        .map(
-          (m) =>
-            `- @${m.handle} (${m.name}, 引擎=${m.agentId}${m.model ? `/${m.model}` : ''}${m.roleSummary ? `, 职责=${m.roleSummary}` : ''})`
-        )
-        .join('\n');
+      const members = ctx.members ?? [];
+      const participants: GroupParticipantSpec[] = members.map((m) => ({
+        id: m.id,
+        name: m.name,
+        handle: m.handle,
+        agentId: m.agentId,
+        model: m.model,
+        roleSummary: m.roleSummary,
+        enabled: m.enabled
+      }));
+
+      const groupMemoryRaw = readBotGroupMemory(this.dataDir, ctx.group.id, ctx.group.name);
+      const combinedSharedMemory = [ctx.group.systemPrompt, groupMemoryRaw]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join('\n\n');
+
+      const roleInstructions = buildGroupTurnRoleInstructions({
+        self: {
+          id: bot.id,
+          name: bot.name,
+          handle: bot.handle,
+          agentId: bot.agentId,
+          model: bot.model,
+          roleSummary: bot.roleSummary,
+          enabled: bot.enabled
+        },
+        roomName: ctx.group.name,
+        turnRole: ctx.turnRole ?? 'primary',
+        members: participants,
+        priorRoundReplies: ctx.priorRoundReplies,
+        primaryTargetNames: ctx.primaryTargetNames,
+        replyQuote: ctx.replyQuote
+          ? { senderName: ctx.replyQuote.senderName, excerpt: ctx.replyQuote.excerpt }
+          : null,
+        continueDiscussion: ctx.continueDiscussion,
+        isCrossTalk: ctx.isCrossTalk,
+        pipelineStage: ctx.pipelineStage,
+        sharedMemory: combinedSharedMemory,
+        pinnedDecisions: ctx.group.pinnedDecisions
+      });
+
       const transcript = (ctx.deltaMessages ?? [])
         .filter((m) => m.status !== 'failed' && m.content.trim().length > 0)
         .map((m) => {
@@ -1536,26 +2258,18 @@ export class BotFleetService {
         })
         .join('\n');
 
-      const roleDirective =
-        ctx.groupRoleHint === 'coordinator'
-          ? `- 你当前担任本群的**主协调官（Lead Coordinator）**。如果问题简单可自行直接解决；若任务跨领域或需要不同引擎/专长成员协同，请在回复中明确拆分目标并用 \`@handle\` 精准点名相关成员接力执行（可一次点名多位并行处理）。`
-          : ctx.groupRoleHint === 'synthesizer'
-            ? `- 你现在执行**群聊总结收口（Synthesis）**：综合各位成员刚刚给出的观点、检查结果或改动方案，给出清晰、无冗余的最终结论、分歧点与可执行下一步。不要再 @ 其他成员。`
-            : ctx.groupRoleHint === 'pipeline_stage' && ctx.pipelineStage
-              ? `- 当前为**顺序接力流水线**第 ${ctx.pipelineStage.index}/${ctx.pipelineStage.total} 棒：请在前序成员的输出基础上继续推进你负责的环节，给出增量结论或具体产物，勿重复前序已完成内容。`
-              : ctx.groupRoleHint === 'parallel_member'
-                ? `- 当前为**全员并行讨论**：请聚焦你自身的专长与视角给出有信息量的独立判断，避免客套与重复；如确需他人补充再用 \`@handle\`。`
-                : `- 如需另一位成员明确接力，可用 \`@handle\` 提及（当前连跳深度 ${ctx.hopDepth ?? 0}/${ctx.group.maxBotHops}）。如无需追问，请勿随意 @ 他人以免产生回环。`;
+      const latestUserMsg = [...(ctx.deltaMessages ?? [])]
+        .reverse()
+        .find((m) => m.senderKind === 'user');
 
       sections.push(
-        `[Group Room: ${ctx.group.name}]${ctx.group.description ? `\n${ctx.group.description}` : ''}`,
-        ctx.group.systemPrompt ? `[Group Mission & Standing Rules]\n${ctx.group.systemPrompt}` : '',
-        `[Group Members]\n${roster}`,
+        roleInstructions,
+        ctx.group.turnPolicy === 'coordinator' && ctx.turnRole === 'primary' && (ctx.hopDepth ?? 0) === 0
+          ? `- 当前群策略为主协调官模式：如果任务跨领域需要专长成员接力，可在回复中用 \`@handle\` 明确点名相关成员（连跳上限 ${ctx.group.maxBotHops}）。`
+          : '',
         `[Recent Group Messages]\n${transcript || '(empty)'}`,
-        `[Group Collaboration Rules]`,
-        `- 你是 ${bot.name} (@${bot.handle})。请以你自身的人格与职责回应群内最新消息，并充分利用可用工具/MCP 在工作目录中核实事实。`,
-        roleDirective,
-        `- 如果消息与你无关且无需发言，仅输出 <phasor-silent/>。`
+        `- 如果消息与你完全无关且确实无需发言，仅输出 <phasor-silent/>。`,
+        latestUserMsg ? `[User Message]\n${latestUserMsg.content}` : ''
       );
     } else {
       const recentDirect = this.store
@@ -1607,23 +2321,35 @@ export class BotFleetService {
     return true;
   }
 
-  cancelGroup(groupId: string): boolean {
+  cancelGroup(groupId: string, opts?: { keepQueue?: boolean }): boolean {
     this.cancelledGroups.add(groupId);
+    const activeRound = this.activeGroupRounds.get(groupId);
+    if (activeRound) {
+      activeRound.cancelled = true;
+      activeRound.speaking.clear();
+      activeRound.listening = [];
+      this.activeGroupRounds.delete(groupId);
+    }
+    if (!opts?.keepQueue) {
+      this.groupMessageQueues.delete(groupId);
+    }
+    let abortedAny = Boolean(activeRound);
     const set = this.groupControllers.get(groupId);
     if (!set || set.size === 0) {
-      // Also try aborting any busy member bots of this group
       const group = this.store.getBotGroup(groupId);
-      if (!group) return false;
-      let abortedAny = false;
-      for (const bid of group.memberBotIds) {
-        if (this.cancelBot(bid)) abortedAny = true;
+      if (group) {
+        for (const bid of group.memberBotIds) {
+          if (this.cancelBot(bid)) abortedAny = true;
+        }
       }
-      return abortedAny;
+    } else {
+      for (const ctrl of set) {
+        ctrl.abort();
+        abortedAny = true;
+      }
     }
-    for (const ctrl of set) {
-      ctrl.abort();
-    }
-    return true;
+    this.emitGroupPresence(groupId);
+    return abortedAny;
   }
 
   private async invokeBotTurn(
@@ -1637,6 +2363,9 @@ export class BotFleetService {
       repoPath?: string;
       replyToMessageId?: string | null;
       groupId?: string;
+      turnRole?: GroupTurnRole | null;
+      roundId?: string | null;
+      reactionTargetMessageId?: string | null;
       reuseMessageId?: string;
     }
   ): Promise<{ ok: boolean; message: BotMessage | null; error?: string }> {
@@ -1699,6 +2428,8 @@ export class BotFleetService {
             thinking: '',
             trace: [],
             replyToMessageId: opts.replyToMessageId ?? prev?.replyToMessageId ?? null,
+            turnRole: opts.turnRole ?? prev?.turnRole ?? null,
+            roundId: opts.roundId ?? prev?.roundId ?? null,
             actions: [],
             relatedTaskIds: [],
             createdAt: new Date().toISOString()
@@ -1722,7 +2453,9 @@ export class BotFleetService {
           status: 'streaming',
           engineId: bot.agentId,
           modelId: effectiveModel,
-          replyToMessageId: opts.replyToMessageId ?? null
+          replyToMessageId: opts.replyToMessageId ?? null,
+          turnRole: opts.turnRole ?? null,
+          roundId: opts.roundId ?? null
         });
 
     const workItem: BotWorkItem = {
@@ -2020,7 +2753,10 @@ export class BotFleetService {
         });
       } else {
         // Graceful fallback response when target CLI is unavailable or simulator
-        accumulated = `我是 **${bot.name}**（\`@${bot.handle}\`，当前引擎 \`${bot.agentId}\`${engine?.available ? '' : ' 未就绪，已切换离线模式'}）。\n\n已收到消息并完成上下文记录。你可以在 Bot 设置中为我绑定可用的本地 CLI 引擎以获得完整推理与工具执行能力。`;
+        accumulated =
+          opts.turnRole === 'banter'
+            ? `同意楼上的核心思路，从 \`${bot.agentId}\` 视角补充一点：落地时也留意下边界异常与类型收敛。<phasor-react emoji="👍"/>`
+            : `我是 **${bot.name}**（\`@${bot.handle}\`，当前引擎 \`${bot.agentId}\`${engine?.available ? '' : ' 未就绪，已切换离线模式'}）。\n\n已收到消息并完成上下文记录。你可以在 Bot 设置中为我绑定可用的本地 CLI 引擎以获得完整推理与工具执行能力。`;
         this.broadcast({
           event: 'bot.delta',
           payload: {
@@ -2133,7 +2869,17 @@ export class BotFleetService {
     const finalizedTrace = trace.map((s) =>
       s.status === 'running' ? { ...s, status: 'done' as const } : s
     );
-    const { cleanText, actions } = this.parseAndAttachActions(accumulated);
+    const { cleanText: actionStripped, actions } = this.parseAndAttachActions(accumulated);
+    const { cleanText, emojis } = extractReactionDirectives(actionStripped);
+    if (emojis.length > 0 && opts.reactionTargetMessageId) {
+      for (const emoji of emojis) {
+        this.addAutoBotMessageReaction(opts.reactionTargetMessageId, {
+          emoji,
+          actorId: bot.id,
+          actorName: bot.name
+        });
+      }
+    }
     const finalMsg: BotMessage = {
       ...placeholder,
       content: cleanText || '（无文本输出）',

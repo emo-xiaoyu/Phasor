@@ -7,6 +7,8 @@ import {
   CreateBotJobInputSchema,
   CreateBotProfileInputSchema,
   ResolveBotInboxItemInputSchema,
+  SpawnBotGroupWorktreeInputSchema,
+  ToggleBotMessageReactionInputSchema,
   UpdateBotGroupInputSchema,
   UpdateBotProfileInputSchema,
   UpsertBotMemoryInputSchema,
@@ -248,6 +250,113 @@ export function registerBotRoutes(app: Hono, runtime: PhasorRuntime): void {
     const ok = runtime.deleteBotGroup(c.req.param('id'));
     if (!ok) return c.json({ error: 'Bot group not found' }, 404);
     return c.json({ ok: true });
+  });
+
+  app.get('/api/bot/groups/:id/presence', (c) => {
+    return c.json(runtime.getBotGroupPresence(c.req.param('id')));
+  });
+
+  app.delete('/api/bot/groups/:id/queue/:queueId', (c) => {
+    const ok = runtime.removeQueuedBotGroupMessage(c.req.param('id'), c.req.param('queueId'));
+    if (!ok) return c.json({ error: 'Queued message not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/bot/groups/:id/continue', async (c) => {
+    let prompt: string | undefined;
+    try {
+      const body = (await c.req.json()) as { prompt?: unknown };
+      if (typeof body?.prompt === 'string' && body.prompt.trim()) {
+        prompt = body.prompt.trim();
+      }
+    } catch {
+      // Optional JSON body
+    }
+    try {
+      const msgs = await runtime.continueBotGroupDiscussion(c.req.param('id'), prompt);
+      return c.json(msgs, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.get('/api/bot/groups/:id/memory', (c) => {
+    try {
+      return c.json(runtime.readBotGroupMemory(c.req.param('id')));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.put('/api/bot/groups/:id/memory', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { content?: unknown };
+    if (typeof body.content !== 'string') {
+      return c.json({ error: 'Missing content string' }, 400);
+    }
+    try {
+      return c.json(runtime.writeBotGroupMemory(c.req.param('id'), body.content));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.post('/api/bot/groups/:id/pins', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      content?: unknown;
+      sourceMessageId?: unknown;
+      authorName?: unknown;
+    };
+    const content = typeof body.content === 'string' ? body.content.trim() : '';
+    if (!content) {
+      return c.json({ error: 'Missing content' }, 400);
+    }
+    const updated = runtime.pinBotGroupDecision(c.req.param('id'), {
+      content,
+      sourceMessageId: typeof body.sourceMessageId === 'string' ? body.sourceMessageId : null,
+      authorName: typeof body.authorName === 'string' ? body.authorName : null
+    });
+    if (!updated) return c.json({ error: 'Bot group not found' }, 404);
+    return c.json(updated, 201);
+  });
+
+  app.delete('/api/bot/groups/:id/pins/:pinId', (c) => {
+    const updated = runtime.unpinBotGroupDecision(c.req.param('id'), c.req.param('pinId'));
+    if (!updated) return c.json({ error: 'Bot group not found' }, 404);
+    return c.json(updated);
+  });
+
+  app.post('/api/bot/groups/:id/spawn-worktree', async (c) => {
+    let body: unknown = {};
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const parsed = SpawnBotGroupWorktreeInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    try {
+      return c.json(runtime.spawnBotGroupWorktreeTask(c.req.param('id'), parsed.data), 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/bot/messages/:id/react', async (c) => {
+    let body: unknown = {};
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const parsed = ToggleBotMessageReactionInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.flatten() }, 400);
+    }
+    const updated = runtime.toggleBotMessageReaction(c.req.param('id'), parsed.data);
+    if (!updated) return c.json({ error: 'Bot message not found' }, 404);
+    return c.json(updated);
   });
 
   app.get('/api/attachments/:filename', (c) => {
