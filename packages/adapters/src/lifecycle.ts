@@ -2665,6 +2665,27 @@ export interface AgentLoginController {
   cancel: () => void;
 }
 
+/**
+ * Returns true when the CLI binary launches the OS default browser directly
+ * (ignoring the BROWSER environment variable) during interactive browser OAuth.
+ * For these CLIs, Phasor still captures authUrl for manual "Reopen / Copy" UI
+ * controls, while suppressing a duplicate automatic browser open.
+ */
+export function cliSelfOpensBrowser(
+  agentId: AgentId,
+  loginMode: AgentLoginMode,
+  oauthMethod?: string | null
+): boolean {
+  if (loginMode === 'device_auth') return false;
+  if (oauthMethod && /headless|device/i.test(oauthMethod)) return false;
+  return (
+    agentId === 'pi' ||
+    agentId === 'omp' ||
+    agentId === 'opencode' ||
+    agentId === 'antigravity'
+  );
+}
+
 export function startAgentLoginFlow(params: {
   agentId: AgentId;
   dataDir: string;
@@ -2676,6 +2697,7 @@ export function startAgentLoginFlow(params: {
   onUpdate: (patch: {
     status?: 'starting' | 'waiting_browser' | 'waiting_code' | 'completed' | 'failed' | 'cancelled';
     authUrl?: string | null;
+    browserOpenedByCli?: boolean;
     deviceCode?: string | null;
     needsCodeInput?: boolean;
     logLine?: string;
@@ -2847,6 +2869,7 @@ export function startAgentLoginFlow(params: {
           onUpdate({
             status: 'waiting_browser',
             authUrl,
+            browserOpenedByCli: false,
             logLine: '请在浏览器中完成 CodeBuddy 扫码或账号登录...'
           });
 
@@ -2986,6 +3009,7 @@ export function startAgentLoginFlow(params: {
           onUpdate({
             status: 'waiting_browser',
             authUrl,
+            browserOpenedByCli: false,
             logLine: '请在浏览器中完成 WorkBuddy 扫码或账号登录...'
           });
 
@@ -3456,7 +3480,8 @@ export function startAgentLoginFlow(params: {
               detectedUrl = oauthUrl;
               onUpdate({
                 status: sawCodePrompt ? 'waiting_code' : 'waiting_browser',
-                authUrl: oauthUrl
+                authUrl: oauthUrl,
+                browserOpenedByCli: cliSelfOpensBrowser(agentId, loginMode, oauthMethod)
               });
             }
           }
@@ -3492,13 +3517,16 @@ export function startAgentLoginFlow(params: {
         onUpdate({ logLine: trimmed });
       }
 
+      const fromBrowserShim = trimmed.includes('[PHASOR_AUTH_URL]');
       const urls = extractUrls(trimmed);
       const oauthUrl = pickAuthLoginUrl(urls);
       if (oauthUrl && !detectedUrl) {
         detectedUrl = oauthUrl;
         onUpdate({
           status: sawCodePrompt ? 'waiting_code' : 'waiting_browser',
-          authUrl: oauthUrl
+          authUrl: oauthUrl,
+          browserOpenedByCli:
+            !fromBrowserShim && cliSelfOpensBrowser(agentId, loginMode, oauthMethod)
         });
       }
 

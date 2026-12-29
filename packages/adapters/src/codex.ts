@@ -1,5 +1,9 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { ApprovalOption } from '@phasor/protocol';
 import { normalizeAcpToolKind } from './acp-registry.js';
+import { saveBase64GeneratedImage } from './media-helper.js';
 import { getCachedDefaultModel } from './discovery.js';
 import { isRateLimitText, resolveCommand, spawnLineStream } from './process-helper.js';
 import { normalizeOpenAiBaseUrl, serializeToolPayloadSafely } from './provider-helper.js';
@@ -22,6 +26,125 @@ const CODEX_CONFLICTING_HOST_ENV_KEYS = [
   'ANTHROPIC_AUTH_TOKEN',
   'GEMINI_API_KEY'
 ];
+
+export function stripInternalCitationMarkers(text: string): string {
+  return text
+    .replace(/\uE200[\s\S]*?\uE201/g, '')
+    .replace(/\uE200cite[^\r\n]*/gi, '')
+    .replace(/[\uE200-\uE20F]/g, '')
+    .replace(/(?:^|\n)\s*::(?:browser|computer|cua)-[a-z0-9_-]+\{[^\r\n]*\}\s*(?=\n|$)/gi, '\n')
+    .replace(/::(?:browser|computer|cua)-[a-z0-9_-]+\{[^\r\n]*\}/gi, '');
+}
+
+function createCitationStreamFilter(): { push: (chunk: string) => string; flush: () => string } {
+  let inCitation = false;
+  let pending = '';
+  return {
+    push(chunk: string): string {
+      let out = '';
+      for (let i = 0; i < chunk.length; i += 1) {
+        const ch = chunk[i];
+        const code = ch.charCodeAt(0);
+        if (code === 0xe200) {
+          inCitation = true;
+          pending = '';
+          continue;
+        }
+        if (inCitation) {
+          if (code === 0xe201) {
+            inCitation = false;
+            pending = '';
+          } else {
+            pending += ch;
+            // Safety cap: if an unterminated citation marker runs past 160 chars or a newline, bail out
+            if (ch === '\n' || pending.length > 160) {
+              inCitation = false;
+              pending = '';
+            }
+          }
+          continue;
+        }
+        if (code >= 0xe200 && code <= 0xe20f) {
+          continue;
+        }
+        out += ch;
+      }
+      return out;
+    },
+    flush(): string {
+      inCitation = false;
+      pending = '';
+      return '';
+    }
+  };
+}
+
+function isCodexImageGenItem(item: Record<string, unknown> | undefined): boolean {
+  if (!item) return false;
+  const itemType = String(item.type ?? '').toLowerCase();
+  const itemKind = String(item.kind ?? '').toLowerCase();
+  return (
+    itemType === 'imagegeneration' ||
+    itemType === 'image_generation' ||
+    itemType === 'image_generation_call' ||
+    itemKind === 'image_gen.generation' ||
+    itemKind.includes('image_gen')
+  );
+}
+
+export function saveCodexGeneratedImageFromItem(
+  item: Record<string, unknown>,
+  dataDir?: string
+): { filePath: string; caption: string } | null {
+  const revisedPrompt =
+    typeof item.revisedPrompt === 'string'
+      ? item.revisedPrompt
+      : typeof item.revised_prompt === 'string'
+        ? item.revised_prompt
+        : typeof item.prompt === 'string'
+          ? item.prompt
+          : '';
+  const caption =
+    revisedPrompt
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/[[\]()]/g, '')
+      .trim()
+      .slice(0, 48) || 'Codex Generated Image';
+
+  const candidates = [
+    item.result,
+    item.imageBase64,
+    item.image_base64,
+    item.b64_json,
+    item.data,
+    item.imageUrl,
+    item.image_url
+  ];
+  for (const cand of candidates) {
+    if (typeof cand === 'string' && cand.trim().length >= 64) {
+      const saved = saveBase64GeneratedImage({
+        base64: cand,
+        prefix: 'codex',
+        idHint: item.id ? String(item.id) : undefined,
+        caption,
+        dataDir
+      });
+      if (saved) return saved;
+    }
+  }
+
+  // Fallback: newer Codex app-server ImageGenerationItem may supply `savedPath` directly on disk
+  const savedPath =
+    typeof item.savedPath === 'string'
+      ? item.savedPath.trim()
+      : typeof item.saved_path === 'string'
+        ? item.saved_path.trim()
+        : '';
+  if (savedPath && fs.existsSync(savedPath)) {
+    return { filePath: savedPath.replace(/\\/g, '/'), caption };
+  }
+  return null;
+}
 
 export function extractCodexUsageReport(rawUsage: unknown): AdapterUsageReport | null {
   if (!rawUsage || typeof rawUsage !== 'object') return null;
@@ -235,7 +358,10 @@ async function runCodexAppServer(
     rejectTurnRaw(err);
   };
 
+  const citationFilter = createCitationStreamFilter();
+
   const flushStreams = () => {
+    citationFilter.flush();
     if (streamedThought && ctx.emitDelta) {
       ctx.emitDelta({ channel: 'thought', title: 'Codex Reasoning', delta: '', done: true });
       streamedThought = false;
@@ -261,7 +387,8 @@ async function runCodexAppServer(
       label: 'Codex app-server',
       onNotification(method, params) {
         if (method === 'item/agentMessage/delta') {
-          const delta = typeof params.delta === 'string' ? params.delta : '';
+          const rawDelta = typeof params.delta === 'string' ? params.delta : '';
+          const delta = rawDelta ? citationFilter.push(rawDelta) : '';
           if (delta && ctx.emitDelta) {
             streamedMessage = true;
             ctx.emitDelta({ channel: 'message', title: 'Codex Response', delta });
@@ -359,6 +486,26 @@ async function runCodexAppServer(
             });
             return;
           }
+          if (isCodexImageGenItem(item)) {
+            flushStreams();
+            const toolCallId = item?.id ? String(item.id) : undefined;
+            ctx.emit({
+              type: 'tool_call',
+              title: 'Codex Image Generation',
+              content: JSON.stringify(
+                { prompt: item?.prompt ?? item?.revisedPrompt ?? 'Generating image...' },
+                null,
+                2
+              ),
+              meta: {
+                ...(toolCallId ? { toolCallId } : {}),
+                toolName: 'image_generation',
+                acpKind: 'other',
+                mediaGenerating: 'image'
+              }
+            });
+            return;
+          }
           if (
             itemType === 'commandExecution' ||
             itemType === 'mcpToolCall' ||
@@ -414,8 +561,40 @@ async function runCodexAppServer(
                 done: true
               });
               streamedMessage = false;
-            } else if (typeof item?.text === 'string' && item.text.trim()) {
-              ctx.emit({ type: 'message', title: 'Codex Response', content: item.text });
+            } else if (typeof item?.text === 'string') {
+              const cleaned = stripInternalCitationMarkers(item.text).trim();
+              if (cleaned) {
+                ctx.emit({ type: 'message', title: 'Codex Response', content: cleaned });
+              }
+            }
+          } else if (isCodexImageGenItem(item) && item) {
+            flushStreams();
+            const toolCallId = item.id ? String(item.id) : undefined;
+            const saved = saveCodexGeneratedImageFromItem(item);
+            ctx.emit({
+              type: 'tool_result',
+              title: 'Codex Image Generation',
+              content: JSON.stringify(
+                {
+                  status: item.status ?? 'completed',
+                  ...(saved ? { filePath: saved.filePath, caption: saved.caption } : {})
+                },
+                null,
+                2
+              ),
+              ...(saved ? { filePath: saved.filePath } : {}),
+              meta: {
+                ...(toolCallId ? { toolCallId } : {}),
+                toolName: 'image_generation',
+                acpKind: 'other'
+              }
+            });
+            if (saved) {
+              ctx.emit({
+                type: 'message',
+                title: 'Codex Response',
+                content: `![${saved.caption}](${saved.filePath})`
+              });
             }
           } else if (itemType === 'reasoning') {
             if (streamedThought) {
@@ -853,7 +1032,19 @@ async function runCodexExecFallback(
           if (type === 'item.completed' && item) {
             const itemType = String(item.type ?? '');
             if (itemType === 'agent_message' && typeof item.text === 'string') {
-              ctx.emit({ type: 'message', title: 'Codex Response', content: item.text });
+              const cleaned = stripInternalCitationMarkers(item.text).trim();
+              if (cleaned) {
+                ctx.emit({ type: 'message', title: 'Codex Response', content: cleaned });
+              }
+            } else if (isCodexImageGenItem(item)) {
+              const saved = saveCodexGeneratedImageFromItem(item);
+              if (saved) {
+                ctx.emit({
+                  type: 'message',
+                  title: 'Codex Response',
+                  content: `![${saved.caption}](${saved.filePath})`
+                });
+              }
             } else if (itemType === 'reasoning' && typeof item.text === 'string') {
               ctx.emit({ type: 'thought', title: 'Codex Reasoning', content: item.text });
             } else if (

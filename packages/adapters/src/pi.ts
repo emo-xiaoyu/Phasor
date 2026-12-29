@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { normalizeAcpToolKind } from './acp-registry.js';
+import { extractImagesFromContentBlocks } from './media-helper.js';
 import { isRateLimitText, spawnLineStream } from './process-helper.js';
 import {
   inferProviderModelSpec,
@@ -1321,6 +1322,17 @@ export const piAdapter: AgentAdapter = {
                 : textFromBlocks || (msg ? '' : JSON.stringify(obj, null, 2));
             if (text && !hadStreamed) {
               ctx.emit({ type: 'message', title: 'Pi Response', content: text });
+            }
+            const piImgs = extractImagesFromContentBlocks(msg?.content, {
+              prefix: 'pi',
+              captionFallback: 'Pi Generated Image'
+            });
+            for (const img of piImgs) {
+              ctx.emit({
+                type: 'message',
+                title: 'Pi Response',
+                content: `![${img.caption}](${img.filePath})`
+              });
             }
           } else if (type === 'tool_execution_start') {
             fatalPiError = null;

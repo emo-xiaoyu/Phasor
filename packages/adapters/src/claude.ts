@@ -7,6 +7,10 @@ import readline from 'node:readline';
 import type { ApprovalOption } from '@phasor/protocol';
 import { normalizeAcpToolKind } from './acp-registry.js';
 import {
+  extractImagesFromContentBlocks,
+  isImageGenerationToolName
+} from './media-helper.js';
+import {
   buildSubprocessEnv,
   isRateLimitText,
   killChildProcessTree,
@@ -691,6 +695,20 @@ export const claudeAdapter: AgentAdapter = {
                   ...(parentToolUseId ? { meta: { parentToolUseId } } : {})
                 });
               }
+            } else if (block.type === 'image') {
+              const imgs = extractImagesFromContentBlocks(block, {
+                prefix: 'claude',
+                captionFallback: 'Claude Generated Image'
+              });
+              for (const img of imgs) {
+                if (!parentToolUseId) emittedAssistantMessage = true;
+                ctx.emit({
+                  type: 'message',
+                  title: 'Claude Response',
+                  content: `![${img.caption}](${img.filePath})`,
+                  ...(parentToolUseId ? { meta: { parentToolUseId } } : {})
+                });
+              }
             } else if (block.type === 'tool_use') {
               if (!parentToolUseId) flushStreams();
               const toolName = block.name ?? 'unknown';
@@ -760,6 +778,21 @@ export const claudeAdapter: AgentAdapter = {
                   hasError: Boolean(block.is_error)
                 }
               });
+              if (!block.is_error && isImageGenerationToolName(toolName)) {
+                const imgs = extractImagesFromContentBlocks(block.content, {
+                  prefix: 'claude',
+                  captionFallback: 'Claude Generated Image'
+                });
+                for (const img of imgs) {
+                  if (!parentToolUseId) emittedAssistantMessage = true;
+                  ctx.emit({
+                    type: 'message',
+                    title: 'Claude Response',
+                    content: `![${img.caption}](${img.filePath})`,
+                    ...(parentToolUseId ? { meta: { parentToolUseId } } : {})
+                  });
+                }
+              }
             }
           }
           return;
