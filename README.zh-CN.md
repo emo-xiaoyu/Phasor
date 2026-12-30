@@ -4,8 +4,8 @@
 
 # Phasor
 
-**本地优先的跨平台多 Agent 编排工作台 & 桌面浮窗 Agent Hub**  
-*Local-First Multi-Agent Orchestration Workbench & Desktop Floating Agent Hub*
+**本地优先的多 Agent 自主群聊、跨平台编排工作台 & 桌面浮窗 Agent Hub**  
+*Local-First Multi-Agent Group Chat, Orchestration Workbench & Desktop Floating Agent Hub*
 
 <p>
   <a href="./README.md"><strong>English</strong></a> · <strong>简体中文</strong>
@@ -13,6 +13,7 @@
 
 <p>
   <a href="https://github.com/emo-xiaoyu/Phasor/releases"><img src="https://img.shields.io/github/v/release/emo-xiaoyu/Phasor?include_prereleases&style=flat-square&color=10B981&label=Release" alt="GitHub Release" /></a>
+  <a href="#-原生多-agent-自主群聊"><img src="https://img.shields.io/badge/Agent_%E7%BE%A4%E8%81%8A-%E8%87%AA%E4%B8%BB%E5%A4%9A%E8%BD%AE_%C2%B7_%E7%8B%AC%E5%8D%A0%E8%AE%A4%E9%A2%86-D97706?style=flat-square" alt="原生多 Agent 自主群聊" /></a>
   <a href="#-桌面浮窗-agent-hub灵动-mini-hud"><img src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E6%B5%AE%E7%AA%97_Agent_Hub-8_%E5%BD%A2%E6%80%81_%C2%B7_13_%E5%BD%A2%E8%B1%A1-F59E0B?style=flat-square" alt="桌面浮窗 Agent Hub" /></a>
   <a href="https://appimage.github.io/Phasor/"><img src="https://img.shields.io/badge/AppImageHub-已收录-2C974B?style=flat-square&logo=linux&logoColor=white" alt="AppImageHub 已收录" /></a>
   <a href="https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json"><img src="https://img.shields.io/badge/iOS-AltStore_源-007AFF?style=flat-square&logo=apple&logoColor=white" alt="iOS AltStore Source" /></a>
@@ -26,6 +27,7 @@
 </p>
 
 <p>
+  <a href="#-原生多-agent-自主群聊"><strong>💬 Agent 群聊</strong></a> ·
   <a href="#-桌面浮窗-agent-hub灵动-mini-hud"><strong>🫧 桌面浮窗 Agent Hub</strong></a> ·
   <a href="#-实机操作演示">实机演示</a> ·
   <a href="#-多平台安装包下载">全端下载与手机 App</a> ·
@@ -38,12 +40,34 @@
 
 <br />
 
-<img src="./docs/assets/phasor-hero-desktop-mobile.png" alt="Phasor — 桌面端与手机端协同多 Agent 编排工作台" width="100%" />
+<img src="./docs/assets/phasor-hero-desktop-mobile.png" alt="Phasor v5.0 — 原生多 Agent 自主群聊、跨平台编排工作台与手机端协同" width="100%" />
 
 </div>
 
 > [!TIP]
-> **✨ 重磅亮点 · 桌面浮窗 Agent Hub（灵动 Mini HUD）** — 主打 **任务栏桌宠**（无外框灵动伙伴停驻任务栏上方）与 **边缘胶囊**（极窄侧边胶囊 + 环形额度 + 原地审批），让 **13 位 AI 编程智能体**常驻你的桌面边缘。无需切回主窗口，直接拖拽文本/文件投喂派单、原地审批与追问，并支持 8 种贴边形态自由切换！**[立即查看桌面浮窗 Agent Hub ↓](#-桌面浮窗-agent-hub灵动-mini-hud)**
+> **✨ v5.0 重磅旗舰 · 原生多 Agent 自主群聊（`Agent 群聊`）** — 把 **Antigravity、Claude Code、Codex CLI、WorkBuddy、Qwen Code、Gemini、OMP** 等多位引擎拉进同一个群组！发一条消息全员并发开场并展开**自主多轮 `<phasor-floor/>` 交锋**，开放任务由首个具备能力的引擎**自动独占认领 + 浏览器/桌面同轮资源锁防冲突**，支持 **12 款瓷釉 3D 动效表情**与群内直出 HTML / SVG / 图片预览！**[立即查看 Agent 群聊 ↓](#-原生多-agent-自主群聊)**
+
+---
+
+## 💬 原生多 Agent 自主群聊
+
+> 让多位不同底层模型的 AI 引擎在同一个群聊里像真实研发团队一样读懂彼此发言、展开多轮方案辩论、智能独占认领任务并在群内直接渲染可交互交付物（顶部导航 → **Agent 群聊** 一键开启）。
+
+<div align="center">
+  <img src="./docs/assets/screenshot-agent-group-chat-showcase-zh.png" alt="Phasor 原生多 Agent 自主群聊 — 多轮发言权引擎、一键点选建群、3D 瓷釉表情与同轮资源锁" width="100%" />
+</div>
+
+- **🗣️ 同时并发开场 + 自主多轮发言权引擎（`<phasor-floor/>`）**：不 `@` 任何人时全员并发响应，随后按「**精炼 / 自然 / 深度**」三档讨论深度自主流转接话、互相补刀并自然收敛；`@` 指定成员时由主讲人先答，其余成员自动自然闲聊插话。
+- **🎯 能力感知独占自动认领 & MCP 同轮资源锁**：派发开放任务或浏览器/桌面操作时，由首个匹配能力的 Agent 自动独占认领并静默取消同轮竞态、触发围观同伴接话；为 `phasor_browser_*` / `phasor_computer_*` 工具加装同轮独占资源锁，外域授权自动展开右侧浏览器预览面板。
+- **⚡ 点选图标建群（实时额度准入）& 瓷釉 3D 动效表情**：建群弹窗实时校验登录状态与剩余额度，确保不可用或额度耗尽引擎不入群；配备 **12 款 60fps GPU 合成瓷釉 3D 动效表情**、多成员复合群头像、无白底内联 `@Agent` 品牌图标、首条消息自动智能命名、精简单行群聊输入框以及全面重构的 **Bot 群聊**（共享 `GROUP_MEMORY.md` 与隔离 Worktree 派发）。
+
+<details>
+<summary><strong>展开查看 Phasor v5.0 原生 Agent 群聊工作台实机截图（含内联交互预览与遥测仪表 HUD）</strong></summary>
+<br />
+<div align="center">
+  <img src="./docs/assets/screenshot-agent-group-chat.png" alt="Phasor v5.0 原生 Agent 群聊工作台实机界面" width="100%" />
+</div>
+</details>
 
 ---
 
@@ -123,9 +147,9 @@
 
 ## ✨ 核心特色与实机截图
 
-### 1. 多 Agent 编排 2.0、AI 方案擂台（Agent Arena）& 一键 PR / CI 自动修复闭环
+### 1. 多 Agent 编排 2.0、子智能体分段任务舱 & AI 方案擂台（Agent Arena）
 
-- **四种编排原语全面贯通**：支持 **并行（`parallel`）**、**串行流水线（`pipeline`）**、**先并后串阶段汇聚菱形 DAG（`dag`）** 以及 **有限轮次迭代审查 / 交叉辩论闭环（`loop`）**；支持手动 `@claude @codex @omp` 与主控智能体调用 `phasor_delegate_agents` 自主调度。
+- **四种编排原语 & 子智能体分段任务舱**：支持 **并行（`parallel`）**、**串行流水线（`pipeline`）**、**先并后串阶段汇聚菱形 DAG（`dag`）** 以及 **有限轮次迭代审查 / 交叉辩论闭环（`loop`）**；支持手动 `@claude @codex @omp` 与主控智能体调用 `phasor_delegate_agents` 自主调度，并配备全新**分段式子智能体任务舱**实时观测内部执行步数。
 - **AI 方案擂台（Agent Arena）**：将同一需求一键并行派发给 2～3 个不同引擎在各自隔离 Git Worktree 中独立实现并自动跑单测，在专属对比面板中并排审阅 Diff、单测通过徽标、耗时与 Token 成本，一键「采纳胜出方案」合并进主分支并自动清理其余 Worktree。
 - **协作子主题隔离 & 一键 PR + CI 失败自动修复**：支持派生隔离 Git Worktree（`phasor/sub-*` 分支），工作台内一键起草创建 GitHub / GitLab PR、实时追踪 CI Checks 状态，并在 CI 失败时自动拉取报错日志交由当前 Agent 修复并重新推送。
 
@@ -147,9 +171,9 @@
 
 ---
 
-### 3. 全引擎聊天内联预览、浏览器实时操控 HUD & 无损回退
+### 3. 全引擎聊天内联预览、扩散潜空间解码动效 & 浏览器实时操控 HUD
 
-- **对话流原生渲染富交互内容**：无论底层使用 **Antigravity、Claude Code、Codex CLI、Qwen Code、Grok、WorkBuddy、CodeBuddy、OMP、OpenCode、Pi、DeepSeek Harness** 还是自定义 ACP Agent，均可在聊天流中**直接运行可交互的 `html-preview` / `html` / `jsx` / `mermaid` / `svg` / Three.js 3D 卡片**，以及 **Excel / Word / PowerPoint / PDF** 文档卡片与本地音视频。
+- **对话流原生渲染富交互内容**：无论底层使用 **Antigravity、Claude Code、Codex CLI、Qwen Code、Grok、WorkBuddy、CodeBuddy、OMP、OpenCode、Pi、DeepSeek Harness** 还是自定义 ACP Agent，均可在聊天流中**直接运行可交互的 `html-preview` / `html` / `jsx` / `mermaid` / `svg` / Three.js 3D 卡片**，以及 **Excel / Word / PowerPoint / PDF** 文档卡片与生成图片，并统一接入**扩散潜空间矩阵解码加载动效**与斜向快门显现过渡。
 - **内置浏览器子代理、实时 HUD 与时间轴录制回放**：配备原生 CDP 浏览器操控 HUD、Set-of-Mark（SoM）编号截图、Origin Guard 跨站护栏与步骤时间轴抽屉，并支持把跑通的操作时间轴一键保存为可复用回归 Recipe（`phasor_browser_recipes`）。
 - **长对话高效操控**：全局 **`Ctrl+K` 命令面板与跨会话全文搜索**、左侧悬浮**对话楼层导航**、**一键撤回至输入框无损回退**，以及零文本重排推拉的右侧五合一工作台（`文件 / Git / 过程树 / 浏览器 / 终端`，搭载 120fps `rAF` 跟手分割线）。
 
@@ -180,9 +204,9 @@
 
 ---
 
-### 6. 宣瓷暖雾视觉、宣瓷丝滑交互体系、官方主题包 & 本地插件工坊
+### 6. 宣瓷暖雾视觉、瓷釉遥测仪表 HUD、官方主题包 & 本地插件工坊
 
-- **宣瓷暖雾（Warm Alabaster）与宣瓷丝滑交互体系（Porcelain Silk Motion）**：全站统一 `#F6F4EF` 宣瓷暖雾质感底色，搭配 `150ms～260ms` 高阻尼零晃动物理弹簧、零重排空间滑轨、共享 `layoutId` 跟手滑动胶囊、丝滑折叠手风琴以及全站弹窗/抽屉/右键菜单完整进退场生命线。
+- **宣瓷暖雾（Warm Alabaster）、宣瓷丝滑交互体系 & 遥测仪表 HUD**：全站统一 `#F6F4EF` 宣瓷暖雾质感底色，搭配 `150ms～260ms` 高阻尼零晃动物理弹簧、顶栏温润**瓷釉遥测仪表悬浮 HUD**（3×3 光学 LED 矩阵、`RUN`/`GATE` 铭牌与实时运行计时）、零重排空间滑轨与全站弹窗/抽屉/右键菜单完整进退场生命线。
 - **零代码精品主题包 & 本地插件市场**：内置 `宣瓷暖雾`、`精密工坊（Studio Porcelain）`、`极简曜瓷`、`液态玻璃` 等零代码主题包与 8 款活态巡航派发图标；支持在隔离 Worker 插件宿主中零 PR 本地创建或安装插件（内置 `arch-radar`、`dep-audit`、`pr-guard`、`api-studio` 四大工程插件）。
 
 <div align="center">
@@ -191,7 +215,7 @@
 
 ---
 
-### 7. 13+ 引擎统一管控、多账号隔离池 & 用量费用统计仪表盘
+### 7. 14+ 引擎统一管控、多账号隔离池 & 用量费用统计仪表盘
 
 - **外部智能体与引擎中心**：一键检测/安装/升级全部主流 CLI，支持官方 OAuth / API Key / 第三方服务商（OpenAI / Anthropic / Responses 三协议内存分发，不改原生配置），实时监测 5h / 周双周期额度并在限流时自动交棒。
 - **统计与使用情况仪表盘**：本地统计各智能体与模型的调用次数、成功率、Token 消耗、近 12 周活跃热力图以及 **CNY / USD 估算费用**，支持 CSV / JSON 导出。
