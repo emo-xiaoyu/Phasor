@@ -1018,4 +1018,194 @@ describe('Agent Group Chat & Refactored Bot Group Chat', () => {
       fleet.dispose();
     }
   });
+
+  it('P1 Shared Room State Board & Artifact/Tool/Preview Compression (Agent Group Chat): injects shared board, worker reports, tool/artifact trails, attachment refs, and preview-compressed prose', async () => {
+    const dataDir = createTempDir();
+    const repoDir = createTempDir();
+    const runtime = new PhasorRuntime(dataDir);
+
+    try {
+      const groupTask = runtime.createTask({
+        title: 'P1 共享状态板与上下文精修群',
+        description: '',
+        repoPath: repoDir,
+        useWorktree: false,
+        kind: 'session',
+        activeAgentId: 'simulator',
+        activeProfileId: null,
+        activeModel: 'sim-standard',
+        executionMode: 'full-auto',
+        reasoningEffort: 'medium',
+        previewUrl: null,
+        groupConfig: {
+          enabled: true,
+          roundMode: 'parallel_burst',
+          banterMode: 'off',
+          depthMode: 'concise',
+          systemPrompt: '',
+          rotationCursor: 0,
+          readCursors: {},
+          members: [
+            {
+              id: 'm-a',
+              agentId: 'simulator',
+              profileId: null,
+              model: 'sim-standard',
+              reasoningEffort: 'medium',
+              name: 'Alpha',
+              handle: 'alpha',
+              roleSummary: '架构',
+              enabled: true
+            },
+            {
+              id: 'm-b',
+              agentId: 'simulator',
+              profileId: null,
+              model: 'sim-standard',
+              reasoningEffort: 'medium',
+              name: 'Beta',
+              handle: 'beta',
+              roleSummary: '评审',
+              enabled: true
+            }
+          ]
+        }
+      });
+
+      // 1. Pin a consensus decision (and verify case-insensitive dedup)
+      const dec1 = runtime.pinGroupDecision(groupTask.id, {
+        content: '接口统一走 JSON-RPC 2.0 + Zod 校验',
+        authorMemberId: 'm-a',
+        authorName: 'Alpha'
+      });
+      const decDup = runtime.pinGroupDecision(groupTask.id, {
+        content: '接口统一走 json-rpc 2.0 + zod 校验',
+        authorMemberId: 'm-b',
+        authorName: 'Beta'
+      });
+      expect(dec1?.id).toBeTruthy();
+      expect(decDup?.id).toBe(dec1?.id);
+      expect(runtime.getTask(groupTask.id)?.groupConfig?.pinnedDecisions).toHaveLength(1);
+
+      // 2. Seed prior history containing:
+      //    - user prompt with attachment
+      //    - Alpha's tool calls + artifact + bulky html-preview reply with concluding recommendation
+      //    - a finished sub-topic worker report with changed files
+      const treeStore = (
+        runtime as unknown as {
+          trees: { append: (node: import('@phasor/protocol').EventNode) => void };
+          recordArtifact: (input: {
+            taskId: string;
+            runId: string;
+            sourceNodeId: string;
+            filePath: string;
+            changeType: 'created' | 'modified' | 'deleted' | 'report';
+            summary: string;
+          }) => void;
+        }
+      );
+      const now = new Date().toISOString();
+
+      treeStore.trees.append({
+        id: 'u-attach-1',
+        taskId: groupTask.id,
+        runId: 'grp-seed',
+        parentId: null,
+        type: 'prompt',
+        agentId: 'simulator',
+        title: 'Group Prompt',
+        content: '[Attached Image: arch.png] C:\\temp\\arch.png\n帮我看下这份架构草图',
+        meta: { isGroupUserPrompt: true },
+        createdAt: now
+      });
+      treeStore.trees.append({
+        id: 'tc-1',
+        taskId: groupTask.id,
+        runId: 'run-alpha-seed',
+        parentId: 'u-attach-1',
+        type: 'tool_call',
+        agentId: 'simulator',
+        title: 'Tool: edit_file',
+        content: '{}',
+        meta: { groupMemberId: 'm-a', toolName: 'edit_file', acpKind: 'edit' },
+        createdAt: now
+      });
+      treeStore.trees.append({
+        id: 'tc-2',
+        taskId: groupTask.id,
+        runId: 'run-alpha-seed',
+        parentId: 'tc-1',
+        type: 'tool_call',
+        agentId: 'simulator',
+        title: 'Tool: edit_file',
+        content: '{}',
+        meta: { groupMemberId: 'm-a', toolName: 'edit_file', acpKind: 'edit' },
+        createdAt: now
+      });
+      const bulkyHtml = `\`\`\`html-preview\n<!DOCTYPE html><html><style>${'.card{padding:8px;}\n'.repeat(90)}</style><body>OK</body></html>\n\`\`\`\n我的核心结论是先把错误码收敛为 4 类。`;
+      treeStore.trees.append({
+        id: 'msg-alpha-seed',
+        taskId: groupTask.id,
+        runId: 'run-alpha-seed',
+        parentId: 'tc-2',
+        type: 'message',
+        agentId: 'simulator',
+        title: 'Alpha',
+        content: bulkyHtml,
+        meta: { groupMemberId: 'm-a', groupMemberName: 'Alpha' },
+        createdAt: now
+      });
+      treeStore.recordArtifact({
+        taskId: groupTask.id,
+        runId: 'run-alpha-seed',
+        sourceNodeId: 'msg-alpha-seed',
+        filePath: 'src/protocol/rpc.ts',
+        changeType: 'modified',
+        summary: 'Updated RPC schema'
+      });
+      treeStore.trees.append({
+        id: 'wk-report-1',
+        taskId: groupTask.id,
+        runId: 'worker-report:wk-1',
+        parentId: 'msg-alpha-seed',
+        type: 'handover',
+        agentId: 'simulator',
+        title: 'Update from worker 错误码收敛单测',
+        content: '错误码枚举与单测已全部通过。',
+        meta: {
+          workerUpdate: true,
+          workerTitle: '错误码收敛单测',
+          workerStatus: 'completed',
+          changedFiles: ['src/rpc-errors.ts', 'src/rpc-errors.test.ts']
+        },
+        createdAt: now
+      });
+
+      // 3. Trigger a fresh round -> verify Beta sees shared state board, compressed preview + conclusion, tool/artifact trail, attachment badge, and worker report!
+      runtime.startRun(groupTask.id, { prompt: '@beta 请核对上面交付是否齐全' });
+      await waitForCondition(() => {
+        const runs = runtime.listRuns(groupTask.id);
+        return (
+          runs.length === 1 &&
+          runs[0].status === 'completed' &&
+          runtime.getAgentGroupPresence(groupTask.id).phase === 'idle'
+        );
+      });
+
+      const betaPrompt = runtime.listRuns(groupTask.id)[0].prompt;
+      expect(betaPrompt).toContain('[群聊共享状态板]');
+      expect(betaPrompt).toContain('接口统一走 JSON-RPC 2.0 + Zod 校验');
+      expect(betaPrompt).toContain('src/protocol/rpc.ts(modified)');
+      expect(betaPrompt).toContain('错误码收敛单测');
+      expect(betaPrompt).toContain('src/rpc-errors.ts, src/rpc-errors.test.ts');
+      expect(betaPrompt).toContain('[附件: 图片:arch.png]');
+      expect(betaPrompt).toContain('[已输出可视化预览: html-preview');
+      expect(betaPrompt).toContain('我的核心结论是先把错误码收敛为 4 类。');
+      expect(betaPrompt).not.toContain('.card{padding:8px;}');
+      expect(betaPrompt).toContain('[工具: edit_file×2 | 产物: src/protocol/rpc.ts]');
+      expect(betaPrompt).toContain('[子任务汇报 (错误码收敛单测)]');
+    } finally {
+      runtime.dispose();
+    }
+  }, 30_000);
 });

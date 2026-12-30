@@ -3,11 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  allocateRecencyWeightedBudgets,
   appendBotGroupMemoryBullet,
   buildGroupContextWindow,
+  buildGroupSharedStateBoard,
   buildGroupTurnRoleInstructions,
   decideNextGroupFloorSpeaker,
   deriveSmartConversationTitle,
+  extractAttachmentRefsFromText,
   extractFloorDirective,
   extractReactionDirectives,
   formatGroupContextWindowSections,
@@ -21,6 +24,7 @@ import {
   readBotGroupMemory,
   reorderRemainingWavesByMentions,
   resolveNextGroupReadCursor,
+  summarizeGroupMessageForContext,
   toggleMessageReaction,
   wantsEveryoneIndependentOutput,
   writeBotGroupMemory
@@ -1110,5 +1114,193 @@ describe('Group Chat P0 Context Window & Watermark Cursor Engine', () => {
     expect(overflowWarm.transcriptLines).toHaveLength(14);
     expect(overflowWarm.earlierRecapLines.length).toBeGreaterThan(0);
     expect(formatGroupContextWindowSections(overflowWarm)[0]).toContain('[更早未读对话摘要]');
+  });
+});
+
+describe('Group Chat P1 Smart Compression, Dynamic Budget & Shared Room State Board', () => {
+  it('extracts and deduplicates <phasor-decision> tags while stripping all invisible control tags', () => {
+    const raw = [
+      '同意这套架构，我们直接按双层缓存方案落地。',
+      '<phasor-decision>核心接口统一采用 LRU + Redis 双层缓存</phasor-decision>',
+      '<phasor-decision text="核心接口统一采用 LRU + Redis 双层缓存"/>',
+      '<phasor-decision text="所有写操作通过 binlog 异步失效缓存"/>',
+      '<phasor-react emoji="🎯"/> <phasor-floor action="done"/>'
+    ].join('\n');
+
+    const parsed = extractReactionDirectives(raw);
+    expect(parsed.cleanText).toBe('同意这套架构，我们直接按双层缓存方案落地。');
+    expect(parsed.emojis).toEqual(['🎯']);
+    expect(parsed.floor).toEqual({ action: 'done', target: null });
+    expect(parsed.decisions).toEqual([
+      '核心接口统一采用 LRU + Redis 双层缓存',
+      '所有写操作通过 binlog 异步失效缓存'
+    ]);
+  });
+
+  it('compresses bulky previews/code/base64/attachments while preserving peer conclusions and head+tail prose', () => {
+    const bigHtml = `<!DOCTYPE html><html><head><style>${'body { color: #333; }\n'.repeat(80)}</style></head><body><div>Dashboard</div></body></html>`;
+    const previewReply = [
+      '我把方案原型做成了交互卡片：',
+      '```html-preview',
+      bigHtml,
+      '```',
+      '核心结论：筛选栏置顶更符合高频操作，@codex 看下列表接口要不要加 cursor 分页？'
+    ].join('\n');
+
+    const compressedPreview = summarizeGroupMessageForContext(previewReply, 400);
+    expect(compressedPreview).toContain('[已输出可视化预览: html-preview');
+    expect(compressedPreview).toContain('筛选栏置顶更符合高频操作');
+    expect(compressedPreview).toContain('cursor 分页');
+    expect(compressedPreview).not.toContain('body { color: #333; }');
+
+    // Large code block (>8 lines) compresses, short snippet stays verbatim
+    const longCode = `\`\`\`ts\n${Array.from({ length: 14 }, (_, i) => `const v${i} = ${i};`).join('\n')}\n\`\`\``;
+    const shortCode = '```ts\nconst ttlMs = 30_000;\n```';
+    expect(summarizeGroupMessageForContext(longCode, 400)).toBe('[已输出代码块: ts (14 行)]');
+    expect(summarizeGroupMessageForContext(shortCode, 400)).toContain('const ttlMs = 30_000;');
+
+    // Inline base64 data URI image compresses cleanly
+    const base64Msg = `已出图 ![橘猫](data:image/png;base64,${'A'.repeat(2000)}) 效果不错`;
+    const compressedImg = summarizeGroupMessageForContext(base64Msg, 300);
+    expect(compressedImg).toBe('已出图 [图片: 橘猫] 效果不错');
+
+    // Attachment path extraction
+    const attachInput =
+      '[Attached Image: arch-diagram.png] C:\\Users\\dev\\.phasor\\attachments\\123-arch-diagram.png\n[Attached File: openapi.yaml] C:\\Users\\dev\\.phasor\\attachments\\456-openapi.yaml\n帮我看下这两个文件有没有字段冲突';
+    const { cleanText, attachments } = extractAttachmentRefsFromText(attachInput);
+    expect(attachments).toEqual(['图片:arch-diagram.png', '文件:openapi.yaml']);
+    expect(cleanText).toBe('帮我看下这两个文件有没有字段冲突');
+
+    // Head + Tail preservation on long pure prose
+    const longProse = `开场核心主张：必须先做幂等键设计。${'中间展开细节说明与备选方案权衡。'.repeat(50)}最终落地问题：你同意今晚先合入 v1 吗？`;
+    const headTail = summarizeGroupMessageForContext(longProse, 280);
+    expect(headTail.length).toBeLessThanOrEqual(280);
+    expect(headTail).toContain('开场核心主张');
+    expect(headTail).toContain('你同意今晚先合入 v1 吗？');
+    expect(headTail).toContain(' … ');
+  });
+
+  it('allocates recency-weighted budgets with water-filling slack redistribution', () => {
+    // 6 messages: 4 short quips (15 chars) + oldest long (1500) + newest long (1500)
+    const lengths = [1500, 15, 15, 15, 15, 1500];
+    const budgets = allocateRecencyWeightedBudgets(lengths, 2000);
+    expect(budgets).toHaveLength(6);
+    // Newest long message gets substantially larger budget than oldest long message
+    expect(budgets[5]).toBeGreaterThan(budgets[0]);
+    expect(budgets[5]).toBeGreaterThanOrEqual(1000);
+    expect(budgets[0]).toBeLessThanOrEqual(460);
+    // Total actual spend (min(length, budget)) stays within totalBudget
+    const effectiveSpend = budgets.reduce((sum, b, idx) => sum + Math.min(b, lengths[idx]), 0);
+    expect(effectiveSpend).toBeLessThanOrEqual(2000);
+  });
+
+  it('builds compact [群聊共享状态板] only when populated and renders compressed priorRoundReplies with tool/artifact trails', () => {
+    expect(buildGroupSharedStateBoard({})).toBeNull();
+
+    const board = buildGroupSharedStateBoard({
+      pinnedDecisions: [
+        { content: '鉴权头统一使用 X-Phasor-Token', authorName: 'Alpha' },
+        { content: '鉴权头统一使用 X-Phasor-Token', authorName: 'Beta' }
+      ],
+      claims: [
+        { title: '实现并发限流中间件', claimedByName: 'Beta', status: 'running', workerTaskId: 'wt-1' },
+        { title: '补充 OpenAPI 文档', claimedByName: 'Alpha', status: 'completed', workerTaskId: null }
+      ],
+      recentArtifacts: [
+        { filePath: 'src/rate-limit.ts', changeType: 'modified' },
+        { filePath: 'src/rate-limit.ts', changeType: 'modified' },
+        { filePath: 'generated-images/diagram.png', changeType: 'report' }
+      ],
+      workerOutcomes: [
+        { title: '限流压测脚本', status: 'completed', changedFiles: ['bench/load.ts', 'bench/report.md'] }
+      ]
+    });
+    expect(board).not.toBeNull();
+    expect(board).toContain('[群聊共享状态板]');
+    expect(board).toContain('鉴权头统一使用 X-Phasor-Token');
+    expect(board).toContain('实现并发限流中间件');
+    expect(board).toContain('执行中 · 独立 Worktree');
+    expect(board).toContain('src/rate-limit.ts(modified)');
+    expect(board).toContain('bench/load.ts, bench/report.md');
+
+    const bigPreview = `\`\`\`svg\n<svg>${'<rect width="10" height="10"/>'.repeat(30)}</svg>\n\`\`\`\n结论：节点间距用 24px 最平衡。`;
+    const rolePrompt = buildGroupTurnRoleInstructions({
+      self: SAMPLE_MEMBERS[1],
+      roomName: '设计评审群',
+      turnRole: 'roundtable',
+      members: SAMPLE_MEMBERS,
+      sharedStateBoard: {
+        pinnedDecisions: [{ content: '按钮圆角统一 12px', authorName: 'Alpha' }]
+      },
+      priorRoundReplies: [
+        {
+          senderName: SAMPLE_MEMBERS[0].name,
+          senderHandle: SAMPLE_MEMBERS[0].handle,
+          content: bigPreview,
+          turnRole: 'roundtable',
+          toolDigest: ['edit_file×2', 'image_gen'],
+          artifactRefs: ['src/theme.css']
+        }
+      ]
+    });
+    expect(rolePrompt).toContain('[群聊共享状态板]');
+    expect(rolePrompt).toContain('按钮圆角统一 12px');
+    expect(rolePrompt).toContain('[已输出可视化预览: svg');
+    expect(rolePrompt).toContain('节点间距用 24px 最平衡');
+    expect(rolePrompt).toContain('[工具: edit_file×2, image_gen | 产物: src/theme.css]');
+  });
+
+  it('surfaces tool digests, artifacts, attachments, and worker_report items cleanly in buildGroupContextWindow', () => {
+    const items: GroupContextTimelineItem[] = [
+      {
+        id: 'u1',
+        kind: 'user',
+        senderId: null,
+        senderName: '用户',
+        content: '[Attached Image: layout.png] C:\\tmp\\layout.png\n按这张图改一下顶栏'
+      },
+      {
+        id: 'a1',
+        kind: 'member',
+        senderId: 'm-a',
+        senderName: 'Alpha',
+        content: '我改好了顶栏间距和阴影。',
+        toolDigest: ['edit_file×2', 'run_command'],
+        artifactRefs: ['apps/web/src/Header.tsx']
+      },
+      {
+        id: 'w1',
+        kind: 'worker_report',
+        senderId: null,
+        senderName: '顶栏样式单测 Worker',
+        content: '已补齐 5 条快照测试，全部通过。',
+        artifactRefs: ['apps/web/src/Header.test.tsx']
+      },
+      {
+        id: 'u2',
+        kind: 'user',
+        senderId: null,
+        senderName: '用户',
+        content: 'Beta 你验收一下'
+      }
+    ];
+
+    const win = buildGroupContextWindow({
+      items,
+      selfId: 'm-b',
+      selfName: 'Beta',
+      readCursorId: null,
+      hasActiveNativeSession: false,
+      currentUserPromptId: 'u2'
+    });
+
+    expect(win.mode).toBe('cold_start_hydrated');
+    expect(win.transcriptLines[0]).toBe('[用户]: 按这张图改一下顶栏 [附件: 图片:layout.png]');
+    expect(win.transcriptLines[1]).toBe(
+      '[Alpha]: 我改好了顶栏间距和阴影。 [工具: edit_file×2, run_command | 产物: apps/web/src/Header.tsx]'
+    );
+    expect(win.transcriptLines[2]).toBe(
+      '[子任务汇报 (顶栏样式单测 Worker)]: 已补齐 5 条快照测试，全部通过。 [产物: apps/web/src/Header.test.tsx]'
+    );
   });
 });
