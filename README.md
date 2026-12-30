@@ -94,7 +94,21 @@
 
 ## 🎬 Live Walkthroughs
 
-### 1. Inline Multi-Agent Delegation (Antigravity Coordinator · Staged Fan-Out/Fan-In DAG)
+### 1. Native Multi-Agent Group Chat (Icon-Grid Creation · Autonomous Multi-Turn · Auto-Claim & Inline Preview)
+
+> Live v5.0 group run: Pick 4 quota-verified engines (**Antigravity, Codex CLI, Claude Code, WorkBuddy**) directly from the icon grid → send one prompt in the minimal group composer → watch parallel opening replies with frameless `@agent` brand icons, **Porcelain 3D animated reactions**, and the **Tactile Porcelain Telemetry Instrument HUD** → **Antigravity** exclusively auto-claims the visualization task, renders an interactive HTML architecture diagram inline, and **WorkBuddy** chimes in with post-claim banter.
+
+<div align="center">
+
+<img src="./docs/assets/phasor-group-chat-walkthrough.gif" alt="Phasor v5.0 Native Multi-Agent Group Chat Live Walkthrough" width="100%" />
+
+<p>
+  <a href="./docs/assets/phasor-group-chat-walkthrough.mp4"><strong>▶ Watch 1280p Full Agent Group Chat Walkthrough (MP4)</strong></a>
+</p>
+
+</div>
+
+### 2. Inline Multi-Agent Delegation (Antigravity Coordinator · Staged Fan-Out/Fan-In DAG)
 
 > Live multi-engine run: **Antigravity (`agy`)** dispatches a **parallel-then-serial diamond DAG** inline via `phasor_delegate_agents` → Stage 1 runs **OMP** and **CodeBuddy** concurrently → optical convergence curves stream upstream findings into Stage 2 **Claude Code** → **Antigravity** automatically wakes up to synthesize the final report. Click any card to inspect full traces or follow up in the detail drawer.
 
@@ -108,7 +122,7 @@
 
 </div>
 
-### 2. Collaborative Sub-Topics (Antigravity Coordinator · 3-Pane Split View & Auto-Wake)
+### 3. Collaborative Sub-Topics (Antigravity Coordinator · 3-Pane Split View & Auto-Wake)
 
 > Live sub-topic collaboration: **Antigravity (`agy`)** calls `phasor_spawn_worker` to spawn two parallel sub-topic workers (**OMP** for backend audit + **CodeBuddy** for frontend audit) → switch into **Split View (3)** to watch the coordinator and both workers execute side by side → workers auto-report upon completion and wake **Antigravity** to deliver the final synthesis.
 
