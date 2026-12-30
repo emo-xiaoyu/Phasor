@@ -9,4 +9,5 @@ export * from './group-chat-planner.js';
 export * from './handover.js';
 export * from './secrets.js';
 export * from './storage.js';
+export * from './supervisor.js';
 export * from './worktree.js';

@@ -354,6 +354,56 @@ export function captureGitDiff(worktreePath: string): GitDiffSnapshot {
   };
 }
 
+/**
+ * Captures BOTH uncommitted working-tree edits AND committed branch changes relative to
+ * `baseBranch` (e.g. a supervisor parent branch), so an inspecting coordinator sees every
+ * change made by an isolated worker regardless of whether the worker already committed.
+ */
+export function captureWorktreeComparisonDiff(
+  worktreePath: string,
+  baseBranch?: string | null
+): GitDiffSnapshot {
+  const working = captureGitDiff(worktreePath);
+  if (!isGitRepository(worktreePath) || !baseBranch?.trim()) {
+    return working;
+  }
+  const cleanBase = baseBranch.trim();
+  try {
+    const mergeBase = runGit(['merge-base', cleanBase, 'HEAD'], worktreePath);
+    if (!mergeBase) return working;
+    const committedFilesOut = runGitRaw(
+      ['-c', 'core.quotepath=false', 'diff', '--name-only', `${mergeBase}..HEAD`],
+      worktreePath
+    );
+    const committedFiles = committedFilesOut
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (committedFiles.length === 0) return working;
+
+    const committedStat = runGit(['diff', '--stat', `${mergeBase}..HEAD`], worktreePath);
+    const committedDiff = runGit(['diff', `${mergeBase}..HEAD`], worktreePath);
+    const mergedFiles = Array.from(new Set([...committedFiles, ...working.changedFiles]));
+    const statParts: string[] = [];
+    if (committedStat) statParts.push(`[Committed vs ${cleanBase}]\n${committedStat}`);
+    if (working.changedFiles.length > 0 && working.stat) {
+      statParts.push(`[Uncommitted Working Tree]\n${working.stat}`);
+    }
+    const diffParts: string[] = [];
+    if (committedDiff) diffParts.push(committedDiff);
+    if (working.diff) diffParts.push(working.diff);
+    return {
+      stat:
+        statParts.join('\n\n') ||
+        (mergedFiles.length > 0 ? `${mergedFiles.length} file(s) changed` : 'Working tree clean'),
+      diff: diffParts.join('\n\n'),
+      changedFiles: mergedFiles
+    };
+  } catch {
+    return working;
+  }
+}
+
 export function commitWorktreeChanges(params: {
   worktreePath: string;
   message: string;
@@ -574,8 +624,12 @@ export function mergeWorktreeIntoBranch(
     }
   }
 
-  // Step 2: Ensure target repository working tree is clean so we never clobber user work
-  const targetStatus = runGit(['status', '--porcelain'], resolvedTargetRepo);
+  // Step 2: Ensure target repository has no tracked uncommitted changes so we never clobber user work
+  // (unrelated untracked scratch files are allowed; git merge itself safely aborts if an untracked path collides).
+  const targetStatus = runGit(
+    ['status', '--porcelain', '--untracked-files=no'],
+    resolvedTargetRepo
+  );
   if (targetStatus) {
     throw new Error(
       `Target workspace (${resolvedTargetRepo}) has uncommitted changes. Please commit or stash them before merging.`

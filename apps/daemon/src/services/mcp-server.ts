@@ -1532,11 +1532,19 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_spawn_worker',
     description:
-      '[EXPLICIT SUB-TOPIC ONLY] Create a separate collaborating sub-topic (child task / split-pane workspace) for a worker agent. ONLY call this tool when the user EXPLICITLY asks to create/open a sub-topic (e.g. "创建子主题", "新建子主题", "开子主题", "分屏子主题", "create sub-topic"). For ALL other delegation requests (reviews, bug fixes, parallel/sequential tasks), ALWAYS use phasor_delegate_agents instead. After spawning the requested sub-topics, briefly inform the user and END YOUR TURN immediately without polling phasor_list_workers or sleeping — Phasor will automatically deliver all reports and wake you when done.',
+      'Create a collaborating sub-topic (child task / split-pane workspace) for a worker agent. Use when Autonomous Supervisor Mode is active (to dispatch DAG subtasks into isolated Git worktrees) OR when the user explicitly asks to create/open a sub-topic ("创建子主题", "新建子主题", "开子主题", "分屏子主题"). For quick non-supervised inline delegations without sub-topics, use phasor_delegate_agents. After spawning the current wave of sub-topics, briefly inform the user and END YOUR TURN immediately without polling phasor_list_workers or sleeping — Phasor will automatically deliver all reports and wake you when done.',
     inputSchema: {
       type: 'object',
       properties: {
-        parentTaskId: { type: 'string', description: 'Parent coordinator task ID' },
+        parentTaskId: {
+          type: 'string',
+          description: 'Parent coordinator task ID (defaults to PHASOR_TASK_ID)'
+        },
+        planItemId: {
+          type: 'string',
+          description:
+            'Optional Supervisor plan item ID to link this worker to (marks the item dispatched and tracks revisions/merge automatically)'
+        },
         title: {
           type: 'string',
           description: 'Short worker role name (e.g. tax-rules, promo-tests)'
@@ -1550,7 +1558,8 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         worktreeMode: {
           type: 'string',
           enum: ['shared_parent', 'isolated'],
-          description: 'Defaults to shared_parent so workers collaborate in the same worktree'
+          description:
+            'Defaults to isolated when Autonomous Supervisor Mode is active, otherwise shared_parent'
         },
         model: {
           type: 'string',
@@ -1562,10 +1571,152 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         },
         autoWakeParent: {
           type: 'boolean',
-          description: 'Wake coordinator parent once all workers finish (default true)'
+          description: 'Wake coordinator parent once workers finish (default true)'
         }
       },
-      required: ['parentTaskId', 'title', 'agentId', 'prompt']
+      required: ['title', 'agentId', 'prompt']
+    }
+  },
+  {
+    name: 'phasor_supervisor_plan',
+    description:
+      'Inspect, create, or update the persistent Autonomous Supervisor subtask DAG on the current coordinator task (with dependencies, status, maxCycles, and wakeMode). Calling this with items automatically activates Autonomous Supervisor Mode unless autoEnable=false.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: {
+          type: 'string',
+          description: 'Coordinator task ID (defaults to PHASOR_TASK_ID)'
+        },
+        goal: {
+          type: 'string',
+          description: 'High-level goal description for this autonomous supervisor session'
+        },
+        items: {
+          type: 'array',
+          description: 'Subtask DAG items to upsert (omit to only inspect current plan & ready items)',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: 'Short stable slug (e.g. "api-auth", "ui-form")' },
+              title: { type: 'string', description: 'Concise subtask title' },
+              description: { type: 'string', description: 'Acceptance criteria & scope details' },
+              agentId: { type: 'string', description: 'Optional preferred agent engine ID' },
+              worktreeMode: {
+                type: 'string',
+                enum: ['isolated', 'shared_parent'],
+                description: 'Defaults to isolated'
+              },
+              dependsOn: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'IDs of upstream plan items that must merge/complete before this item becomes READY'
+              },
+              status: {
+                type: 'string',
+                enum: [
+                  'pending',
+                  'dispatched',
+                  'reviewing',
+                  'revising',
+                  'merged',
+                  'completed',
+                  'failed',
+                  'skipped'
+                ]
+              },
+              maxRevisions: { type: 'number', description: 'Max revision rounds allowed for this item (0-10)' },
+              lastReviewNote: { type: 'string' }
+            },
+            required: ['id', 'title']
+          }
+        },
+        replaceAll: {
+          type: 'boolean',
+          description: 'Replace the entire plan item list instead of upserting (default false)'
+        },
+        maxCycles: {
+          type: 'number',
+          description: 'Safety cap on autonomous supervisor wake cycles (1-50, default 12)'
+        },
+        maxRevisionsPerItem: {
+          type: 'number',
+          description: 'Default max rework revisions per subtask (0-10, default 3)'
+        },
+        wakeMode: {
+          type: 'string',
+          enum: ['batch', 'each_worker'],
+          description:
+            'batch (default): wake after active wave finishes; each_worker: wake as soon as any worker completes'
+        },
+        autoEnable: {
+          type: 'boolean',
+          description: 'Automatically enable Autonomous Supervisor Mode (default true)'
+        }
+      }
+    }
+  },
+  {
+    name: 'phasor_get_worker_diff',
+    description:
+      'Inspect a dispatched worker sub-topic’s real Git diff (both committed branch commits vs parent branch and uncommitted working-tree edits), changed files, revision count, and full reply report before deciding whether to revise or merge.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workerTaskId: { type: 'string', description: 'Worker sub-topic task ID to inspect' },
+        maxDiffChars: {
+          type: 'number',
+          description: 'Max characters of unified diff patch to return (2000-80000, default 24000)'
+        }
+      },
+      required: ['workerTaskId']
+    }
+  },
+  {
+    name: 'phasor_revise_worker',
+    description:
+      'Send concrete review feedback back to an existing worker sub-topic so it fixes issues in the same worktree/session. Automatically re-hooks completion reporting and wakes the parent coordinator once rework finishes (enforces maxRevisions circuit-breaker). After calling this, end your turn to wait for the worker.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workerTaskId: { type: 'string', description: 'Worker sub-topic task ID to send back for rework' },
+        feedback: {
+          type: 'string',
+          description: 'Specific bugs, failing checks, or missing requirements the worker must fix'
+        },
+        planItemId: { type: 'string', description: 'Optional linked Supervisor plan item ID' },
+        autoWakeParent: {
+          type: 'boolean',
+          description: 'Automatically wake the parent coordinator when rework finishes (default true)'
+        }
+      },
+      required: ['workerTaskId', 'feedback']
+    }
+  },
+  {
+    name: 'phasor_merge_worker',
+    description:
+      'Accept a verified worker sub-topic: auto-commits & merges its isolated Git Worktree branch into the parent branch, marks the linked Supervisor plan item merged/completed, and optionally archives the worker sub-topic.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workerTaskId: { type: 'string', description: 'Verified worker sub-topic task ID to merge' },
+        note: { type: 'string', description: 'Optional verification note recorded in parent handover' },
+        mergeGitBranch: {
+          type: 'boolean',
+          description: 'Merge isolated Git branch into parent branch (default true)'
+        },
+        cleanupWorktree: {
+          type: 'boolean',
+          description: 'Remove isolated worktree directory after successful merge (default true)'
+        },
+        archiveWorker: {
+          type: 'boolean',
+          description: 'Archive the completed worker sub-topic after merging (default true)'
+        },
+        planItemId: { type: 'string', description: 'Optional linked Supervisor plan item ID' }
+      },
+      required: ['workerTaskId']
     }
   },
   {
@@ -2353,12 +2504,16 @@ async function executeToolCall(
     }
 
     case 'phasor_spawn_worker': {
-      const parentTaskId = typeof args.parentTaskId === 'string' ? args.parentTaskId.trim() : '';
+      const parentTaskId =
+        (typeof args.parentTaskId === 'string' && args.parentTaskId.trim()) ||
+        ctx?.taskId?.trim() ||
+        '';
       const title = typeof args.title === 'string' ? args.title.trim() : '';
       const agentId = typeof args.agentId === 'string' ? args.agentId.trim() : '';
       const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : '';
+      const planItemId = typeof args.planItemId === 'string' ? args.planItemId.trim() : undefined;
       if (!parentTaskId || !title || !agentId || !prompt) {
-        return toolError('Missing required arguments: parentTaskId, title, agentId, prompt');
+        return toolError('Missing required arguments: title, agentId, prompt (and valid parentTaskId)');
       }
       const parentTask = runtime.getTask(parentTaskId);
       if (parentTask?.groupConfig?.enabled) {
@@ -2368,12 +2523,19 @@ async function executeToolCall(
             'Agent 群聊已关闭新建子主题（phasor_spawn_worker），请直接在当前群聊房间内完成任务与汇报，无需再拆分独立子主题。'
         });
       }
+      const worktreeMode =
+        args.worktreeMode === 'isolated'
+          ? 'isolated'
+          : args.worktreeMode === 'shared_parent'
+            ? 'shared_parent'
+            : undefined;
       try {
         const { worker, run } = runtime.spawnWorkerSubTopic(parentTaskId, {
           title,
           agentId,
           prompt,
-          worktreeMode: args.worktreeMode === 'isolated' ? 'isolated' : 'shared_parent',
+          ...(worktreeMode ? { worktreeMode } : {}),
+          ...(planItemId ? { planItemId } : {}),
           ...(typeof args.model === 'string' && args.model.trim()
             ? { model: args.model.trim() }
             : {}),
@@ -2388,7 +2550,149 @@ async function executeToolCall(
           model: worker.activeModel,
           worktreeMode: worker.worktreeMode,
           worktreePath: worker.worktreePath,
-          note: "Sub-topic worker started asynchronously. Do NOT poll phasor_list_workers or sleep — briefly tell the user what sub-topics were opened and end your turn immediately. Phasor will automatically deliver all workers' reports and wake you up for final synthesis once all finish."
+          branchName: worker.branchName,
+          planItemId: planItemId ?? null,
+          note: "Sub-topic worker started asynchronously. Do NOT poll phasor_list_workers or sleep — briefly tell the user what sub-topics were opened and end your turn immediately. Phasor will automatically deliver all workers' reports and wake you up once finished."
+        });
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    case 'phasor_supervisor_plan': {
+      const taskId =
+        (typeof args.taskId === 'string' && args.taskId.trim()) || ctx?.taskId?.trim() || '';
+      if (!taskId) {
+        return toolError('Missing required argument: taskId');
+      }
+      const hasMutation =
+        Array.isArray(args.items) ||
+        typeof args.goal === 'string' ||
+        typeof args.maxCycles === 'number' ||
+        typeof args.maxRevisionsPerItem === 'number' ||
+        args.wakeMode === 'batch' ||
+        args.wakeMode === 'each_worker' ||
+        args.autoEnable !== undefined;
+      try {
+        if (!hasMutation) {
+          const snap = runtime.getSupervisorSnapshot(taskId);
+          if (!snap) return toolError(`Task not found: ${taskId}`);
+          return toolSuccess(snap);
+        }
+        const rawItems = Array.isArray(args.items)
+          ? (args.items as Array<Record<string, unknown>>)
+              .filter((x) => x && typeof x.id === 'string' && typeof x.title === 'string')
+              .map((x) => ({
+                id: String(x.id),
+                title: String(x.title),
+                ...(typeof x.description === 'string' ? { description: x.description } : {}),
+                ...(typeof x.agentId === 'string' ? { agentId: x.agentId } : {}),
+                ...(x.worktreeMode === 'isolated' || x.worktreeMode === 'shared_parent'
+                  ? { worktreeMode: x.worktreeMode as 'isolated' | 'shared_parent' }
+                  : {}),
+                ...(Array.isArray(x.dependsOn)
+                  ? { dependsOn: x.dependsOn.filter((d): d is string => typeof d === 'string') }
+                  : {}),
+                ...(typeof x.status === 'string'
+                  ? {
+                      status: x.status as
+                        | 'pending'
+                        | 'dispatched'
+                        | 'reviewing'
+                        | 'revising'
+                        | 'merged'
+                        | 'completed'
+                        | 'failed'
+                        | 'skipped'
+                    }
+                  : {}),
+                ...(typeof x.maxRevisions === 'number' ? { maxRevisions: x.maxRevisions } : {}),
+                ...(typeof x.lastReviewNote === 'string' ? { lastReviewNote: x.lastReviewNote } : {})
+              }))
+          : undefined;
+        const result = runtime.updateSupervisorPlan(taskId, {
+          ...(typeof args.goal === 'string' ? { goal: args.goal } : {}),
+          ...(rawItems ? { items: rawItems } : {}),
+          replaceAll: args.replaceAll === true,
+          ...(typeof args.maxCycles === 'number' ? { maxCycles: args.maxCycles } : {}),
+          ...(typeof args.maxRevisionsPerItem === 'number'
+            ? { maxRevisionsPerItem: args.maxRevisionsPerItem }
+            : {}),
+          ...(args.wakeMode === 'batch' || args.wakeMode === 'each_worker'
+            ? { wakeMode: args.wakeMode }
+            : {}),
+          ...(typeof args.autoEnable === 'boolean' ? { autoEnable: args.autoEnable } : {})
+        });
+        return toolSuccess({
+          taskId,
+          state: result.state,
+          progress: result.progress,
+          readyItemIds: result.readyItems.map((i) => i.id)
+        });
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    case 'phasor_get_worker_diff': {
+      const workerTaskId =
+        typeof args.workerTaskId === 'string' ? args.workerTaskId.trim() : '';
+      if (!workerTaskId) {
+        return toolError('Missing required argument: workerTaskId');
+      }
+      try {
+        const report = runtime.getWorkerDiffReport(workerTaskId, {
+          ...(typeof args.maxDiffChars === 'number' ? { maxDiffChars: args.maxDiffChars } : {})
+        });
+        return toolSuccess(report);
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    case 'phasor_revise_worker': {
+      const workerTaskId =
+        typeof args.workerTaskId === 'string' ? args.workerTaskId.trim() : '';
+      const feedback = typeof args.feedback === 'string' ? args.feedback.trim() : '';
+      if (!workerTaskId || !feedback) {
+        return toolError('Missing required arguments: workerTaskId, feedback');
+      }
+      try {
+        const result = runtime.reviseWorkerSubTopic(workerTaskId, {
+          feedback,
+          ...(typeof args.planItemId === 'string' && args.planItemId.trim()
+            ? { planItemId: args.planItemId.trim() }
+            : {}),
+          autoWakeParent: args.autoWakeParent !== false
+        });
+        return toolSuccess(result);
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    case 'phasor_merge_worker': {
+      const workerTaskId =
+        typeof args.workerTaskId === 'string' ? args.workerTaskId.trim() : '';
+      if (!workerTaskId) {
+        return toolError('Missing required argument: workerTaskId');
+      }
+      try {
+        const result = runtime.mergeWorkerSubTopic(workerTaskId, {
+          ...(typeof args.note === 'string' ? { note: args.note } : {}),
+          mergeGitBranch: args.mergeGitBranch !== false,
+          cleanupWorktree: args.cleanupWorktree !== false,
+          archiveWorker: args.archiveWorker !== false,
+          ...(typeof args.planItemId === 'string' && args.planItemId.trim()
+            ? { planItemId: args.planItemId.trim() }
+            : {})
+        });
+        return toolSuccess({
+          merged: result.merged,
+          workerTaskId: result.workerTaskId,
+          planItemId: result.planItemId,
+          progress: result.progress,
+          handoverSummary: result.handoverNode.content.slice(0, 1200)
         });
       } catch (err) {
         return toolError(err instanceof Error ? err.message : String(err));
