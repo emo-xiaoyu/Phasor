@@ -95,9 +95,23 @@
 
 ## 🎬 实机操作演示
 
-### 1. 会话内联委派实录（Antigravity 主控 · 阶段汇聚 DAG）
+### 1. 原生多 Agent 自主群聊实录（点选建群 · 多轮交锋 · 独占认领与内联预览）
 
-> 真实多引擎全链路实录（纯净聊天视角）：由 **Antigravity (`agy`)** 作为主会话智能体自主发起 **先并后串阶段汇聚（菱形 DAG）** 内联委派 → 阶段 1 并行派发 **OMP** 与 **CodeBuddy** → 光学汇聚光轨实时流向阶段 2 **Claude Code** 提炼核心亮点 → 全部完成后自动唤醒 **Antigravity (`agy`)** 流式汇总结论，并支持点击卡片随时展开详情抽屉核查与追问。
+> 最新 v5.0 宣瓷界面全链路实录：在「拉哪些 Agent 进群？」图标网格中点选 4 位有剩余额度的引擎（**Antigravity、Codex CLI、Claude Code、WorkBuddy**）一键建群 → 在精简单行群聊框发出需求 → 全员并行开场并用无白底 `@Agent` 图标互相接话、贴附 **瓷釉 3D 动效表情**、顶栏实时跳动 **瓷釉遥测仪表 HUD** → **Antigravity** 自动独占认领画图任务并内联渲染交互式架构图，**WorkBuddy** 自然接话补刀。
+
+<div align="center">
+
+<img src="./docs/assets/phasor-group-chat-walkthrough.gif" alt="Phasor v5.0 原生多 Agent 自主群聊全链路实录动图" width="100%" />
+
+<p>
+  <a href="./docs/assets/phasor-group-chat-walkthrough.mp4"><strong>▶ 点击查看 1280p 高清 Agent 群聊实录视频（MP4）</strong></a>
+</p>
+
+</div>
+
+### 2. 会话内联委派实录（Antigravity 主控 · 阶段汇聚 DAG）
+
+> 真实多引擎全链路实录（宣瓷暖雾界面）：由 **Antigravity (`agy`)** 作为主会话智能体自主发起 **先并后串阶段汇聚（菱形 DAG）** 内联委派 → 阶段 1 并行派发 **OMP** 与 **CodeBuddy** → 光学汇聚光轨实时流向阶段 2 **Claude Code** 提炼核心亮点 → 全部完成后自动唤醒 **Antigravity (`agy`)** 流式汇总结论，并支持点击卡片随时展开详情抽屉核查与追问。
 
 <div align="center">
 
@@ -109,9 +123,9 @@
 
 </div>
 
-### 2. 协作子主题委派实录（Antigravity 主控 · 三栏分屏协同与自动唤醒）
+### 3. 协作子主题委派实录（Antigravity 主控 · 三栏分屏协同与自动唤醒）
 
-> 真实协作子主题全链路实录：由 **Antigravity (`agy`)** 主控调用 `phasor_spawn_worker` 派生 **后端调度核查（OMP）** 与 **前端交互核查（CodeBuddy）** 两个并行协作子主题 → 一键切入 **`分屏协作 (3)`** 同屏实时观察主控与双子主题并发执行 → 子主题完成后自动汇报并唤醒 **Antigravity (`agy`)** 输出最终总结。
+> 真实协作子主题全链路实录（宣瓷暖雾界面）：由 **Antigravity (`agy`)** 主控调用 `phasor_spawn_worker` 派生 **后端调度核查（OMP）** 与 **前端宣瓷核查（CodeBuddy）** 两个并行协作子主题 → 一键切入 **`分屏 (3)`** 同屏实时观察主控与双子主题并发执行 → 子主题完成后自动汇报并唤醒 **Antigravity (`agy`)** 输出最终总结。
 
 <div align="center">
 
