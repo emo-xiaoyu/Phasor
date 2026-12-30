@@ -379,6 +379,8 @@ const REACTION_TAG_RE =
   /<phasor-react(?:\s+emoji=["']([^"']+)["'])?\s*(?:\/>|>([\s\S]*?)<\/phasor-react>)/gi;
 const SILENT_TAG_RE = /<phasor-silent\s*\/>/gi;
 const FLOOR_TAG_RE = /<phasor-floor\b([^>]*)(?:\/>|>[\s\S]*?<\/phasor-floor>)/gi;
+const DECISION_TAG_RE =
+  /<phasor-decision(?:\s+text=["']([^"']+)["'])?\s*(?:\/>|>([\s\S]*?)<\/phasor-decision>)/gi;
 
 export type GroupFloorAction = 'pass' | 'open' | 'done';
 
@@ -411,8 +413,11 @@ export function extractReactionDirectives(rawText: string): {
   emojis: string[];
   silent: boolean;
   floor: GroupFloorDirective | null;
+  decisions: string[];
 } {
   const emojis: string[] = [];
+  const decisions: string[] = [];
+  const decisionKeys = new Set<string>();
   const silent = SILENT_TAG_RE.test(rawText);
   SILENT_TAG_RE.lastIndex = 0;
   const floor = extractFloorDirective(rawText);
@@ -424,13 +429,26 @@ export function extractReactionDirectives(rawText: string): {
       }
       return '';
     })
+    .replace(DECISION_TAG_RE, (_full, attrText?: string, innerText?: string) => {
+      const candidate = (attrText || innerText || '').replace(/\s+/g, ' ').trim();
+      if (candidate && candidate.length >= 3) {
+        const clipped = candidate.length > 220 ? `${candidate.slice(0, 219).trimEnd()}…` : candidate;
+        const normKey = clipped.toLowerCase();
+        if (!decisionKeys.has(normKey)) {
+          decisionKeys.add(normKey);
+          decisions.push(clipped);
+        }
+      }
+      return '';
+    })
     .replace(SILENT_TAG_RE, '')
     .replace(FLOOR_TAG_RE, '');
   return {
     cleanText: cleaned.trim(),
     emojis,
     silent,
-    floor
+    floor,
+    decisions
   };
 }
 
@@ -799,6 +817,112 @@ export function toggleMessageReaction(
   return list;
 }
 
+export interface GroupSharedStateBoardInput {
+  /** Pinned room consensus decisions (latest entries kept) */
+  pinnedDecisions?: ReadonlyArray<{ content: string; authorName?: string | null }>;
+  /** Active or recently completed task claims inside this room */
+  claims?: ReadonlyArray<{
+    title: string;
+    claimedByName: string;
+    status: 'claimed' | 'running' | 'completed' | 'failed' | 'released';
+    workerTaskId?: string | null;
+  }>;
+  /** Recently created or modified file/media artifacts in this room */
+  recentArtifacts?: ReadonlyArray<{
+    filePath: string;
+    changeType?: string | null;
+    summary?: string | null;
+  }>;
+  /** Recent completed or failed sub-topic worker outcomes reported into this room */
+  workerOutcomes?: ReadonlyArray<{
+    title: string;
+    status: string;
+    changedFiles?: ReadonlyArray<string>;
+  }>;
+}
+
+export function buildGroupSharedStateBoard(
+  input?: GroupSharedStateBoardInput | null,
+  maxChars = 1350
+): string | null {
+  if (!input) return null;
+  const blocks: string[] = [];
+
+  const dedupedDecisions: Array<{ content: string; authorName?: string | null }> = [];
+  const seenDecisions = new Set<string>();
+  for (const d of input.pinnedDecisions ?? []) {
+    const clean = d.content.replace(/\s+/g, ' ').trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seenDecisions.has(key)) continue;
+    seenDecisions.add(key);
+    dedupedDecisions.push({ content: clean, authorName: d.authorName });
+  }
+  if (dedupedDecisions.length > 0) {
+    const lines = dedupedDecisions
+      .slice(-6)
+      .map(
+        (d, idx) =>
+          `  ${idx + 1}. ${collapseToSingleLine(d.content, 140)}${d.authorName ? ` (${d.authorName})` : ''}`
+      );
+    blocks.push(`- 已达成共识：\n${lines.join('\n')}`);
+  }
+
+  const allClaims = input.claims ?? [];
+  if (allClaims.length > 0) {
+    const activeClaims = allClaims.filter((c) => c.status === 'claimed' || c.status === 'running');
+    const settledClaims = allClaims
+      .filter((c) => c.status !== 'claimed' && c.status !== 'running')
+      .slice(-4);
+    const orderedClaims = [...activeClaims.slice(-4), ...settledClaims].slice(0, 6);
+    const statusLabel = (s: string): string => {
+      if (s === 'running' || s === 'claimed') return '执行中';
+      if (s === 'completed') return '已完成';
+      if (s === 'failed') return '失败';
+      return '已释放';
+    };
+    const lines = orderedClaims.map(
+      (c) =>
+        `  - 「${collapseToSingleLine(c.title, 72)}」→ ${c.claimedByName}（${statusLabel(c.status)}${c.workerTaskId ? ' · 独立 Worktree' : ''}）`
+    );
+    blocks.push(`- 任务认领与分工：\n${lines.join('\n')}`);
+  }
+
+  const seenArtifacts = new Set<string>();
+  const uniqueArtifacts: Array<{ filePath: string; changeType?: string | null }> = [];
+  for (const art of [...(input.recentArtifacts ?? [])].reverse()) {
+    const fp = art.filePath.trim();
+    if (!fp || seenArtifacts.has(fp)) continue;
+    seenArtifacts.add(fp);
+    uniqueArtifacts.push({ filePath: fp, changeType: art.changeType });
+    if (uniqueArtifacts.length >= 8) break;
+  }
+  if (uniqueArtifacts.length > 0) {
+    const items = uniqueArtifacts
+      .reverse()
+      .map((a) => `${a.filePath}${a.changeType ? `(${a.changeType})` : ''}`);
+    blocks.push(`- 近期文件与产物：${items.join('、')}`);
+  }
+
+  const workerOutcomes = (input.workerOutcomes ?? []).slice(-4);
+  if (workerOutcomes.length > 0) {
+    const lines = workerOutcomes.map((w) => {
+      const files = (w.changedFiles ?? []).slice(0, 4);
+      const filesSuffix =
+        files.length > 0
+          ? `，变更: ${files.join(', ')}${(w.changedFiles?.length ?? 0) > 4 ? ` 等 ${w.changedFiles!.length} 个文件` : ''}`
+          : '';
+      return `  - 「${collapseToSingleLine(w.title, 64)}」[${w.status}]${filesSuffix}`;
+    });
+    blocks.push(`- 子任务交付记录：\n${lines.join('\n')}`);
+  }
+
+  if (blocks.length === 0) return null;
+  const full = `[群聊共享状态板]\n${blocks.join('\n')}`;
+  if (full.length <= maxChars) return full;
+  return `${full.slice(0, Math.max(120, maxChars - 1)).trimEnd()}…`;
+}
+
 export function buildGroupTurnRoleInstructions(opts: {
   self: GroupParticipantSpec;
   roomName: string;
@@ -809,6 +933,8 @@ export function buildGroupTurnRoleInstructions(opts: {
     senderHandle?: string;
     content: string;
     turnRole?: GroupTurnRole | null;
+    toolDigest?: ReadonlyArray<string>;
+    artifactRefs?: ReadonlyArray<string>;
   }>;
   primaryTargetNames?: ReadonlyArray<string>;
   replyQuote?: { senderName: string; excerpt: string } | null;
@@ -821,6 +947,7 @@ export function buildGroupTurnRoleInstructions(opts: {
   pipelineStage?: { index: number; total: number };
   sharedMemory?: string;
   pinnedDecisions?: ReadonlyArray<{ content: string; authorName?: string | null }>;
+  sharedStateBoard?: GroupSharedStateBoardInput | null;
 }): string {
   const roster = opts.members
     .map(
@@ -833,13 +960,25 @@ export function buildGroupTurnRoleInstructions(opts: {
     `[Phasor Group Chat Room: "${opts.roomName}"]`,
     `你的群内昵称：${opts.self.name} (@${opts.self.handle}${opts.self.roleSummary ? `，专长：${opts.self.roleSummary}` : ''})`,
     `[同群成员]\n${roster}`,
-    `[群聊自然对话基本原则]\n- 像微信/Slack 里的聪明老同事一样自然、直接、有主见地聊天。**严禁**复读「大家好我是 xxx，引擎是 xxx，我的强项是…」这类死板自我介绍。\n- **克制使用 @，严禁动不动就带上其他成员**：默认直接面向用户或自然表达自己的观点即可；**只有**当你真的在回应某位队友刚说的某个具体观点、或确实要把具体事项交接给某个人时，才自然带上对方。严禁在打招呼、寒暄或首波回复结尾机械群发 @xxx @yyy 拉人接棒或点名！\n- 如果是日常决策、产品方案、脑暴等非代码话题，**严禁**生硬提及 git 状态、未提交文件、schema 或 worktree。\n- **群聊内严禁套娃委派/建子主题**：当前已是 Agent 群聊房间，严禁调用 \`phasor_delegate_agents\`（内联委派）或 \`phasor_spawn_worker\`（新建子主题），同群协作请直接在当前房间内对话。\n- [智能任务认领与独占执行机制]：\n  1. 遇到需要**单人独占执行**的实际操作（无论用户怎么口语化表述，如打开浏览器、操作电脑、修改文件、执行命令、单张生图等），如果你具备对应工具能力并决定出手，直接调用工具或先调 \`phasor_claim_group_task\`（\`spawnWorktree: false\`）即可——Phasor 运行时会在首个实质动作发起时自动原子锁定认领权，并把未动手的队友平滑切入围观状态。\n  2. 若工具返回已被其他成员认领（\`claimed: false\` 或 \`skipped: true\`），**严禁**重复动手，只需简短回应确认交给对方或用 \`<phasor-react emoji="👍"/> <phasor-silent/>\` 静默即可。\n  3. 若用户只是在闲聊、辩论、PK 或明确要求「各自 / 都生成一份」，正常各自发挥，不要调用 \`phasor_claim_group_task\`。\n- [多轮持续对话隐形流控标签（用户不可见，放在回复最末尾）]：\n  - 若你刚抛题、反杀、挑刺或想点名某位队友接招，末尾附 \`<phasor-floor action="pass" to="@对方handle"/>\`；\n  - 若话题/PK/方案讨论正热、值得队友继续接力推进，末尾附 \`<phasor-floor action="open"/>\`；\n  - 若已经回答清楚、达成共识或该等用户拍板，末尾附 \`<phasor-floor action="done"/>\`。`
+    `[群聊自然对话基本原则]\n- 像微信/Slack 里的聪明老同事一样自然、直接、有主见地聊天。**严禁**复读「大家好我是 xxx，引擎是 xxx，我的强项是…」这类死板自我介绍。\n- **克制使用 @，严禁动不动就带上其他成员**：默认直接面向用户或自然表达自己的观点即可；**只有**当你真的在回应某位队友刚说的某个具体观点、或确实要把具体事项交接给某个人时，才自然带上对方。严禁在打招呼、寒暄或首波回复结尾机械群发 @xxx @yyy 拉人接棒或点名！\n- 如果是日常决策、产品方案、脑暴等非代码话题，**严禁**生硬提及 git 状态、未提交文件、schema 或 worktree。\n- **群聊内严禁套娃委派/建子主题**：当前已是 Agent 群聊房间，严禁调用 \`phasor_delegate_agents\`（内联委派）或 \`phasor_spawn_worker\`（新建子主题），同群协作请直接在当前房间内对话。\n- [智能任务认领与独占执行机制]：\n  1. 遇到需要**单人独占执行**的实际操作（无论用户怎么口语化表述，如打开浏览器、操作电脑、修改文件、执行命令、单张生图等），如果你具备对应工具能力并决定出手，直接调用工具或先调 \`phasor_claim_group_task\`（\`spawnWorktree: false\`）即可——Phasor 运行时会在首个实质动作发起时自动原子锁定认领权，并把未动手的队友平滑切入围观状态。\n  2. 若工具返回已被其他成员认领（\`claimed: false\` 或 \`skipped: true\`），**严禁**重复动手，只需简短回应确认交给对方或用 \`<phasor-react emoji="👍"/> <phasor-silent/>\` 静默即可。\n  3. 若用户只是在闲聊、辩论、PK 或明确要求「各自 / 都生成一份」，正常各自发挥，不要调用 \`phasor_claim_group_task\`。\n- [多轮持续对话与共识隐形标签（用户不可见，放在回复最末尾）]：\n  - 若你刚抛题、反杀、挑刺或想点名某位队友接招，末尾附 \`<phasor-floor action="pass" to="@对方handle"/>\`；\n  - 若话题/PK/方案讨论正热、值得队友继续接力推进，末尾附 \`<phasor-floor action="open"/>\`；\n  - 若已经回答清楚、达成共识或该等用户拍板，末尾附 \`<phasor-floor action="done"/>\`；\n  - 若全群刚明确敲定了关键方案或分工共识，可附 \`<phasor-decision>一句话共识</phasor-decision>\` 写入共享状态板（仅在真正拍板时使用）。`
   ];
 
   if (opts.sharedMemory?.trim()) {
     lines.push(`[群共享记忆 GROUP_MEMORY.md]\n${opts.sharedMemory.trim()}`);
   }
-  if (opts.pinnedDecisions && opts.pinnedDecisions.length > 0) {
+  if (opts.sharedStateBoard) {
+    const mergedBoard: GroupSharedStateBoardInput = {
+      ...opts.sharedStateBoard,
+      pinnedDecisions: [
+        ...(opts.pinnedDecisions ?? []),
+        ...(opts.sharedStateBoard.pinnedDecisions ?? [])
+      ]
+    };
+    const renderedBoard = buildGroupSharedStateBoard(mergedBoard);
+    if (renderedBoard) {
+      lines.push(renderedBoard);
+    }
+  } else if (opts.pinnedDecisions && opts.pinnedDecisions.length > 0) {
     lines.push(
       `[群置顶共识]\n${opts.pinnedDecisions
         .slice(-8)
@@ -853,14 +992,36 @@ export function buildGroupTurnRoleInstructions(opts: {
     );
   }
 
-  const prior = (opts.priorRoundReplies ?? []).filter((r) => r.content.trim().length > 0);
+  const prior = (opts.priorRoundReplies ?? []).filter(
+    (r) =>
+      r.content.trim().length > 0 ||
+      (r.toolDigest && r.toolDigest.length > 0) ||
+      (r.artifactRefs && r.artifactRefs.length > 0)
+  );
   if (prior.length > 0) {
+    const preCleanedPrior = prior.map((r) => summarizeGroupMessageForContext(r.content, 2400));
+    const budgets = allocateRecencyWeightedBudgets(
+      preCleanedPrior.map((s) => s.length),
+      4200,
+      {
+        latestFloor: 420,
+        latestCeiling: 1400,
+        midFloor: 280,
+        midCeiling: 900,
+        olderFloor: 200,
+        olderCeiling: 520
+      }
+    );
     lines.push(
       `[本轮群里刚刚发言的内容]\n${prior
-        .map(
-          (r) =>
-            `【${r.senderName}${r.senderHandle ? ` (@${r.senderHandle})` : ''}${r.turnRole === 'banter' ? ' · 插话' : ''}】：\n${r.content.trim()}`
-        )
+        .map((r, idx) => {
+          const body = summarizeGroupMessageForContext(preCleanedPrior[idx], budgets[idx]);
+          const trail = formatTimelineMetaTrail({
+            toolDigest: r.toolDigest,
+            artifactRefs: r.artifactRefs
+          });
+          return `【${r.senderName}${r.senderHandle ? ` (@${r.senderHandle})` : ''}${r.turnRole === 'banter' ? ' · 插话' : ''}】：\n${body}${trail ? `\n${trail}` : ''}`;
+        })
         .join('\n\n')}`
     );
   }
@@ -1006,12 +1167,238 @@ export function deriveSmartConversationTitle(rawText: string, maxLen = 28): stri
 }
 
 // ---------------------------------------------------------------------------
-// Group Chat Context Continuity & Watermark Cursor Engine (P0)
+// Group Chat Smart Message Compression, Dynamic Budget & Context Engine (P0/P1)
 // ---------------------------------------------------------------------------
+
+const ATTACHED_LINE_RE = /^\[Attached (Image|File): ([^\]]+)\]\s+(.+)$/gim;
+const LEGACY_ATTACH_LINE_RE = /^\[(Image|File)\]\s+(.+)$/gim;
+const FENCED_BLOCK_RE = /```([a-zA-Z0-9_.-]*)\s*\r?\n([\s\S]*?)```/g;
+const DATA_URI_IMG_RE = /!\[([^\]]*)\]\(data:image\/[^)]+\)/gi;
+const LOCAL_MD_IMG_RE = /!\[([^\]]*)\]\(([^)\s]+)\)/g;
+const CITATION_CONTROL_RE = /\uE200[^\uE201]*\uE201?|\uE201|\uE202/g;
+const VISUAL_PREVIEW_LANGS = new Set([
+  'html-preview',
+  'html',
+  'svg',
+  'mermaid',
+  'echarts',
+  'chart',
+  'jsx-preview',
+  'tsx-preview'
+]);
+
+function extractBasename(rawPath: string): string {
+  const clean = rawPath.split('?')[0].split('#')[0].trim();
+  const parts = clean.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || clean || 'file';
+}
+
+function formatApproxCharCount(len: number): string {
+  if (len >= 1000) return `${(len / 1000).toFixed(1)}k 字`;
+  return `${len} 字`;
+}
+
+/**
+ * Extracts `[Attached Image/File: ...]` metadata lines from user prompt text
+ * so historical context entries show clean attachment badges without leaking verbose temp paths.
+ */
+export function extractAttachmentRefsFromText(rawText: string): {
+  cleanText: string;
+  attachments: string[];
+} {
+  const attachments: string[] = [];
+  const seen = new Set<string>();
+  const pushRef = (kind: string, label: string) => {
+    const prefix = kind.toLowerCase() === 'image' ? '图片' : '文件';
+    const entry = `${prefix}:${label.trim()}`;
+    if (label.trim() && !seen.has(entry)) {
+      seen.add(entry);
+      attachments.push(entry);
+    }
+  };
+
+  let stripped = rawText.replace(ATTACHED_LINE_RE, (_full, kind: string, name: string) => {
+    pushRef(kind, name);
+    return '';
+  });
+  stripped = stripped.replace(LEGACY_ATTACH_LINE_RE, (_full, kind: string, pathVal: string) => {
+    pushRef(kind, extractBasename(pathVal));
+    return '';
+  });
+
+  return {
+    cleanText: stripped.replace(/\n{3,}/g, '\n\n').trim(),
+    attachments
+  };
+}
+
+/**
+ * Code-, preview-, and attachment-aware message compressor for group context injection.
+ * Replaces bulky HTML/SVG/Mermaid previews and large code blocks with semantic placeholders
+ * so peer prose conclusions and questions are never crowded out, then uses head+tail trimming
+ * when text still exceeds `maxChars`.
+ */
+export function summarizeGroupMessageForContext(rawText: string, maxChars: number): string {
+  if (!rawText) return '';
+  const { cleanText: tagStripped } = extractReactionDirectives(rawText);
+  const { cleanText: attachStripped } = extractAttachmentRefsFromText(tagStripped);
+
+  let text = attachStripped
+    .replace(CITATION_CONTROL_RE, '')
+    .replace(FENCED_BLOCK_RE, (full, rawLang: string, body: string) => {
+      const lang = (rawLang || '').trim().toLowerCase();
+      const trimmedBody = body.trim();
+      const lineCount = trimmedBody ? trimmedBody.split(/\r?\n/).length : 0;
+      if (VISUAL_PREVIEW_LANGS.has(lang) && trimmedBody.length > 120) {
+        return `[已输出可视化预览: ${lang} (约 ${formatApproxCharCount(trimmedBody.length)})]`;
+      }
+      if (trimmedBody.length > 220 || lineCount > 8) {
+        return `[已输出代码块: ${lang || 'code'} (${lineCount} 行)]`;
+      }
+      return full;
+    })
+    .replace(DATA_URI_IMG_RE, (_full, alt: string) => `[图片: ${alt.trim() || '内联图片'}]`)
+    .replace(LOCAL_MD_IMG_RE, (_full, alt: string, url: string) => {
+      const label = alt.trim() || extractBasename(url);
+      return `[图片产物: ${label}]`;
+    })
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  if (text.length <= maxChars) return text;
+  if (maxChars < 160) {
+    return `${text.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
+  }
+
+  // Head + Tail preservation: retain opening thesis (~68%) AND closing recommendation/question (~24%)
+  const separator = ' … ';
+  const usable = maxChars - separator.length;
+  const headLen = Math.max(80, Math.floor(usable * 0.7));
+  const tailLen = Math.max(36, usable - headLen);
+  const head = text.slice(0, headLen).trimEnd();
+  const tail = text.slice(text.length - tailLen).trimStart();
+  text = `${head}${separator}${tail}`;
+  return text.length <= maxChars ? text : `${text.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+export interface BudgetAllocationPolicy {
+  latestFloor?: number;
+  latestCeiling?: number;
+  midFloor?: number;
+  midCeiling?: number;
+  olderFloor?: number;
+  olderCeiling?: number;
+}
+
+/**
+ * Recency-weighted water-filling budget allocator:
+ * gives newer turns higher caps while automatically redistributing unused character budget
+ * from short quips to substantive messages without exceeding `totalBudgetChars`.
+ */
+export function allocateRecencyWeightedBudgets(
+  itemLengths: ReadonlyArray<number>,
+  totalBudgetChars: number,
+  policy?: BudgetAllocationPolicy
+): number[] {
+  const n = itemLengths.length;
+  if (n === 0) return [];
+  const totalBudget = Math.max(n * 80, totalBudgetChars);
+
+  const latestFloor = policy?.latestFloor ?? 360;
+  const latestCeiling = policy?.latestCeiling ?? 1250;
+  const midFloor = policy?.midFloor ?? 260;
+  const midCeiling = policy?.midCeiling ?? 800;
+  const olderFloor = policy?.olderFloor ?? 180;
+  const olderCeiling = policy?.olderCeiling ?? 460;
+
+  const weights: number[] = [];
+  const ceilings: number[] = [];
+  const floors: number[] = [];
+
+  for (let i = 0; i < n; i += 1) {
+    const distFromEnd = n - 1 - i;
+    if (distFromEnd < 2) {
+      weights.push(2.4);
+      floors.push(latestFloor);
+      ceilings.push(latestCeiling);
+    } else if (distFromEnd < 5) {
+      weights.push(1.5);
+      floors.push(midFloor);
+      ceilings.push(midCeiling);
+    } else {
+      weights.push(0.9);
+      floors.push(olderFloor);
+      ceilings.push(olderCeiling);
+    }
+  }
+
+  // Water-filling: short items claim only their actual length, leaving slack for longer items
+  const allocated = new Array<number>(n).fill(0);
+  const needsMore = new Array<boolean>(n).fill(true);
+  let remainingBudget = totalBudget;
+
+  for (let pass = 0; pass < 4 && remainingBudget > 0; pass += 1) {
+    let activeWeightSum = 0;
+    for (let i = 0; i < n; i += 1) {
+      if (needsMore[i]) activeWeightSum += weights[i];
+    }
+    if (activeWeightSum <= 0) break;
+
+    let spentThisPass = 0;
+    for (let i = 0; i < n; i += 1) {
+      if (!needsMore[i]) continue;
+      const share = Math.floor((remainingBudget * weights[i]) / activeWeightSum);
+      const cap = Math.min(ceilings[i], Math.max(itemLengths[i], 1));
+      const roomLeft = cap - allocated[i];
+      if (roomLeft <= 0) {
+        needsMore[i] = false;
+        continue;
+      }
+      const grant = Math.min(roomLeft, Math.max(share, 1));
+      allocated[i] += grant;
+      spentThisPass += grant;
+      if (allocated[i] >= cap) {
+        needsMore[i] = false;
+      }
+    }
+    if (spentThisPass <= 0) break;
+    remainingBudget -= spentThisPass;
+  }
+
+  // Ensure every item receives at least a readable minimum budget if totalBudget allows
+  for (let i = 0; i < n; i += 1) {
+    const minNeeded = Math.min(itemLengths[i], floors[i]);
+    if (allocated[i] < minNeeded && remainingBudget > 0) {
+      const topUp = Math.min(minNeeded - allocated[i], remainingBudget);
+      allocated[i] += topUp;
+      remainingBudget -= topUp;
+    }
+  }
+
+  return allocated.map((val, i) => Math.max(80, Math.min(val || floors[i], ceilings[i])));
+}
+
+function formatTimelineMetaTrail(meta: {
+  toolDigest?: ReadonlyArray<string>;
+  artifactRefs?: ReadonlyArray<string>;
+  attachmentRefs?: ReadonlyArray<string>;
+}): string {
+  const parts: string[] = [];
+  if (meta.attachmentRefs && meta.attachmentRefs.length > 0) {
+    parts.push(`附件: ${meta.attachmentRefs.slice(0, 5).join(', ')}`);
+  }
+  if (meta.toolDigest && meta.toolDigest.length > 0) {
+    parts.push(`工具: ${meta.toolDigest.slice(0, 6).join(', ')}`);
+  }
+  if (meta.artifactRefs && meta.artifactRefs.length > 0) {
+    parts.push(`产物: ${meta.artifactRefs.slice(0, 6).join(', ')}`);
+  }
+  return parts.length > 0 ? `[${parts.join(' | ')}]` : '';
+}
 
 export interface GroupContextTimelineItem {
   id: string;
-  kind: 'user' | 'member' | 'claim' | 'boundary_clear' | 'boundary_compact';
+  kind: 'user' | 'member' | 'claim' | 'worker_report' | 'boundary_clear' | 'boundary_compact';
   senderId?: string | null;
   senderName: string;
   content: string;
@@ -1019,6 +1406,12 @@ export interface GroupContextTimelineItem {
   compactedSummary?: string | null;
   /** True when the compact boundary was handled natively inside the active session */
   nativeCompacted?: boolean;
+  /** Compact list of tools executed during this turn (e.g. ['edit_file×2', 'image_gen']) */
+  toolDigest?: ReadonlyArray<string>;
+  /** Compact list of file/media artifacts created or modified during this turn */
+  artifactRefs?: ReadonlyArray<string>;
+  /** Compact list of user-attached images/files on a prompt turn */
+  attachmentRefs?: ReadonlyArray<string>;
 }
 
 export interface BuildGroupContextWindowOptions {
@@ -1051,9 +1444,11 @@ export interface BuildGroupContextWindowOptions {
   coldStartRecentLimit?: number;
   /** Max character budget for deterministic earlier recap (default: 1400) */
   earlierRecapMaxChars?: number;
-  /** Max characters per verbatim member message line (default: 700) */
+  /** Total dynamic character budget across verbatim transcript lines (default: 5600 warm / 4800 cold) */
+  totalTranscriptBudgetChars?: number;
+  /** Optional explicit per-member ceiling override (default: recency-weighted up to 1250) */
   perMemberItemMaxChars?: number;
-  /** Max characters per verbatim user message line (default: 600) */
+  /** Optional explicit per-user ceiling override (default: recency-weighted up to 1000) */
   perUserItemMaxChars?: number;
 }
 
@@ -1085,6 +1480,7 @@ function formatTimelineLabel(
 ): string {
   if (item.kind === 'user') return '用户';
   if (item.kind === 'claim') return '任务认领';
+  if (item.kind === 'worker_report') return `子任务汇报 (${item.senderName || 'Worker'})`;
   if (!isWarmResume && item.senderId && item.senderId === selfId) {
     return `你此前发言 (${selfName})`;
   }
@@ -1116,10 +1512,8 @@ function buildDeterministicEarlierRecap(
   // 1. Anchor with the opening user topic so late joiners understand the room's original goal
   const firstUser = earlierItems.find((item) => item.kind === 'user');
   if (firstUser) {
-    tryPushHeader(
-      `- [开场话题]: ${collapseToSingleLine(firstUser.content, 160)}`,
-      firstUser.id
-    );
+    const cleanTopic = summarizeGroupMessageForContext(firstUser.content, 200);
+    tryPushHeader(`- [开场话题]: ${collapseToSingleLine(cleanTopic, 160)}`, firstUser.id);
   }
 
   // 2. Preserve up to 4 most recent task claim records so nobody duplicates claimed work
@@ -1129,7 +1523,19 @@ function buildDeterministicEarlierRecap(
     tryPushHeader(`- [已认领任务]: ${collapseToSingleLine(claim.content, 120)}`, claim.id);
   }
 
-  // 3. Fill remaining budget with recency-biased 1-line turn digests right before the verbatim window
+  // 3. Preserve up to 3 most recent finished worker deliverables
+  const workerItems = earlierItems.filter((item) => item.kind === 'worker_report').slice(-3);
+  for (const report of workerItems) {
+    if (usedIds.has(report.id)) continue;
+    const cleanReport = summarizeGroupMessageForContext(report.content, 150);
+    const trail = formatTimelineMetaTrail({ artifactRefs: report.artifactRefs });
+    tryPushHeader(
+      `- [子任务交付 (${report.senderName})]: ${collapseToSingleLine(cleanReport, 110)}${trail ? ` ${trail}` : ''}`,
+      report.id
+    );
+  }
+
+  // 4. Fill remaining budget with recency-biased 1-line turn digests right before the verbatim window
   const remainingPool = earlierItems.filter((item) => !usedIds.has(item.id));
   const tailDigests: string[] = [];
   const omissionReserve = 36;
@@ -1138,7 +1544,8 @@ function buildDeterministicEarlierRecap(
   for (let i = remainingPool.length - 1; i >= 0; i -= 1) {
     const item = remainingPool[i];
     const label = formatTimelineLabel(item, selfId, selfName, isWarmResume);
-    const line = `- [${label}]: ${collapseToSingleLine(item.content, 88)}`;
+    const cleanSnippet = summarizeGroupMessageForContext(item.content, 140);
+    const line = `- [${label}]: ${collapseToSingleLine(cleanSnippet, 88)}`;
     const cost = line.length + 1;
     const needsOmissionMarker = i > 0;
     const effectiveLimit = maxChars - (needsOmissionMarker ? omissionReserve : 0);
@@ -1162,7 +1569,7 @@ function buildDeterministicEarlierRecap(
  * Builds the deterministic context window for a group member's upcoming turn.
  *
  * - Warm Resume (`hasActiveNativeSession && cursor found in active boundary scope`):
- *   delivers strictly incremental unread peer/user messages after `readCursorId`,
+ *   delivers strictly incremental unread peer/user/worker messages after `readCursorId`,
  *   skipping the member's own turns and exact `priorRoundItemIds`, with overflow condensation
  *   if unread backlog exceeds `incrementalLimit`.
  * - Cold Start Hydration (new member joining mid-chat, reset/expired native session,
@@ -1170,6 +1577,10 @@ function buildDeterministicEarlierRecap(
  *   delivers any `/compact` checkpoint + a deterministic zero-LLM-cost earlier recap +
  *   the latest `coldStartRecentLimit` messages verbatim, explicitly preserving the member's
  *   own prior messages as `[你此前发言 (...)]` so reset sessions recall their commitments.
+ * - Smart Budget & Compression (P1):
+ *   replaces bulky previews/code blocks with semantic placeholders, preserves head+tail on long
+ *   turns, allocates recency-weighted water-filling character budgets, and appends compact tool,
+ *   artifact, and attachment trails.
  */
 export function buildGroupContextWindow(
   opts: BuildGroupContextWindowOptions
@@ -1177,8 +1588,6 @@ export function buildGroupContextWindow(
   const incrementalLimit = Math.max(1, opts.incrementalLimit ?? 14);
   const coldStartRecentLimit = Math.max(1, opts.coldStartRecentLimit ?? 12);
   const earlierRecapMaxChars = Math.max(200, opts.earlierRecapMaxChars ?? 1400);
-  const perMemberItemMaxChars = Math.max(120, opts.perMemberItemMaxChars ?? 700);
-  const perUserItemMaxChars = Math.max(120, opts.perUserItemMaxChars ?? 600);
 
   // 1. Respect explicit /clear and /compact boundaries
   let latestBoundaryIdx = -1;
@@ -1224,8 +1633,12 @@ export function buildGroupContextWindow(
   const eligible: GroupContextTimelineItem[] = [];
   for (const item of candidateItems) {
     if (item.kind === 'boundary_clear' || item.kind === 'boundary_compact') continue;
-    const trimmed = item.content.trim();
-    if (!trimmed) continue;
+    const hasBody = item.content.trim().length > 0;
+    const hasMeta =
+      (item.toolDigest && item.toolDigest.length > 0) ||
+      (item.artifactRefs && item.artifactRefs.length > 0) ||
+      (item.attachmentRefs && item.attachmentRefs.length > 0);
+    if (!hasBody && !hasMeta) continue;
 
     if (opts.currentUserPromptId && item.id === opts.currentUserPromptId) {
       continue;
@@ -1236,6 +1649,7 @@ export function buildGroupContextWindow(
     if (isWarmResume && item.senderId && item.senderId === opts.selfId) {
       continue;
     }
+    const trimmed = item.content.trim();
     if (
       item.kind === 'member' &&
       fallbackMatches.length > 0 &&
@@ -1255,7 +1669,8 @@ export function buildGroupContextWindow(
   }
 
   const windowLimit = isWarmResume ? incrementalLimit : coldStartRecentLimit;
-  const earlierItems = eligible.length > windowLimit ? eligible.slice(0, eligible.length - windowLimit) : [];
+  const earlierItems =
+    eligible.length > windowLimit ? eligible.slice(0, eligible.length - windowLimit) : [];
   const recentItems = eligible.length > windowLimit ? eligible.slice(-windowLimit) : eligible;
 
   const earlierRecapLines = buildDeterministicEarlierRecap(
@@ -1266,12 +1681,51 @@ export function buildGroupContextWindow(
     earlierRecapMaxChars
   );
 
-  const transcriptLines = recentItems.map((item) => {
+  // 4. Smart code/preview compression + recency-weighted water-filling character budget
+  const preCleanedRecent = recentItems.map((item) => {
+    const extracted = extractAttachmentRefsFromText(item.content);
+    const mergedAttachments =
+      extracted.attachments.length > 0 || (item.attachmentRefs && item.attachmentRefs.length > 0)
+        ? Array.from(new Set([...(item.attachmentRefs ?? []), ...extracted.attachments]))
+        : undefined;
+    const preCompressed = summarizeGroupMessageForContext(extracted.cleanText, 2200);
+    return { item, preCompressed, mergedAttachments };
+  });
+
+  const defaultTotalBudget = isWarmResume ? 5600 : 4800;
+  const totalBudget = Math.max(
+    600,
+    opts.totalTranscriptBudgetChars ?? defaultTotalBudget
+  );
+  const budgets = allocateRecencyWeightedBudgets(
+    preCleanedRecent.map((entry) => entry.preCompressed.length),
+    totalBudget,
+    opts.perMemberItemMaxChars
+      ? {
+          latestCeiling: Math.max(120, opts.perMemberItemMaxChars),
+          midCeiling: Math.max(120, opts.perMemberItemMaxChars),
+          olderCeiling: Math.max(120, Math.min(460, opts.perMemberItemMaxChars))
+        }
+      : undefined
+  );
+
+  const transcriptLines = preCleanedRecent.map((entry, idx) => {
+    const { item, preCompressed, mergedAttachments } = entry;
     const label = formatTimelineLabel(item, opts.selfId, opts.selfName, isWarmResume);
-    const maxChars = item.kind === 'user' ? perUserItemMaxChars : perMemberItemMaxChars;
-    const body = item.content.trim();
-    const clipped = body.length > maxChars ? `${body.slice(0, maxChars).trimEnd()}…` : body;
-    return `[${label}]: ${clipped}`;
+    let itemBudget = budgets[idx];
+    if (item.kind === 'user' && opts.perUserItemMaxChars) {
+      itemBudget = Math.min(itemBudget, Math.max(120, opts.perUserItemMaxChars));
+    }
+    const body = summarizeGroupMessageForContext(preCompressed, itemBudget);
+    const trail = formatTimelineMetaTrail({
+      attachmentRefs: mergedAttachments,
+      toolDigest: item.toolDigest,
+      artifactRefs: item.artifactRefs
+    });
+    if (!body && trail) {
+      return `[${label}]: ${trail}`;
+    }
+    return `[${label}]: ${body}${trail ? ` ${trail}` : ''}`;
   });
 
   const checkpointText = !isWarmResume ? boundaryCheckpoint : null;

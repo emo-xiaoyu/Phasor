@@ -907,6 +907,16 @@ export const AgentGroupTaskClaimSchema = z.object({
 });
 export type AgentGroupTaskClaim = z.infer<typeof AgentGroupTaskClaimSchema>;
 
+export const AgentGroupPinnedDecisionSchema = z.object({
+  id: z.string(),
+  content: z.string().min(1),
+  sourceNodeId: z.string().nullable().default(null),
+  authorMemberId: z.string().nullable().default(null),
+  authorName: z.string().nullable().default(null),
+  createdAt: z.string()
+});
+export type AgentGroupPinnedDecision = z.infer<typeof AgentGroupPinnedDecisionSchema>;
+
 export const AgentGroupConfigSchema = z.object({
   enabled: z.boolean().default(true),
   members: z.array(AgentGroupMemberSchema).min(1),
@@ -917,6 +927,7 @@ export const AgentGroupConfigSchema = z.object({
   rotationCursor: z.number().int().min(0).default(0),
   readCursors: z.record(z.string(), z.string()).default({}),
   claims: z.array(AgentGroupTaskClaimSchema).optional(),
+  pinnedDecisions: z.array(AgentGroupPinnedDecisionSchema).optional(),
   autoTitlePending: z.boolean().optional()
 });
 export type AgentGroupConfig = z.infer<typeof AgentGroupConfigSchema>;

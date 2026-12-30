@@ -8,12 +8,14 @@ import {
   buildGroupTurnRoleInstructions,
   deleteBotSkill,
   ensureBotWorkspaceFiles,
+  extractAttachmentRefsFromText,
   extractReactionDirectives,
   formatBotSkillsPromptContext,
   formatGroupContextWindowSections,
   type GroupContextTimelineItem,
   type GroupContextWindowResult,
   type GroupParticipantSpec,
+  type GroupSharedStateBoardInput,
   listBotSkills,
   listBotWorkspaceFiles,
   type PhasorStore,
@@ -1306,8 +1308,12 @@ export class BotFleetService {
   ): BotGroup | null {
     const grp = this.store.getBotGroup(groupId);
     if (!grp) return null;
-    const trimmed = input.content.trim();
+    const trimmed = input.content.replace(/\s+/g, ' ').trim();
     if (!trimmed) return grp;
+    const norm = trimmed.toLowerCase();
+    if ((grp.pinnedDecisions ?? []).some((p) => p.content.trim().toLowerCase() === norm)) {
+      return grp;
+    }
     const pin: BotGroupPinnedDecision = {
       id: `pin-${crypto.randomUUID().slice(0, 8)}`,
       content: trimmed,
@@ -1693,6 +1699,7 @@ export class BotFleetService {
       senderHandle: string;
       content: string;
       turnRole: GroupTurnRole;
+      toolDigest?: ReadonlyArray<string>;
     }> = [];
     const primaryTargetNames = planned.primaryMemberIds
       .map((id) => members.find((m) => m.id === id)?.name)
@@ -1794,12 +1801,14 @@ export class BotFleetService {
             msg.content.trim() &&
             botObj
           ) {
+            const msgTools = this.summarizeBotTraceTools(msg.trace);
             priorRoundReplies.push({
               messageId: msg.id,
               senderName: botObj.name,
               senderHandle: botObj.handle,
               content: msg.content.trim(),
-              turnRole
+              turnRole,
+              ...(msgTools.length > 0 ? { toolDigest: msgTools } : {})
             });
           }
           if (turnRole === 'primary' || turnRole === 'roundtable') {
@@ -2096,6 +2105,20 @@ export class BotFleetService {
     return res.message;
   }
 
+  private summarizeBotTraceTools(trace?: ReadonlyArray<BotMessageTraceStep>): string[] {
+    if (!trace || trace.length === 0) return [];
+    const counts = new Map<string, number>();
+    for (const step of trace) {
+      if (step.kind !== 'tool_call') continue;
+      const raw = step.title.replace(/^Tool:\s*/i, '').trim() || 'tool';
+      const concise = raw.replace(/^phasor_/, '').slice(0, 36);
+      counts.set(concise, (counts.get(concise) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .slice(0, 6)
+      .map(([name, count]) => (count > 1 ? `${name}×${count}` : name));
+  }
+
   private extractBotGroupTimeline(allMsgs: ReadonlyArray<BotMessage>): {
     items: GroupContextTimelineItem[];
     itemSenderById: Map<string, string | null>;
@@ -2106,24 +2129,37 @@ export class BotFleetService {
       if (m.status === 'failed' || m.status === 'aborted' || m.streaming) continue;
       if (!m.content.trim()) continue;
       if (m.senderKind === 'user') {
+        const { attachments } = extractAttachmentRefsFromText(m.content);
         items.push({
           id: m.id,
           kind: 'user',
           senderId: null,
           senderName: '用户',
-          content: m.content
+          content: m.content,
+          ...(attachments.length > 0 ? { attachmentRefs: attachments } : {})
         });
         itemSenderById.set(m.id, null);
       } else if (m.senderKind === 'bot') {
         const senderId = m.senderBotId ?? null;
+        const toolDigest = this.summarizeBotTraceTools(m.trace);
         items.push({
           id: m.id,
           kind: 'member',
           senderId,
           senderName: m.senderName || m.senderBotId || 'Bot',
-          content: m.content
+          content: m.content,
+          ...(toolDigest.length > 0 ? { toolDigest } : {})
         });
         itemSenderById.set(m.id, senderId);
+      } else if (m.senderKind === 'system' && m.spawnedTaskId) {
+        items.push({
+          id: m.id,
+          kind: 'worker_report',
+          senderId: null,
+          senderName: m.senderName || 'Worktree Worker',
+          content: m.content
+        });
+        itemSenderById.set(m.id, null);
       }
     }
     return { items, itemSenderById };
@@ -2146,6 +2182,7 @@ export class BotFleetService {
         senderHandle: string;
         content: string;
         turnRole: GroupTurnRole;
+        toolDigest?: ReadonlyArray<string>;
       }>;
       primaryTargetNames?: string[];
       replyQuote?: GroupReplyQuote | null;
@@ -2281,6 +2318,7 @@ export class BotFleetService {
         senderHandle: string;
         content: string;
         turnRole: GroupTurnRole;
+        toolDigest?: ReadonlyArray<string>;
       }>;
       primaryTargetNames?: string[];
       replyQuote?: GroupReplyQuote | null;
@@ -2350,6 +2388,32 @@ export class BotFleetService {
         .filter(Boolean)
         .join('\n\n');
 
+      const groupWorkerOutcomes = this.host
+        .listTasks()
+        .filter((t) => (t.tags ?? []).includes('bot-group-worker'))
+        .slice(-4)
+        .map((t) => {
+          let changedFiles: string[] = [];
+          try {
+            changedFiles = this.host.getDiff(t.id)?.changedFiles ?? [];
+          } catch {
+            changedFiles = [];
+          }
+          return {
+            title: t.title,
+            status: t.status,
+            changedFiles
+          };
+        });
+
+      const sharedStateBoard: GroupSharedStateBoardInput = {
+        pinnedDecisions: (ctx.group.pinnedDecisions ?? []).map((d) => ({
+          content: d.content,
+          authorName: d.authorName
+        })),
+        workerOutcomes: groupWorkerOutcomes
+      };
+
       const roleInstructions = buildGroupTurnRoleInstructions({
         self: {
           id: bot.id,
@@ -2372,7 +2436,7 @@ export class BotFleetService {
         isCrossTalk: ctx.isCrossTalk,
         pipelineStage: ctx.pipelineStage,
         sharedMemory: combinedSharedMemory,
-        pinnedDecisions: ctx.group.pinnedDecisions
+        sharedStateBoard
       });
 
       const contextSections = ctx.contextWindow
@@ -2988,13 +3052,22 @@ export class BotFleetService {
       s.status === 'running' ? { ...s, status: 'done' as const } : s
     );
     const { cleanText: actionStripped, actions } = this.parseAndAttachActions(accumulated);
-    const { cleanText, emojis } = extractReactionDirectives(actionStripped);
+    const { cleanText, emojis, decisions } = extractReactionDirectives(actionStripped);
     if (emojis.length > 0 && opts.reactionTargetMessageId) {
       for (const emoji of emojis) {
         this.addAutoBotMessageReaction(opts.reactionTargetMessageId, {
           emoji,
           actorId: bot.id,
           actorName: bot.name
+        });
+      }
+    }
+    if (opts.channelKind === 'group' && decisions.length > 0) {
+      for (const decision of decisions) {
+        this.pinGroupDecision(opts.channelId, {
+          content: decision,
+          sourceMessageId: placeholder.id,
+          authorName: bot.name
         });
       }
     }

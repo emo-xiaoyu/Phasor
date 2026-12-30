@@ -52,6 +52,7 @@ import {
   decideNextGroupFloorSpeaker,
   deriveSmartConversationTitle,
   EventTreeStore,
+  extractAttachmentRefsFromText,
   extractReactionDirectives,
   formatGroupContextWindowSections,
   getGroupDepthMaxFollowUps,
@@ -59,6 +60,7 @@ import {
   type GroupContextTimelineItem,
   type GroupFloorDirective,
   type GroupParticipantSpec,
+  type GroupSharedStateBoardInput,
   listGitChangedFiles,
   listRepoGitBranches,
   mergeWorktreeIntoBranch,
@@ -78,6 +80,7 @@ import type {
   AgentDetection,
   AgentGroupEligibility,
   AgentGroupMember,
+  AgentGroupPinnedDecision,
   AgentGroupPresence,
   AgentGroupTaskClaim,
   AgentId,
@@ -8907,12 +8910,124 @@ export class PhasorRuntime {
     });
   }
 
-  private extractGroupTimelineFromNodes(allNodes: ReadonlyArray<EventNode>): {
+  pinGroupDecision(
+    taskId: string,
+    input: {
+      content: string;
+      sourceNodeId?: string | null;
+      authorMemberId?: string | null;
+      authorName?: string | null;
+    }
+  ): AgentGroupPinnedDecision | null {
+    const task = this.store.getTask(taskId);
+    if (!task?.groupConfig?.enabled) return null;
+    const cleaned = input.content.replace(/\s+/g, ' ').trim();
+    if (cleaned.length < 3) return null;
+    const clipped = cleaned.length > 220 ? `${cleaned.slice(0, 219).trimEnd()}…` : cleaned;
+    const existing = task.groupConfig.pinnedDecisions ?? [];
+    const norm = clipped.toLowerCase();
+    const duplicate = existing.find((d) => d.content.trim().toLowerCase() === norm);
+    if (duplicate) return duplicate;
+
+    const created: AgentGroupPinnedDecision = {
+      id: `dec-${crypto.randomUUID().slice(0, 8)}`,
+      content: clipped,
+      sourceNodeId: input.sourceNodeId ?? null,
+      authorMemberId: input.authorMemberId ?? null,
+      authorName: input.authorName ?? null,
+      createdAt: new Date().toISOString()
+    };
+    const nextDecisions = [...existing, created].slice(-12);
+    this.updateTask(taskId, {
+      groupConfig: {
+        ...task.groupConfig,
+        pinnedDecisions: nextDecisions
+      }
+    });
+    return created;
+  }
+
+  private extractGroupTimelineFromNodes(
+    allNodes: ReadonlyArray<EventNode>,
+    artifacts: ReadonlyArray<Artifact> = []
+  ): {
     items: GroupContextTimelineItem[];
     itemSenderById: Map<string, string | null>;
     itemRunIdById: Map<string, string>;
+    toolDigestByRunId: Map<string, string[]>;
+    artifactRefsByRunId: Map<string, string[]>;
+    workerOutcomes: Array<{ title: string; status: string; changedFiles: string[] }>;
     resolveLegacyCursorId: (rawCursorId?: string | null) => string | null;
   } {
+    // Pre-pass: aggregate factual tool execution counts, artifact paths, and last message per runId
+    const toolCountsByRunId = new Map<string, Map<string, number>>();
+    const artifactSetsByRunId = new Map<string, Set<string>>();
+    const lastMessageNodeIdByRunId = new Map<string, string>();
+    const workerOutcomes: Array<{ title: string; status: string; changedFiles: string[] }> = [];
+
+    const addRunArtifact = (runId: string | null | undefined, filePath: string | null | undefined) => {
+      if (!runId || !filePath?.trim()) return;
+      let set = artifactSetsByRunId.get(runId);
+      if (!set) {
+        set = new Set<string>();
+        artifactSetsByRunId.set(runId, set);
+      }
+      set.add(filePath.trim());
+    };
+
+    for (const art of artifacts) {
+      addRunArtifact(art.runId, art.filePath);
+    }
+
+    for (const node of allNodes) {
+      const meta = node.meta as Record<string, unknown> | undefined;
+      if (node.type === 'tool_call') {
+        const rawTool =
+          (typeof meta?.toolName === 'string' && meta.toolName.trim()) ||
+          (typeof meta?.acpKind === 'string' && meta.acpKind.trim()) ||
+          node.title.replace(/^Tool:\s*/i, '').trim() ||
+          'tool';
+        const conciseTool = rawTool.replace(/^phasor_/, '').slice(0, 36);
+        let counts = toolCountsByRunId.get(node.runId);
+        if (!counts) {
+          counts = new Map<string, number>();
+          toolCountsByRunId.set(node.runId, counts);
+        }
+        counts.set(conciseTool, (counts.get(conciseTool) ?? 0) + 1);
+
+        const locs = Array.isArray(meta?.locations) ? meta.locations : [];
+        const acpKind = typeof meta?.acpKind === 'string' ? meta.acpKind : '';
+        if (acpKind === 'edit' || acpKind === 'write' || acpKind === 'delete') {
+          for (const loc of locs) {
+            const fp =
+              loc && typeof loc === 'object' && typeof (loc as { path?: unknown }).path === 'string'
+                ? (loc as { path: string }).path
+                : null;
+            addRunArtifact(node.runId, fp);
+          }
+        }
+      } else if (node.type === 'artifact') {
+        const fp = typeof meta?.filePath === 'string' ? meta.filePath : null;
+        addRunArtifact(node.runId, fp);
+      } else if (node.type === 'message' && node.content.trim() && !meta?.emptyReplyRecovery) {
+        lastMessageNodeIdByRunId.set(node.runId, node.id);
+      }
+    }
+
+    const toolDigestByRunId = new Map<string, string[]>();
+    for (const [runId, counts] of toolCountsByRunId.entries()) {
+      const entries = [...counts.entries()]
+        .slice(0, 6)
+        .map(([name, count]) => (count > 1 ? `${name}×${count}` : name));
+      if (entries.length > 0) toolDigestByRunId.set(runId, entries);
+    }
+
+    const artifactRefsByRunId = new Map<string, string[]>();
+    for (const [runId, set] of artifactSetsByRunId.entries()) {
+      const refs = [...set].slice(0, 6);
+      if (refs.length > 0) artifactRefsByRunId.set(runId, refs);
+    }
+
     const items: GroupContextTimelineItem[] = [];
     const itemSenderById = new Map<string, string | null>();
     const itemRunIdById = new Map<string, string>();
@@ -8958,12 +9073,14 @@ export class PhasorRuntime {
       }
 
       if (node.type === 'prompt' && meta?.isGroupUserPrompt) {
+        const { attachments } = extractAttachmentRefsFromText(node.content);
         items.push({
           id: node.id,
           kind: 'user',
           senderId: null,
           senderName: '用户',
-          content: node.content
+          content: node.content,
+          ...(attachments.length > 0 ? { attachmentRefs: attachments } : {})
         });
         itemSenderById.set(node.id, null);
         itemRunIdById.set(node.id, node.runId);
@@ -8995,6 +9112,32 @@ export class PhasorRuntime {
         continue;
       }
 
+      if (node.type === 'handover' && meta?.workerUpdate === true && node.content.trim()) {
+        const workerTitle =
+          typeof meta.workerTitle === 'string' && meta.workerTitle.trim()
+            ? meta.workerTitle.trim()
+            : node.title || node.agentId;
+        const workerStatus =
+          typeof meta.workerStatus === 'string' && meta.workerStatus ? meta.workerStatus : 'completed';
+        const changedFiles = Array.isArray(meta.changedFiles)
+          ? meta.changedFiles.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+          : [];
+        workerOutcomes.push({ title: workerTitle, status: workerStatus, changedFiles });
+        items.push({
+          id: node.id,
+          kind: 'worker_report',
+          senderId: null,
+          senderName: workerTitle,
+          content: node.content,
+          ...(changedFiles.length > 0 ? { artifactRefs: changedFiles.slice(0, 6) } : {})
+        });
+        itemSenderById.set(node.id, null);
+        itemRunIdById.set(node.id, node.runId);
+        itemSourceNodeIndices.push(i);
+        itemIdSet.add(node.id);
+        continue;
+      }
+
       if (node.type === 'message' && node.content.trim() && !meta?.emptyReplyRecovery) {
         const senderMemberId =
           typeof meta?.groupMemberId === 'string' && meta.groupMemberId ? meta.groupMemberId : null;
@@ -9002,12 +9145,17 @@ export class PhasorRuntime {
           typeof meta?.groupMemberName === 'string' && meta.groupMemberName
             ? meta.groupMemberName
             : node.agentId;
+        const isLastMsgForRun = lastMessageNodeIdByRunId.get(node.runId) === node.id;
+        const toolDigest = isLastMsgForRun ? toolDigestByRunId.get(node.runId) : undefined;
+        const artifactRefs = isLastMsgForRun ? artifactRefsByRunId.get(node.runId) : undefined;
         items.push({
           id: node.id,
           kind: 'member',
           senderId: senderMemberId,
           senderName,
-          content: node.content
+          content: node.content,
+          ...(toolDigest ? { toolDigest } : {}),
+          ...(artifactRefs ? { artifactRefs } : {})
         });
         itemSenderById.set(node.id, senderMemberId);
         itemRunIdById.set(node.id, node.runId);
@@ -9029,7 +9177,15 @@ export class PhasorRuntime {
       return null;
     };
 
-    return { items, itemSenderById, itemRunIdById, resolveLegacyCursorId };
+    return {
+      items,
+      itemSenderById,
+      itemRunIdById,
+      toolDigestByRunId,
+      artifactRefsByRunId,
+      workerOutcomes,
+      resolveLegacyCursorId
+    };
   }
 
   private hasActiveGroupMemberSession(task: Task, member: AgentGroupMember): boolean {
@@ -9054,6 +9210,8 @@ export class PhasorRuntime {
       senderHandle: string;
       content: string;
       turnRole: GroupTurnRole;
+      toolDigest?: ReadonlyArray<string>;
+      artifactRefs?: ReadonlyArray<string>;
     }>;
     primaryTargetNames: string[];
     replyQuote?: StartRunInput['replyQuote'];
@@ -9066,8 +9224,12 @@ export class PhasorRuntime {
   }): string {
     const groupCfg = opts.task.groupConfig!;
     const allNodes = this.trees.list(opts.task.id);
-    const { items: timelineItems, resolveLegacyCursorId } =
-      this.extractGroupTimelineFromNodes(allNodes);
+    const taskArtifacts = this.store.listArtifacts(opts.task.id);
+    const {
+      items: timelineItems,
+      workerOutcomes,
+      resolveLegacyCursorId
+    } = this.extractGroupTimelineFromNodes(allNodes, taskArtifacts);
     const readCursorId = resolveLegacyCursorId(groupCfg.readCursors?.[opts.member.id]);
     const hasActiveNativeSession = this.hasActiveGroupMemberSession(opts.task, opts.member);
 
@@ -9089,6 +9251,25 @@ export class PhasorRuntime {
         content: r.content
       }))
     });
+
+    const sharedStateBoard: GroupSharedStateBoardInput = {
+      pinnedDecisions: (groupCfg.pinnedDecisions ?? []).map((d) => ({
+        content: d.content,
+        authorName: d.authorName
+      })),
+      claims: (groupCfg.claims ?? []).map((c) => ({
+        title: c.title,
+        claimedByName: c.claimedByName,
+        status: c.status,
+        workerTaskId: c.workerTaskId
+      })),
+      recentArtifacts: taskArtifacts.slice(-12).map((a) => ({
+        filePath: a.filePath,
+        changeType: a.changeType,
+        summary: a.summary
+      })),
+      workerOutcomes
+    };
 
     const participants: GroupParticipantSpec[] = opts.members.map((m) => ({
       id: m.id,
@@ -9124,7 +9305,8 @@ export class PhasorRuntime {
       isPostClaimBanter: opts.isPostClaimBanter,
       floorPromptHint: opts.floorPromptHint,
       relayStep: opts.relayStep,
-      sharedMemory: groupCfg.systemPrompt || undefined
+      sharedMemory: groupCfg.systemPrompt || undefined,
+      sharedStateBoard
     });
 
     const sections: string[] = [roleBlock, ...formatGroupContextWindowSections(contextWindow)];
@@ -9325,6 +9507,8 @@ export class PhasorRuntime {
       senderHandle: string;
       content: string;
       turnRole: GroupTurnRole;
+      toolDigest?: ReadonlyArray<string>;
+      artifactRefs?: ReadonlyArray<string>;
     }> = [];
     let latestPrimaryMessageNodeId = userPromptNode.id;
 
@@ -9465,12 +9649,15 @@ export class PhasorRuntime {
       silent: boolean;
     }> => {
       const allNodesAfter = this.trees.list(task.id);
+      const artifactsAfter = this.store.listArtifacts(task.id);
       const {
         items: timelineItemsAfter,
         itemSenderById,
         itemRunIdById,
+        toolDigestByRunId,
+        artifactRefsByRunId,
         resolveLegacyCursorId
-      } = this.extractGroupTimelineFromNodes(allNodesAfter);
+      } = this.extractGroupTimelineFromNodes(allNodesAfter, artifactsAfter);
       const orderedItemIds = timelineItemsAfter.map((item) => item.id);
       const isConcurrentWave = waveEntries.length >= 2;
       const latestTaskSnap = this.store.getTask(task.id);
@@ -9497,7 +9684,12 @@ export class PhasorRuntime {
         const member = members.find((m) => m.id === slot.memberId);
         const runNodes = allNodesAfter.filter((n) => n.runId === run.id);
         const report = collectDelegationRunReport(runNodes, 4000);
-        const { cleanText, silent, floor: parsedFloor } = extractReactionDirectives(report);
+        const {
+          cleanText,
+          silent,
+          floor: parsedFloor,
+          decisions: parsedDecisions
+        } = extractReactionDirectives(report);
         const capturedFloor = this.groupFloorByRunId.get(run.id) ?? parsedFloor ?? null;
         this.groupFloorByRunId.delete(run.id);
 
@@ -9505,14 +9697,32 @@ export class PhasorRuntime {
           .reverse()
           .find((n) => n.type === 'message' && !n.meta?.emptyReplyRecovery);
 
+        if (member && parsedDecisions.length > 0) {
+          for (const decision of parsedDecisions) {
+            this.pinGroupDecision(task.id, {
+              content: decision,
+              sourceNodeId: lastMsgNode?.id ?? null,
+              authorMemberId: member.id,
+              authorName: member.name
+            });
+          }
+        }
+
         if (member) {
-          if (cleanText && !silent) {
+          const runTools = toolDigestByRunId.get(run.id);
+          const runArtifacts = artifactRefsByRunId.get(run.id);
+          if (
+            !silent &&
+            (cleanText || (runTools && runTools.length > 0) || (runArtifacts && runArtifacts.length > 0))
+          ) {
             priorRoundReplies.push({
               nodeId: lastMsgNode?.id,
               senderName: member.name,
               senderHandle: member.handle,
               content: cleanText,
-              turnRole: slot.turnRole
+              turnRole: slot.turnRole,
+              ...(runTools ? { toolDigest: runTools } : {}),
+              ...(runArtifacts ? { artifactRefs: runArtifacts } : {})
             });
           }
           harvested.push({
@@ -9934,8 +10144,23 @@ export class PhasorRuntime {
       this.flushPendingDelta(existing.id);
       this.inFlightNodes.delete(key);
       if (channel === 'message' && run.groupMemberId && existing.content) {
-        const { cleanText, emojis, silent } = extractReactionDirectives(existing.content);
+        const { cleanText, emojis, silent, floor, decisions } = extractReactionDirectives(
+          existing.content
+        );
         existing.content = cleanText;
+        if (floor) {
+          this.groupFloorByRunId.set(run.id, floor);
+        }
+        if (decisions.length > 0) {
+          for (const decision of decisions) {
+            this.pinGroupDecision(task.id, {
+              content: decision,
+              sourceNodeId: existing.id,
+              authorMemberId: run.groupMemberId,
+              authorName: run.groupMemberName || run.agentId
+            });
+          }
+        }
         const targetNodeId = this.groupReactionTargetByRunId.get(run.id);
         if (targetNodeId && emojis.length > 0) {
           for (const emoji of emojis) {
@@ -10341,6 +10566,7 @@ export class PhasorRuntime {
             : undefined;
 
           let nodeContent = evt.content;
+          let pendingDecisions: string[] = [];
           if (evt.type === 'tool_call') {
             updateGroupMemberActivity(evt.title || '调用工具中...');
             if (run.groupMemberId) {
@@ -10358,8 +10584,10 @@ export class PhasorRuntime {
               }
             }
           } else if (evt.type === 'message' && run.groupMemberId && nodeContent) {
-            const { cleanText, emojis, silent, floor } = extractReactionDirectives(nodeContent);
+            const { cleanText, emojis, silent, floor, decisions } =
+              extractReactionDirectives(nodeContent);
             nodeContent = cleanText;
+            pendingDecisions = decisions;
             if (floor) {
               this.groupFloorByRunId.set(run.id, floor);
             }
@@ -10374,6 +10602,16 @@ export class PhasorRuntime {
               }
             }
             if (silent && !cleanText) {
+              if (pendingDecisions.length > 0) {
+                for (const decision of pendingDecisions) {
+                  this.pinGroupDecision(task.id, {
+                    content: decision,
+                    sourceNodeId: null,
+                    authorMemberId: run.groupMemberId,
+                    authorName: run.groupMemberName || run.agentId
+                  });
+                }
+              }
               return;
             }
           }
@@ -10397,6 +10635,17 @@ export class PhasorRuntime {
             }
           });
           currentParentId = node.id;
+
+          if (run.groupMemberId && pendingDecisions.length > 0) {
+            for (const decision of pendingDecisions) {
+              this.pinGroupDecision(task.id, {
+                content: decision,
+                sourceNodeId: node.id,
+                authorMemberId: run.groupMemberId,
+                authorName: run.groupMemberName || run.agentId
+              });
+            }
+          }
 
           if (evt.type === 'artifact' && evt.filePath) {
             this.recordArtifact({
