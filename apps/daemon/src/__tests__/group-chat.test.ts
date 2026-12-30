@@ -689,4 +689,333 @@ describe('Agent Group Chat & Refactored Bot Group Chat', () => {
       runtime.dispose();
     }
   }, 30_000);
+
+  it('P0 Context Continuity (Agent Group Chat): fixes concurrent-wave cross-round amnesia, hydrates cold-start/new members, and invalidates stale slots on member update', async () => {
+    const dataDir = createTempDir();
+    const repoDir = createTempDir();
+    const runtime = new PhasorRuntime(dataDir);
+
+    try {
+      const groupTask = runtime.createTask({
+        title: '并发上下文连续性验证群',
+        description: '',
+        repoPath: repoDir,
+        useWorktree: false,
+        kind: 'session',
+        activeAgentId: 'simulator',
+        activeProfileId: null,
+        activeModel: 'sim-standard',
+        executionMode: 'full-auto',
+        reasoningEffort: 'medium',
+        previewUrl: null,
+        groupConfig: {
+          enabled: true,
+          roundMode: 'parallel_burst',
+          banterMode: 'off',
+          depthMode: 'concise',
+          systemPrompt: '',
+          rotationCursor: 0,
+          readCursors: {},
+          members: [
+            {
+              id: 'm-a',
+              agentId: 'simulator',
+              profileId: null,
+              model: 'sim-standard',
+              reasoningEffort: 'medium',
+              name: 'Alpha',
+              handle: 'alpha',
+              roleSummary: '架构',
+              enabled: true
+            },
+            {
+              id: 'm-b',
+              agentId: 'simulator',
+              profileId: null,
+              model: 'sim-standard',
+              reasoningEffort: 'medium',
+              name: 'Beta',
+              handle: 'beta',
+              roleSummary: '后端',
+              enabled: true
+            }
+          ]
+        }
+      });
+
+      // Seed active native CLI session slots for both members to exercise Warm Resume
+      runtime.updateTask(groupTask.id, {
+        sessionIds: {
+          'member:m-a:simulator': 'sess-alpha-1',
+          'member:m-b:simulator': 'sess-beta-1'
+        }
+      } as Parameters<typeof runtime.updateTask>[1]);
+
+      // Round 1: parallel_burst -> both Alpha and Beta reply concurrently
+      runtime.startRun(groupTask.id, { prompt: '第一轮请各自给出缓存方案要点' });
+      await waitForCondition(() => {
+        const runs = runtime.listRuns(groupTask.id);
+        return (
+          runs.length === 2 &&
+          runs.every((r) => r.status === 'completed') &&
+          runtime.getAgentGroupPresence(groupTask.id).phase === 'idle'
+        );
+      });
+
+      const promptNodes1 = runtime
+        .listTreeNodes(groupTask.id)
+        .filter((n) => n.type === 'prompt' && n.meta?.isGroupUserPrompt);
+      expect(promptNodes1).toHaveLength(1);
+      const u1Id = promptNodes1[0].id;
+
+      // Watermark invariant: after concurrent Wave 0, BOTH cursors stop at u1 (not after sibling replies!)
+      const snapAfterR1 = runtime.getTask(groupTask.id)!;
+      expect(snapAfterR1.groupConfig?.readCursors?.['m-a']).toBe(u1Id);
+      expect(snapAfterR1.groupConfig?.readCursors?.['m-b']).toBe(u1Id);
+
+      // Round 2: parallel_burst -> Warm Resume delivers Beta's R1 reply to Alpha and Alpha's R1 reply to Beta!
+      runtime.startRun(groupTask.id, { prompt: '第二轮继续聊聊一致性兜底' });
+      await waitForCondition(() => {
+        const runs = runtime.listRuns(groupTask.id);
+        return (
+          runs.length === 4 &&
+          runs.every((r) => r.status === 'completed') &&
+          runtime.getAgentGroupPresence(groupTask.id).phase === 'idle'
+        );
+      });
+
+      const round2Runs = runtime.listRuns(groupTask.id).slice(2);
+      const alphaR2 = round2Runs.find((r) => r.groupMemberId === 'm-a')!;
+      const betaR2 = round2Runs.find((r) => r.groupMemberId === 'm-b')!;
+      expect(alphaR2.prompt).toContain('[群内近期未读对话上下文]');
+      expect(alphaR2.prompt).toContain('[Beta]:');
+      expect(alphaR2.prompt).not.toContain('[你此前发言');
+      expect(betaR2.prompt).toContain('[群内近期未读对话上下文]');
+      expect(betaR2.prompt).toContain('[Alpha]:');
+      expect(betaR2.prompt).not.toContain('[你此前发言');
+
+      const promptNodes2 = runtime
+        .listTreeNodes(groupTask.id)
+        .filter((n) => n.type === 'prompt' && n.meta?.isGroupUserPrompt);
+      const u2Id = promptNodes2[1].id;
+      expect(runtime.getTask(groupTask.id)?.groupConfig?.readCursors?.['m-a']).toBe(u2Id);
+      expect(runtime.getTask(groupTask.id)?.groupConfig?.readCursors?.['m-b']).toBe(u2Id);
+
+      // Round 3: Add a new mid-conversation member Gamma (m-c) AND simulate Alpha's native session resetting
+      const curSnap = runtime.getTask(groupTask.id)!;
+      runtime.updateTask(groupTask.id, {
+        sessionIds: {
+          'member:m-b:simulator': 'sess-beta-1'
+        },
+        groupConfig: {
+          ...curSnap.groupConfig!,
+          members: [
+            ...curSnap.groupConfig!.members,
+            {
+              id: 'm-c',
+              agentId: 'simulator',
+              profileId: null,
+              model: 'sim-standard',
+              reasoningEffort: 'medium',
+              name: 'Gamma',
+              handle: 'gamma',
+              roleSummary: '可观测性',
+              enabled: true
+            }
+          ]
+        }
+      } as Parameters<typeof runtime.updateTask>[1]);
+
+      runtime.startRun(groupTask.id, { prompt: '第三轮新成员也一起收尾' });
+      await waitForCondition(() => {
+        const runs = runtime.listRuns(groupTask.id);
+        return (
+          runs.length === 7 &&
+          runs.every((r) => r.status === 'completed') &&
+          runtime.getAgentGroupPresence(groupTask.id).phase === 'idle'
+        );
+      });
+
+      const round3Runs = runtime.listRuns(groupTask.id).slice(4);
+      const alphaR3 = round3Runs.find((r) => r.groupMemberId === 'm-a')!;
+      const betaR3 = round3Runs.find((r) => r.groupMemberId === 'm-b')!;
+      const gammaR3 = round3Runs.find((r) => r.groupMemberId === 'm-c')!;
+
+      // Alpha's session was reset -> cold-start hydrated WITH own prior replies labeled [你此前发言 (Alpha)]
+      expect(alphaR3.prompt).toContain('[群内近期对话上下文（冷启动补水）]');
+      expect(alphaR3.prompt).toContain('[你此前发言 (Alpha)]:');
+      expect(alphaR3.prompt).toContain('第一轮请各自给出缓存方案要点');
+
+      // Gamma joined mid-chat -> cold-start hydrated with full prior discussion
+      expect(gammaR3.prompt).toContain('[群内近期对话上下文（冷启动补水）]');
+      expect(gammaR3.prompt).toContain('第一轮请各自给出缓存方案要点');
+      expect(gammaR3.prompt).toContain('[Alpha]:');
+      expect(gammaR3.prompt).toContain('[Beta]:');
+
+      // Beta still holds an active native session -> strictly Warm Resume incremental (sees only R2 peers)
+      expect(betaR3.prompt).toContain('[群内近期未读对话上下文]');
+      expect(betaR3.prompt).not.toContain('第一轮请各自给出缓存方案要点');
+      expect(betaR3.prompt).toContain('[Alpha]:');
+
+      // Updating Beta's profileId invalidates Beta's stale cursor and member session slot automatically
+      const preSwap = runtime.getTask(groupTask.id)!;
+      runtime.updateTask(groupTask.id, {
+        groupConfig: {
+          ...preSwap.groupConfig!,
+          members: preSwap.groupConfig!.members.map((m) =>
+            m.id === 'm-b' ? { ...m, profileId: 'alt-profile' } : m
+          )
+        }
+      });
+      const postSwap = runtime.getTask(groupTask.id)!;
+      expect(postSwap.groupConfig?.readCursors?.['m-b']).toBeUndefined();
+      expect(postSwap.sessionIds?.['member:m-b:simulator']).toBeUndefined();
+      expect(postSwap.groupConfig?.readCursors?.['m-a']).toBeDefined();
+    } finally {
+      runtime.dispose();
+    }
+  }, 30_000);
+
+  it('P0 Context Continuity (Bot Group Chat): concurrent parallel_burst bots preserve sibling unread replies across rounds and cold-start hydrate new bots', async () => {
+    const dir = createTempDir();
+    const store = new PhasorStore(dir);
+    const mockHost: BotRuntimeHost = {
+      log: () => {},
+      detectAgents: async () => [],
+      listTasks: () => [],
+      getTask: () => undefined,
+      createTask: vi.fn(),
+      listRuns: () => [],
+      startRun: vi.fn(),
+      handoverTask: vi.fn(),
+      listApprovals: () => [],
+      resolveApproval: () => null,
+      getDiff: () => ({
+        taskId: '',
+        branchName: 'main',
+        worktreePath: dir,
+        changedFiles: [],
+        stat: '',
+        diff: ''
+      }),
+      listQuotaProfiles: () => []
+    };
+
+    const fleet = new BotFleetService(
+      mockHost,
+      store,
+      dir,
+      () => {},
+      () => {},
+      (text) => ({ cleanText: text.trim(), actions: [] })
+    );
+
+    try {
+      const botA = fleet.createProfile({
+        name: '阿明',
+        handle: 'ming',
+        agentId: 'claude',
+        roleSummary: '后端',
+        runBootstrap: false
+      });
+      const botB = fleet.createProfile({
+        name: '小琳',
+        handle: 'lin',
+        agentId: 'codex',
+        roleSummary: '前端',
+        runBootstrap: false
+      });
+      const botC = fleet.createProfile({
+        name: '老周',
+        handle: 'zhou',
+        agentId: 'gemini',
+        roleSummary: '测试',
+        runBootstrap: false
+      });
+
+      const grp = fleet.createGroup({
+        name: 'Bot 并发验证群',
+        description: '',
+        memberBotIds: [botA.id, botB.id],
+        turnPolicy: 'roundtable',
+        roundMode: 'parallel_burst',
+        banterMode: 'off',
+        boundProjectPath: dir
+      });
+
+      // Seed active group native sessions for botA and botB
+      store.upsertBotProfile({
+        ...store.getBotProfile(botA.id)!,
+        sessionIds: { [`group:${grp.id}`]: 'bot-sess-a' }
+      });
+      store.upsertBotProfile({
+        ...store.getBotProfile(botB.id)!,
+        sessionIds: { [`group:${grp.id}`]: 'bot-sess-b' }
+      });
+
+      const capturedPrompts: Array<{ botId: string; prompt: string }> = [];
+      const origInvoke = (
+        fleet as unknown as {
+          invokeBotTurn: (
+            bot: import('@phasor/protocol').BotProfile,
+            opts: { prompt: string }
+          ) => Promise<unknown>;
+        }
+      ).invokeBotTurn.bind(fleet);
+      vi.spyOn(
+        fleet as unknown as {
+          invokeBotTurn: (
+            bot: import('@phasor/protocol').BotProfile,
+            opts: { prompt: string }
+          ) => Promise<unknown>;
+        },
+        'invokeBotTurn'
+      ).mockImplementation((bot, opts) => {
+        capturedPrompts.push({ botId: bot.id, prompt: opts.prompt });
+        return origInvoke(bot, opts);
+      });
+
+      // Round 1: parallel_burst with banterMode='off'
+      const r1 = await fleet.sendGroupMessage(grp.id, '第一轮讨论接口鉴权');
+      expect(r1).toHaveLength(2);
+
+      const u1Msg = store
+        .listBotMessages('group', grp.id)
+        .find((m) => m.senderKind === 'user' && m.content.includes('第一轮讨论接口鉴权'))!;
+      const grpAfterR1 = store.getBotGroup(grp.id)!;
+      // Both concurrent bots' cursors must stay at u1Msg.id, NEVER past sibling's reply!
+      expect(grpAfterR1.readCursors[botA.id]).toBe(u1Msg.id);
+      expect(grpAfterR1.readCursors[botB.id]).toBe(u1Msg.id);
+
+      // Round 2: Warm Resume delivers sibling's Round 1 reply without duplicating current user prompt
+      capturedPrompts.length = 0;
+      const r2 = await fleet.sendGroupMessage(grp.id, '第二轮补充降级策略');
+      expect(r2).toHaveLength(2);
+
+      const promptA2 = capturedPrompts.find((p) => p.botId === botA.id)!.prompt;
+      const promptB2 = capturedPrompts.find((p) => p.botId === botB.id)!.prompt;
+      expect(promptA2).toContain('[群内近期未读对话上下文]');
+      expect(promptA2).toContain('[小琳]:');
+      expect(promptB2).toContain('[群内近期未读对话上下文]');
+      expect(promptB2).toContain('[阿明]:');
+
+      // Round 3: Add botC mid-conversation -> botC receives cold-start hydration of prior turns
+      fleet.updateGroup(grp.id, { memberBotIds: [botA.id, botB.id, botC.id] });
+      capturedPrompts.length = 0;
+      const r3 = await fleet.sendGroupMessage(grp.id, '第三轮请测试同学一起看下');
+      expect(r3).toHaveLength(3);
+
+      const promptC3 = capturedPrompts.find((p) => p.botId === botC.id)!.prompt;
+      expect(promptC3).toContain('[群内近期对话上下文（冷启动补水）]');
+      expect(promptC3).toContain('第一轮讨论接口鉴权');
+      expect(promptC3).toContain('[阿明]:');
+      expect(promptC3).toContain('[小琳]:');
+
+      // Switching botB's agentId automatically clears its native sessionIds
+      fleet.updateProfile(botB.id, { agentId: 'gemini' });
+      expect(store.getBotProfile(botB.id)?.sessionIds).toEqual({});
+    } finally {
+      fleet.dispose();
+    }
+  });
 });

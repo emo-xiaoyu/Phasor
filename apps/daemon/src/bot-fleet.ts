@@ -4,11 +4,15 @@ import { type AdapterProviderConfig, buildAgentApiKeyEnv, getAdapter } from '@ph
 import {
   appendBotGroupMemoryBullet,
   appendBotMemoryBullet,
+  buildGroupContextWindow,
   buildGroupTurnRoleInstructions,
   deleteBotSkill,
   ensureBotWorkspaceFiles,
   extractReactionDirectives,
   formatBotSkillsPromptContext,
+  formatGroupContextWindowSections,
+  type GroupContextTimelineItem,
+  type GroupContextWindowResult,
   type GroupParticipantSpec,
   listBotSkills,
   listBotWorkspaceFiles,
@@ -21,6 +25,7 @@ import {
   readBotWorkspaceFile,
   reorderRemainingWavesByMentions,
   resolveBotWorkspaceDir,
+  resolveNextGroupReadCursor,
   toggleBotSkill,
   toggleMessageReaction,
   upsertBotSkill,
@@ -490,6 +495,10 @@ export class BotFleetService {
     const cur = this.store.getBotProfile(id);
     if (!cur) return null;
 
+    const engineOrProfileChanged =
+      (patch.agentId !== undefined && patch.agentId !== cur.agentId) ||
+      (patch.profileId !== undefined && (patch.profileId ?? null) !== (cur.profileId ?? null));
+
     const updated: BotProfile = {
       ...cur,
       ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
@@ -497,6 +506,7 @@ export class BotFleetService {
       ...(patch.avatar ? { avatar: { ...cur.avatar, ...patch.avatar } } : {}),
       ...(patch.agentId !== undefined ? { agentId: patch.agentId } : {}),
       ...(patch.profileId !== undefined ? { profileId: patch.profileId } : {}),
+      ...(engineOrProfileChanged ? { sessionIds: {} } : {}),
       ...(patch.model !== undefined ? { model: patch.model } : {}),
       ...(patch.reasoningEffort !== undefined ? { reasoningEffort: patch.reasoningEffort } : {}),
       ...(patch.preferredTransport !== undefined
@@ -774,12 +784,21 @@ export class BotFleetService {
           ? cur.defaultReplyBotId
           : nextMembers[0];
 
+    const nextMemberSet = new Set(nextMembers);
+    const cleanedReadCursors: Record<string, string> = {};
+    for (const [bid, cid] of Object.entries(cur.readCursors ?? {})) {
+      if (nextMemberSet.has(bid)) {
+        cleanedReadCursors[bid] = cid;
+      }
+    }
+
     const updated: BotGroup = {
       ...cur,
       ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
       ...(patch.description !== undefined ? { description: patch.description } : {}),
       memberBotIds: nextMembers,
       defaultReplyBotId: nextDefault,
+      readCursors: cleanedReadCursors,
       ...(patch.turnPolicy !== undefined ? { turnPolicy: patch.turnPolicy } : {}),
       ...(patch.roundMode !== undefined ? { roundMode: patch.roundMode } : {}),
       ...(patch.banterMode !== undefined ? { banterMode: patch.banterMode } : {}),
@@ -1669,6 +1688,7 @@ export class BotFleetService {
     const visitCounts = new Map<string, number>();
     const replies: BotMessage[] = [];
     const priorRoundReplies: Array<{
+      messageId?: string;
       senderName: string;
       senderHandle: string;
       content: string;
@@ -1678,6 +1698,13 @@ export class BotFleetService {
       .map((id) => members.find((m) => m.id === id)?.name)
       .filter((n): n is string => Boolean(n));
     let latestPrimaryMsgId = userMsg.id;
+
+    const captureGroupTimelineTailId = (): string | null => {
+      const { items } = this.extractBotGroupTimeline(
+        this.store.listBotMessages('group', freshGroup.id)
+      );
+      return items[items.length - 1]?.id ?? null;
+    };
 
     const mutableWaves: Array<{
       slots: Array<{
@@ -1716,7 +1743,8 @@ export class BotFleetService {
       hopDepth: number,
       turnRole: GroupTurnRole,
       pipelineStage?: { index: number; total: number },
-      isCrossTalk = false
+      isCrossTalk = false,
+      waveOpts?: { wavePreLaunchLastId?: string | null; isConcurrentWave?: boolean }
     ): Promise<BotMessage | null> => {
       if (this.cancelledGroups.has(freshGroup.id) || roundState.cancelled) return null;
       const count = visitCounts.get(botId) ?? 0;
@@ -1753,13 +1781,21 @@ export class BotFleetService {
             replyQuote: resolvedReplyQuote,
             continueDiscussion: Boolean(extraOpts?.continueDiscussion),
             isCrossTalk,
-            reactionTargetMessageId: turnRole === 'banter' ? latestPrimaryMsgId : userMsg.id
+            reactionTargetMessageId: turnRole === 'banter' ? latestPrimaryMsgId : userMsg.id,
+            wavePreLaunchLastId: waveOpts?.wavePreLaunchLastId,
+            isConcurrentWave: waveOpts?.isConcurrentWave
           }
         );
         if (msg) {
           replies.push(msg);
-          if (msg.content.trim() && botObj) {
+          if (
+            msg.status !== 'failed' &&
+            msg.status !== 'aborted' &&
+            msg.content.trim() &&
+            botObj
+          ) {
             priorRoundReplies.push({
+              messageId: msg.id,
               senderName: botObj.name,
               senderHandle: botObj.handle,
               content: msg.content.trim(),
@@ -1802,8 +1838,16 @@ export class BotFleetService {
       if (hopTargets.length === 0) return 0;
 
       roundState.phase = 'primary';
+      const hopBatch = hopTargets.slice(0, 4);
+      const hopPreLaunchLastId = captureGroupTimelineTailId();
+      const isConcurrentHop = hopBatch.length >= 2;
       const hopResults = await Promise.all(
-        hopTargets.slice(0, 4).map((tid) => runOne(tid, nextDepth, 'primary'))
+        hopBatch.map((tid) =>
+          runOne(tid, nextDepth, 'primary', undefined, false, {
+            wavePreLaunchLastId: hopPreLaunchLastId,
+            isConcurrentWave: isConcurrentHop
+          })
+        )
       );
       const validHopReplies = hopResults.filter((m): m is BotMessage => Boolean(m));
       const nestedCount =
@@ -1833,6 +1877,8 @@ export class BotFleetService {
         setListeningFromWaves(w + 1);
         this.emitGroupPresence(freshGroup.id);
 
+        const wavePreLaunchLastId = captureGroupTimelineTailId();
+        const isConcurrentWave = wave.slots.length >= 2;
         const waveResults = (
           await Promise.all(
             wave.slots.map((slot) =>
@@ -1841,7 +1887,8 @@ export class BotFleetService {
                 slot.turnRole === 'banter' ? 1 : 0,
                 slot.turnRole,
                 slot.pipelineStage,
-                wave.isCrossTalk
+                wave.isCrossTalk,
+                { wavePreLaunchLastId, isConcurrentWave }
               )
             )
           )
@@ -1860,10 +1907,14 @@ export class BotFleetService {
               roundState.phase = 'synthesis';
               roundState.listening = [];
               this.emitGroupPresence(freshGroup.id);
+              const synthPreLaunchLastId = captureGroupTimelineTailId();
               await runOne(
                 leadBot.id,
                 Math.min(freshGroup.maxBotHops + 1, 6),
-                'synthesis'
+                'synthesis',
+                undefined,
+                false,
+                { wavePreLaunchLastId: synthPreLaunchLastId, isConcurrentWave: false }
               );
             }
           } else if (
@@ -1934,7 +1985,11 @@ export class BotFleetService {
         roundState.phase = 'synthesis';
         roundState.listening = [];
         this.emitGroupPresence(freshGroup.id);
-        await runOne(planned.shouldSynthesizeWithLeadId, 1, 'synthesis');
+        const leadSynthPreLaunchLastId = captureGroupTimelineTailId();
+        await runOne(planned.shouldSynthesizeWithLeadId, 1, 'synthesis', undefined, false, {
+          wavePreLaunchLastId: leadSynthPreLaunchLastId,
+          isConcurrentWave: false
+        });
       }
     } finally {
       if (this.activeGroupRounds.get(freshGroup.id)?.roundId === roundId) {
@@ -2041,6 +2096,39 @@ export class BotFleetService {
     return res.message;
   }
 
+  private extractBotGroupTimeline(allMsgs: ReadonlyArray<BotMessage>): {
+    items: GroupContextTimelineItem[];
+    itemSenderById: Map<string, string | null>;
+  } {
+    const items: GroupContextTimelineItem[] = [];
+    const itemSenderById = new Map<string, string | null>();
+    for (const m of allMsgs) {
+      if (m.status === 'failed' || m.status === 'aborted' || m.streaming) continue;
+      if (!m.content.trim()) continue;
+      if (m.senderKind === 'user') {
+        items.push({
+          id: m.id,
+          kind: 'user',
+          senderId: null,
+          senderName: '用户',
+          content: m.content
+        });
+        itemSenderById.set(m.id, null);
+      } else if (m.senderKind === 'bot') {
+        const senderId = m.senderBotId ?? null;
+        items.push({
+          id: m.id,
+          kind: 'member',
+          senderId,
+          senderName: m.senderName || m.senderBotId || 'Bot',
+          content: m.content
+        });
+        itemSenderById.set(m.id, senderId);
+      }
+    }
+    return { items, itemSenderById };
+  }
+
   private async dispatchGroupBotTurn(
     groupId: string,
     botId: string,
@@ -2053,6 +2141,7 @@ export class BotFleetService {
       roundId?: string;
       pipelineStage?: { index: number; total: number };
       priorRoundReplies?: Array<{
+        messageId?: string;
         senderName: string;
         senderHandle: string;
         content: string;
@@ -2063,6 +2152,8 @@ export class BotFleetService {
       continueDiscussion?: boolean;
       isCrossTalk?: boolean;
       reactionTargetMessageId?: string | null;
+      wavePreLaunchLastId?: string | null;
+      isConcurrentWave?: boolean;
     },
     reuseMessageId?: string
   ): Promise<BotMessage | null> {
@@ -2075,19 +2166,36 @@ export class BotFleetService {
       .filter((b): b is BotProfile => Boolean(b));
 
     const allMsgs = this.store.listBotMessages('group', group.id);
-    const cursorId = group.readCursors[bot.id];
-    let deltaMsgs = allMsgs;
-    if (cursorId && extra?.turnRole !== 'synthesis') {
-      const idx = allMsgs.findIndex((m) => m.id === cursorId);
-      if (idx >= 0) {
-        deltaMsgs = allMsgs.slice(idx + 1);
-      }
+    const timelineBefore = this.extractBotGroupTimeline(allMsgs);
+    const effectivePreLaunchLastId =
+      extra?.wavePreLaunchLastId !== undefined
+        ? extra.wavePreLaunchLastId
+        : (timelineBefore.items[timelineBefore.items.length - 1]?.id ?? null);
+
+    const hasActiveNativeSession = Boolean(bot.sessionIds?.[`group:${group.id}`]);
+    const priorRoundItemIds = new Set<string>();
+    for (const r of extra?.priorRoundReplies ?? []) {
+      if (r.messageId) priorRoundItemIds.add(r.messageId);
     }
-    if (deltaMsgs.length === 0) {
-      deltaMsgs = allMsgs.slice(-8);
-    } else if (deltaMsgs.length > 20) {
-      deltaMsgs = deltaMsgs.slice(-20);
-    }
+
+    const currentUserMsg =
+      (replyToMessageId ? allMsgs.find((m) => m.id === replyToMessageId) : undefined) ??
+      [...allMsgs].reverse().find((m) => m.senderKind === 'user');
+
+    const contextWindow = buildGroupContextWindow({
+      items: timelineBefore.items,
+      selfId: bot.id,
+      selfName: bot.name,
+      readCursorId: group.readCursors[bot.id] ?? null,
+      hasActiveNativeSession,
+      forceFullWindow: extra?.turnRole === 'synthesis',
+      currentUserPromptId: currentUserMsg?.id ?? replyToMessageId ?? null,
+      priorRoundItemIds,
+      priorRoundFallbackMatches: (extra?.priorRoundReplies ?? []).map((r) => ({
+        senderName: r.senderName,
+        content: r.content
+      }))
+    });
 
     const effectiveRepo = repoPath || group.boundProjectPath || bot.boundProjectPath || undefined;
     const prompt = this.buildBotTurnPrompt(bot, {
@@ -2095,7 +2203,8 @@ export class BotFleetService {
       channelId: group.id,
       group,
       members,
-      deltaMessages: deltaMsgs,
+      contextWindow,
+      currentUserMessageText: currentUserMsg?.content ?? '',
       hopDepth,
       repoPath: effectiveRepo,
       turnRole: extra?.turnRole ?? 'primary',
@@ -2125,15 +2234,28 @@ export class BotFleetService {
     );
 
     const latestGroup = this.store.getBotGroup(groupId);
-    const latestMsgId = result.message?.id ?? allMsgs.slice(-1)[0]?.id;
-    if (latestGroup && latestMsgId) {
-      const nextGroup: BotGroup = {
-        ...latestGroup,
-        readCursors: { ...latestGroup.readCursors, [bot.id]: latestMsgId },
-        updatedAt: new Date().toISOString()
-      };
-      this.store.upsertBotGroup(nextGroup);
-      this.broadcast({ event: 'bot.group.updated', payload: nextGroup });
+    if (latestGroup) {
+      const allMsgsAfter = this.store.listBotMessages('group', group.id);
+      const timelineAfter = this.extractBotGroupTimeline(allMsgsAfter);
+      const nextCursor = resolveNextGroupReadCursor({
+        orderedItemIds: timelineAfter.items.map((item) => item.id),
+        itemSenderById: timelineAfter.itemSenderById,
+        previousCursorId: latestGroup.readCursors[bot.id] ?? null,
+        wavePreLaunchLastId: effectivePreLaunchLastId,
+        memberId: bot.id,
+        completed: result.ok,
+        isConcurrentWave: Boolean(extra?.isConcurrentWave),
+        ownEmittedItemIds: result.message ? [result.message.id] : []
+      });
+      if (nextCursor && nextCursor !== latestGroup.readCursors[bot.id]) {
+        const nextGroup: BotGroup = {
+          ...latestGroup,
+          readCursors: { ...latestGroup.readCursors, [bot.id]: nextCursor },
+          updatedAt: new Date().toISOString()
+        };
+        this.store.upsertBotGroup(nextGroup);
+        this.broadcast({ event: 'bot.group.updated', payload: nextGroup });
+      }
     }
 
     return result.message;
@@ -2147,12 +2269,14 @@ export class BotFleetService {
       userText?: string;
       group?: BotGroup;
       members?: BotProfile[];
-      deltaMessages?: BotMessage[];
+      contextWindow?: GroupContextWindowResult;
+      currentUserMessageText?: string;
       hopDepth?: number;
       repoPath?: string;
       turnRole?: GroupTurnRole;
       pipelineStage?: { index: number; total: number };
       priorRoundReplies?: Array<{
+        messageId?: string;
         senderName: string;
         senderHandle: string;
         content: string;
@@ -2167,8 +2291,10 @@ export class BotFleetService {
     const files = readBotPromptContextFiles(bot.workspaceDir);
     const queryHint =
       ctx.userText ??
-      (ctx.deltaMessages ?? [])
-        .map((m) => m.content)
+      [
+        ...(ctx.contextWindow?.transcriptLines ?? []),
+        ctx.currentUserMessageText ?? ''
+      ]
         .join('\n')
         .slice(-1000);
     const skillsContext = formatBotSkillsPromptContext(
@@ -2249,27 +2375,19 @@ export class BotFleetService {
         pinnedDecisions: ctx.group.pinnedDecisions
       });
 
-      const transcript = (ctx.deltaMessages ?? [])
-        .filter((m) => m.status !== 'failed' && m.content.trim().length > 0)
-        .map((m) => {
-          const who =
-            m.senderKind === 'user' ? '用户' : `@${m.senderName || m.senderBotId || 'bot'}`;
-          return `[${who}]: ${m.content}`;
-        })
-        .join('\n');
-
-      const latestUserMsg = [...(ctx.deltaMessages ?? [])]
-        .reverse()
-        .find((m) => m.senderKind === 'user');
+      const contextSections = ctx.contextWindow
+        ? formatGroupContextWindowSections(ctx.contextWindow)
+        : [];
+      const userPromptText = (ctx.currentUserMessageText ?? '').trim();
 
       sections.push(
         roleInstructions,
         ctx.group.turnPolicy === 'coordinator' && ctx.turnRole === 'primary' && (ctx.hopDepth ?? 0) === 0
           ? `- 当前群策略为主协调官模式：如果任务跨领域需要专长成员接力，可在回复中用 \`@handle\` 明确点名相关成员（连跳上限 ${ctx.group.maxBotHops}）。`
           : '',
-        `[Recent Group Messages]\n${transcript || '(empty)'}`,
+        ...contextSections,
         `- 如果消息与你完全无关且确实无需发言，仅输出 <phasor-silent/>。`,
-        latestUserMsg ? `[User Message]\n${latestUserMsg.content}` : ''
+        userPromptText ? `[User Message]\n${userPromptText}` : ''
       );
     } else {
       const recentDirect = this.store

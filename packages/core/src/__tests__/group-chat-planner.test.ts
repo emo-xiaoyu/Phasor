@@ -4,12 +4,15 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   appendBotGroupMemoryBullet,
+  buildGroupContextWindow,
   buildGroupTurnRoleInstructions,
   decideNextGroupFloorSpeaker,
   deriveSmartConversationTitle,
   extractFloorDirective,
   extractReactionDirectives,
+  formatGroupContextWindowSections,
   getGroupDepthMaxFollowUps,
+  type GroupContextTimelineItem,
   type GroupParticipantSpec,
   isSimpleGroupGreeting,
   parseGroupMentions,
@@ -17,6 +20,7 @@ import {
   planGroupTurnWaves,
   readBotGroupMemory,
   reorderRemainingWavesByMentions,
+  resolveNextGroupReadCursor,
   toggleMessageReaction,
   wantsEveryoneIndependentOutput,
   writeBotGroupMemory
@@ -575,5 +579,536 @@ describe('Group Chat Turn Planner & Shared Utilities', () => {
     });
     expect(bystanderPrompt).toContain('任务认领围观接话');
     expect(bystanderPrompt).toContain('严禁抢跑重复执行铁律');
+  });
+});
+
+function makeTimelineSenderMap(
+  items: ReadonlyArray<GroupContextTimelineItem>
+): Map<string, string | null> {
+  const map = new Map<string, string | null>();
+  for (const item of items) {
+    map.set(item.id, item.senderId ?? null);
+  }
+  return map;
+}
+
+describe('Group Chat P0 Context Window & Watermark Cursor Engine', () => {
+  it('eliminates concurrent-wave cross-round amnesia across parallel_burst rounds', () => {
+    const round1Timeline: GroupContextTimelineItem[] = [
+      { id: 'u1', kind: 'user', senderId: null, senderName: '用户', content: '大家聊聊缓存架构' },
+      {
+        id: 'a1',
+        kind: 'member',
+        senderId: 'm-a',
+        senderName: 'Alpha',
+        content: '我建议优先用本地 LRU + Redis 二级缓存'
+      },
+      {
+        id: 'b1',
+        kind: 'member',
+        senderId: 'm-b',
+        senderName: 'Beta',
+        content: '要注意缓存击穿，加 singleflight 合并回源'
+      },
+      {
+        id: 'c1',
+        kind: 'member',
+        senderId: 'm-c',
+        senderName: 'Gamma',
+        content: '监控侧要补上命中率和 P99 延迟大盘'
+      }
+    ];
+    const ids1 = round1Timeline.map((i) => i.id);
+    const senders1 = makeTimelineSenderMap(round1Timeline);
+
+    const curA1 = resolveNextGroupReadCursor({
+      orderedItemIds: ids1,
+      itemSenderById: senders1,
+      previousCursorId: null,
+      wavePreLaunchLastId: 'u1',
+      memberId: 'm-a',
+      completed: true,
+      isConcurrentWave: true,
+      ownEmittedItemIds: ['a1']
+    });
+    const curB1 = resolveNextGroupReadCursor({
+      orderedItemIds: ids1,
+      itemSenderById: senders1,
+      previousCursorId: null,
+      wavePreLaunchLastId: 'u1',
+      memberId: 'm-b',
+      completed: true,
+      isConcurrentWave: true,
+      ownEmittedItemIds: ['b1']
+    });
+    const curC1 = resolveNextGroupReadCursor({
+      orderedItemIds: ids1,
+      itemSenderById: senders1,
+      previousCursorId: null,
+      wavePreLaunchLastId: 'u1',
+      memberId: 'm-c',
+      completed: true,
+      isConcurrentWave: true,
+      ownEmittedItemIds: ['c1']
+    });
+    expect(curA1).toBe('u1');
+    expect(curB1).toBe('u1');
+    expect(curC1).toBe('u1');
+
+    const round2BeforeLaunch: GroupContextTimelineItem[] = [
+      ...round1Timeline,
+      { id: 'u2', kind: 'user', senderId: null, senderName: '用户', content: '那一致性怎么兜底？' }
+    ];
+
+    const winA = buildGroupContextWindow({
+      items: round2BeforeLaunch,
+      selfId: 'm-a',
+      selfName: 'Alpha',
+      readCursorId: curA1,
+      hasActiveNativeSession: true,
+      currentUserPromptId: 'u2'
+    });
+    expect(winA.mode).toBe('incremental');
+    expect(winA.transcriptLines).toEqual([
+      '[Beta]: 要注意缓存击穿，加 singleflight 合并回源',
+      '[Gamma]: 监控侧要补上命中率和 P99 延迟大盘'
+    ]);
+
+    const winB = buildGroupContextWindow({
+      items: round2BeforeLaunch,
+      selfId: 'm-b',
+      selfName: 'Beta',
+      readCursorId: curB1,
+      hasActiveNativeSession: true,
+      currentUserPromptId: 'u2'
+    });
+    expect(winB.mode).toBe('incremental');
+    expect(winB.transcriptLines).toEqual([
+      '[Alpha]: 我建议优先用本地 LRU + Redis 二级缓存',
+      '[Gamma]: 监控侧要补上命中率和 P99 延迟大盘'
+    ]);
+
+    const winC = buildGroupContextWindow({
+      items: round2BeforeLaunch,
+      selfId: 'm-c',
+      selfName: 'Gamma',
+      readCursorId: curC1,
+      hasActiveNativeSession: true,
+      currentUserPromptId: 'u2'
+    });
+    expect(winC.mode).toBe('incremental');
+    expect(winC.transcriptLines).toEqual([
+      '[Alpha]: 我建议优先用本地 LRU + Redis 二级缓存',
+      '[Beta]: 要注意缓存击穿，加 singleflight 合并回源'
+    ]);
+
+    const round3BeforeLaunch: GroupContextTimelineItem[] = [
+      ...round2BeforeLaunch,
+      {
+        id: 'a2',
+        kind: 'member',
+        senderId: 'm-a',
+        senderName: 'Alpha',
+        content: '写后删缓存加延迟双删'
+      },
+      {
+        id: 'b2',
+        kind: 'member',
+        senderId: 'm-b',
+        senderName: 'Beta',
+        content: '关键路径走 binlog 异步失效更稳'
+      },
+      { id: 'u3', kind: 'user', senderId: null, senderName: '用户', content: '收敛成落地清单吧' }
+    ];
+    const curA2 = resolveNextGroupReadCursor({
+      orderedItemIds: round3BeforeLaunch.slice(0, -1).map((i) => i.id),
+      itemSenderById: makeTimelineSenderMap(round3BeforeLaunch.slice(0, -1)),
+      previousCursorId: curA1,
+      wavePreLaunchLastId: 'u2',
+      memberId: 'm-a',
+      completed: true,
+      isConcurrentWave: true,
+      ownEmittedItemIds: ['a2']
+    });
+    expect(curA2).toBe('u2');
+
+    const winA3 = buildGroupContextWindow({
+      items: round3BeforeLaunch,
+      selfId: 'm-a',
+      selfName: 'Alpha',
+      readCursorId: curA2,
+      hasActiveNativeSession: true,
+      currentUserPromptId: 'u3'
+    });
+    expect(winA3.mode).toBe('incremental');
+    expect(winA3.transcriptLines).toEqual(['[Beta]: 关键路径走 binlog 异步失效更稳']);
+  });
+
+  it('handles Wave 0 parallel burst + Wave 1 single-speaker relay with zero duplicates and zero gaps', () => {
+    const afterWave0: GroupContextTimelineItem[] = [
+      { id: 'u1', kind: 'user', senderId: null, senderName: '用户', content: 'PK 一下方案' },
+      { id: 'b1', kind: 'member', senderId: 'm-b', senderName: 'Beta', content: 'Beta 首轮观点' },
+      { id: 'a1', kind: 'member', senderId: 'm-a', senderName: 'Alpha', content: 'Alpha 首轮观点' },
+      { id: 'c1', kind: 'member', senderId: 'm-c', senderName: 'Gamma', content: 'Gamma 首轮观点' }
+    ];
+    const curA = 'u1';
+    const curB = 'u1';
+    const curC = 'u1';
+
+    const winAWave1 = buildGroupContextWindow({
+      items: afterWave0,
+      selfId: 'm-a',
+      selfName: 'Alpha',
+      readCursorId: curA,
+      hasActiveNativeSession: true,
+      currentUserPromptId: 'u1',
+      priorRoundItemIds: new Set(['b1', 'a1', 'c1'])
+    });
+    expect(winAWave1.mode).toBe('empty');
+    expect(winAWave1.transcriptLines).toEqual([]);
+
+    const afterWave1: GroupContextTimelineItem[] = [
+      ...afterWave0,
+      {
+        id: 'a2',
+        kind: 'member',
+        senderId: 'm-a',
+        senderName: 'Alpha',
+        content: 'Alpha 接力回应 Beta 与 Gamma'
+      }
+    ];
+    const nextCurA = resolveNextGroupReadCursor({
+      orderedItemIds: afterWave1.map((i) => i.id),
+      itemSenderById: makeTimelineSenderMap(afterWave1),
+      previousCursorId: curA,
+      wavePreLaunchLastId: 'c1',
+      memberId: 'm-a',
+      completed: true,
+      isConcurrentWave: false,
+      ownEmittedItemIds: ['a2']
+    });
+    expect(nextCurA).toBe('a2');
+
+    const round2: GroupContextTimelineItem[] = [
+      ...afterWave1,
+      { id: 'u2', kind: 'user', senderId: null, senderName: '用户', content: '继续深入' }
+    ];
+
+    expect(
+      buildGroupContextWindow({
+        items: round2,
+        selfId: 'm-a',
+        selfName: 'Alpha',
+        readCursorId: nextCurA,
+        hasActiveNativeSession: true,
+        currentUserPromptId: 'u2'
+      }).mode
+    ).toBe('empty');
+
+    expect(
+      buildGroupContextWindow({
+        items: round2,
+        selfId: 'm-b',
+        selfName: 'Beta',
+        readCursorId: curB,
+        hasActiveNativeSession: true,
+        currentUserPromptId: 'u2'
+      }).transcriptLines
+    ).toEqual([
+      '[Alpha]: Alpha 首轮观点',
+      '[Gamma]: Gamma 首轮观点',
+      '[Alpha]: Alpha 接力回应 Beta 与 Gamma'
+    ]);
+
+    expect(
+      buildGroupContextWindow({
+        items: round2,
+        selfId: 'm-c',
+        selfName: 'Gamma',
+        readCursorId: curC,
+        hasActiveNativeSession: true,
+        currentUserPromptId: 'u2'
+      }).transcriptLines
+    ).toEqual([
+      '[Beta]: Beta 首轮观点',
+      '[Alpha]: Alpha 首轮观点',
+      '[Alpha]: Alpha 接力回应 Beta 与 Gamma'
+    ]);
+  });
+
+  it('never advances cursor on failed/cancelled turns, stops before foreign interleaves, and stays monotonic', () => {
+    const items: GroupContextTimelineItem[] = [
+      { id: 'u0', kind: 'user', senderId: null, senderName: '用户', content: '开场' },
+      { id: 'u1', kind: 'user', senderId: null, senderName: '用户', content: '第二问' },
+      { id: 'u_interleaved', kind: 'user', senderId: null, senderName: '用户', content: '中途插话' },
+      { id: 'a1', kind: 'member', senderId: 'm-a', senderName: 'Alpha', content: 'Alpha 回复' }
+    ];
+    const ids = items.map((i) => i.id);
+    const senders = makeTimelineSenderMap(items);
+
+    expect(
+      resolveNextGroupReadCursor({
+        orderedItemIds: ids,
+        itemSenderById: senders,
+        previousCursorId: 'u0',
+        wavePreLaunchLastId: 'u1',
+        memberId: 'm-a',
+        completed: false,
+        isConcurrentWave: false,
+        ownEmittedItemIds: ['a1']
+      })
+    ).toBe('u0');
+
+    expect(
+      resolveNextGroupReadCursor({
+        orderedItemIds: ids,
+        itemSenderById: senders,
+        previousCursorId: 'u0',
+        wavePreLaunchLastId: 'u1',
+        memberId: 'm-a',
+        completed: true,
+        isConcurrentWave: false,
+        ownEmittedItemIds: ['a1']
+      })
+    ).toBe('u1');
+
+    expect(
+      resolveNextGroupReadCursor({
+        orderedItemIds: ids,
+        itemSenderById: senders,
+        previousCursorId: 'a1',
+        wavePreLaunchLastId: 'u1',
+        memberId: 'm-a',
+        completed: true,
+        isConcurrentWave: true,
+        ownEmittedItemIds: []
+      })
+    ).toBe('a1');
+  });
+
+  it('deduplicates strictly by exact nodeId even when user repeats identical text or peers share identical prefixes', () => {
+    const sharedPrefix =
+      '从系统架构与工程实践的角度来看，我们应该先确保接口幂等性、重试退避策略和链路追踪上下文完整透传';
+    const items: GroupContextTimelineItem[] = [
+      { id: 'u1', kind: 'user', senderId: null, senderName: '用户', content: '好的' },
+      {
+        id: 'b1',
+        kind: 'member',
+        senderId: 'm-b',
+        senderName: 'Beta',
+        content: `${sharedPrefix}（第一轮补充）`
+      },
+      { id: 'u2', kind: 'user', senderId: null, senderName: '用户', content: '好的' },
+      {
+        id: 'b2',
+        kind: 'member',
+        senderId: 'm-b',
+        senderName: 'Beta',
+        content: `${sharedPrefix}（第二轮新结论）`
+      }
+    ];
+
+    const res = buildGroupContextWindow({
+      items,
+      selfId: 'm-a',
+      selfName: 'Alpha',
+      readCursorId: null,
+      hasActiveNativeSession: false,
+      currentUserPromptId: 'u2',
+      priorRoundItemIds: new Set(['b2'])
+    });
+
+    expect(res.transcriptLines).toEqual([
+      '[用户]: 好的',
+      `[Beta]: ${sharedPrefix}（第一轮补充）`
+    ]);
+  });
+
+  it('hydrates a newly joined mid-conversation member with structured early recap, claims, and latest 12 verbatim turns', () => {
+    const items: GroupContextTimelineItem[] = [
+      {
+        id: 'u1',
+        kind: 'user',
+        senderId: null,
+        senderName: '用户',
+        content: '我们要把支付回调服务拆成异步队列并补齐幂等锁'
+      },
+      {
+        id: 'claim1',
+        kind: 'claim',
+        senderId: 'm-a',
+        senderName: 'Alpha',
+        content: 'Alpha 认领了任务「实现 Redis 幂等锁与单元测试」'
+      }
+    ];
+    for (let i = 1; i <= 24; i += 1) {
+      items.push({
+        id: `msg-${i}`,
+        kind: 'member',
+        senderId: i % 2 === 0 ? 'm-b' : 'm-a',
+        senderName: i % 2 === 0 ? 'Beta' : 'Alpha',
+        content: `第 ${i} 条讨论要点：围绕幂等键 TTL、死信队列和重试策略展开分析。`
+      });
+    }
+    items.push({
+      id: 'u-now',
+      kind: 'user',
+      senderId: null,
+      senderName: '用户',
+      content: '@delta 新加入帮我们把把关'
+    });
+
+    const win = buildGroupContextWindow({
+      items,
+      selfId: 'm-d',
+      selfName: 'Delta',
+      readCursorId: null,
+      hasActiveNativeSession: false,
+      currentUserPromptId: 'u-now',
+      earlierRecapMaxChars: 900
+    });
+
+    expect(win.mode).toBe('cold_start_hydrated');
+    expect(win.transcriptLines).toHaveLength(12);
+    expect(win.transcriptLines[0]).toContain('第 13 条讨论要点');
+    expect(win.transcriptLines[11]).toContain('第 24 条讨论要点');
+    expect(win.condensedItemCount).toBe(14);
+    expect(win.earlierRecapLines[0]).toContain('[开场话题]');
+    expect(win.earlierRecapLines[0]).toContain('支付回调服务');
+    expect(
+      win.earlierRecapLines.some((l) => l.includes('[已认领任务]') && l.includes('Redis 幂等锁'))
+    ).toBe(true);
+
+    const sections = formatGroupContextWindowSections(win);
+    expect(sections[0]).toContain('[群聊早期背景与核心脉络]');
+    expect(sections[1]).toContain('[群内近期对话上下文（冷启动补水）]');
+  });
+
+  it('preserves a member’s own prior replies labeled [你此前发言] when recovering from a cold/reset session', () => {
+    const items: GroupContextTimelineItem[] = [
+      { id: 'u1', kind: 'user', senderId: null, senderName: '用户', content: '定一下接口版本规范' },
+      {
+        id: 'a1',
+        kind: 'member',
+        senderId: 'm-a',
+        senderName: 'Alpha',
+        content: '我负责补 OpenAPI v2 schema'
+      },
+      {
+        id: 'b1',
+        kind: 'member',
+        senderId: 'm-b',
+        senderName: 'Beta',
+        content: '那我负责网关路由兼容 v1/v2'
+      },
+      {
+        id: 'u2',
+        kind: 'user',
+        senderId: null,
+        senderName: '用户',
+        content: '刚才谁说负责 OpenAPI 来着？'
+      }
+    ];
+
+    const win = buildGroupContextWindow({
+      items,
+      selfId: 'm-a',
+      selfName: 'Alpha',
+      readCursorId: 'u1',
+      hasActiveNativeSession: false,
+      currentUserPromptId: 'u2'
+    });
+
+    expect(win.mode).toBe('cold_start_hydrated');
+    expect(win.transcriptLines).toEqual([
+      '[用户]: 定一下接口版本规范',
+      '[你此前发言 (Alpha)]: 我负责补 OpenAPI v2 schema',
+      '[Beta]: 那我负责网关路由兼容 v1/v2'
+    ]);
+  });
+
+  it('respects /clear and /compact boundaries and condenses large Warm Resume unread overflows', () => {
+    const clearedTimeline: GroupContextTimelineItem[] = [
+      { id: 'u-old', kind: 'user', senderId: null, senderName: '用户', content: '过期旧话题' },
+      { id: 'b-old', kind: 'member', senderId: 'm-b', senderName: 'Beta', content: '旧回复' },
+      {
+        id: 'clr-1',
+        kind: 'boundary_clear',
+        senderId: null,
+        senderName: 'System',
+        content: 'cleared'
+      },
+      { id: 'u-new', kind: 'user', senderId: null, senderName: '用户', content: '全新话题' }
+    ];
+    const afterClear = buildGroupContextWindow({
+      items: clearedTimeline,
+      selfId: 'm-a',
+      selfName: 'Alpha',
+      readCursorId: 'u-old',
+      hasActiveNativeSession: true,
+      currentUserPromptId: 'u-new'
+    });
+    expect(afterClear.mode).toBe('empty');
+    expect(afterClear.transcriptLines).toEqual([]);
+
+    const compactedTimeline: GroupContextTimelineItem[] = [
+      { id: 'u-pre', kind: 'user', senderId: null, senderName: '用户', content: '压缩前话题' },
+      {
+        id: 'cmp-1',
+        kind: 'boundary_compact',
+        senderId: null,
+        senderName: 'System',
+        content: '已完成阶段一架构定型，决定使用事件总线',
+        compactedSummary: '已完成阶段一架构定型，决定使用事件总线',
+        nativeCompacted: false
+      },
+      { id: 'u-post1', kind: 'user', senderId: null, senderName: '用户', content: '继续阶段二' }
+    ];
+    const coldAfterCompact = buildGroupContextWindow({
+      items: compactedTimeline,
+      selfId: 'm-a',
+      selfName: 'Alpha',
+      readCursorId: null,
+      hasActiveNativeSession: false,
+      currentUserPromptId: 'u-post1'
+    });
+    expect(coldAfterCompact.mode).toBe('cold_start_hydrated');
+    expect(coldAfterCompact.checkpointText).toBe('已完成阶段一架构定型，决定使用事件总线');
+    expect(formatGroupContextWindowSections(coldAfterCompact)[0]).toContain('[已压缩历史摘要]');
+
+    const burstItems: GroupContextTimelineItem[] = [
+      { id: 'u0', kind: 'user', senderId: null, senderName: '用户', content: '起始' }
+    ];
+    for (let i = 1; i <= 18; i += 1) {
+      burstItems.push({
+        id: `b-${i}`,
+        kind: 'member',
+        senderId: 'm-b',
+        senderName: 'Beta',
+        content: `未读消息 #${i}`
+      });
+    }
+    burstItems.push({
+      id: 'u-latest',
+      kind: 'user',
+      senderId: null,
+      senderName: '用户',
+      content: '收尾'
+    });
+
+    const overflowWarm = buildGroupContextWindow({
+      items: burstItems,
+      selfId: 'm-a',
+      selfName: 'Alpha',
+      readCursorId: 'u0',
+      hasActiveNativeSession: true,
+      currentUserPromptId: 'u-latest',
+      incrementalLimit: 14
+    });
+    expect(overflowWarm.mode).toBe('incremental');
+    expect(overflowWarm.condensedItemCount).toBe(4);
+    expect(overflowWarm.transcriptLines).toHaveLength(14);
+    expect(overflowWarm.earlierRecapLines.length).toBeGreaterThan(0);
+    expect(formatGroupContextWindowSections(overflowWarm)[0]).toContain('[更早未读对话摘要]');
   });
 });

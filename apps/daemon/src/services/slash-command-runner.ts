@@ -252,9 +252,22 @@ export async function executeTaskSlashCommand(
     const nextSessionIds = { ...(task.sessionIds ?? {}) };
     delete nextSessionIds[sessionSlotKey];
     delete nextSessionIds[agentId];
+    if (task.groupConfig?.enabled) {
+      for (const key of Object.keys(nextSessionIds)) {
+        if (key.startsWith('member:')) {
+          delete nextSessionIds[key];
+        }
+      }
+      task.groupConfig = {
+        ...task.groupConfig,
+        readCursors: {}
+      };
+      disposeAcpSessionPool(`${taskId}:`);
+    } else {
+      disposeAcpSessionPool(`${taskId}:${agentId}:`);
+    }
     task.sessionIds = nextSessionIds;
     task.updatedAt = new Date().toISOString();
-    disposeAcpSessionPool(`${taskId}:${agentId}:`);
     host.upsertTaskAndBroadcast(task);
   };
 

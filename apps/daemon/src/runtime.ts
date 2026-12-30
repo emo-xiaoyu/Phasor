@@ -42,6 +42,7 @@ import {
 import {
   buildAgentSwitchContextPrompt,
   buildForkPrompt,
+  buildGroupContextWindow,
   buildGroupTurnRoleInstructions,
   buildHandoverPrompt,
   captureGitDiff,
@@ -52,8 +53,10 @@ import {
   deriveSmartConversationTitle,
   EventTreeStore,
   extractReactionDirectives,
+  formatGroupContextWindowSections,
   getGroupDepthMaxFollowUps,
   type GitHunkAction,
+  type GroupContextTimelineItem,
   type GroupFloorDirective,
   type GroupParticipantSpec,
   listGitChangedFiles,
@@ -65,6 +68,7 @@ import {
   provisionWorktree,
   removeWorktree,
   reorderRemainingWavesByMentions,
+  resolveNextGroupReadCursor,
   wantsEveryoneIndependentOutput,
   toggleMessageReaction
 } from '@phasor/core';
@@ -4622,6 +4626,7 @@ export class PhasorRuntime {
     if (!existing) return null;
 
     const prevGroupMembers = existing.groupConfig?.enabled ? existing.groupConfig.members : [];
+    const prevMemberById = new Map(prevGroupMembers.map((m) => [m.id, m]));
     const prevMemberIds = new Set(prevGroupMembers.map((m) => m.id));
     const addedGroupMembers =
       patch.groupConfig?.enabled && patch.groupConfig.members.length > 0
@@ -4631,7 +4636,7 @@ export class PhasorRuntime {
       this.assertGroupMembersEligible(addedGroupMembers);
     }
 
-    const nextGroupConfig =
+    let nextGroupConfig =
       patch.groupConfig !== undefined
         ? patch.groupConfig
         : patch.title !== undefined &&
@@ -4640,10 +4645,66 @@ export class PhasorRuntime {
           ? { ...existing.groupConfig, autoTitlePending: false }
           : existing.groupConfig;
 
+    // Prune stale readCursors and native member session slots whenever a group member is removed
+    // or switches engine/profile so the next turn cleanly cold-start hydrates without stale state.
+    let prunedSessionIds: Record<string, string> | undefined;
+    if (existing.groupConfig?.enabled && nextGroupConfig?.enabled) {
+      const nextMemberIds = new Set(nextGroupConfig.members.map((m) => m.id));
+      const invalidatedMemberIds = new Set<string>();
+      for (const prev of prevGroupMembers) {
+        if (!nextMemberIds.has(prev.id)) {
+          invalidatedMemberIds.add(prev.id);
+        }
+      }
+      for (const nextMember of nextGroupConfig.members) {
+        const prev = prevMemberById.get(nextMember.id);
+        if (
+          prev &&
+          (prev.agentId !== nextMember.agentId ||
+            (prev.profileId ?? null) !== (nextMember.profileId ?? null))
+        ) {
+          invalidatedMemberIds.add(nextMember.id);
+        }
+      }
+      if (invalidatedMemberIds.size > 0) {
+        const curCursors = nextGroupConfig.readCursors ?? {};
+        let cursorPruned = false;
+        const cleanedCursors: Record<string, string> = {};
+        for (const [mid, cid] of Object.entries(curCursors)) {
+          if (invalidatedMemberIds.has(mid)) {
+            cursorPruned = true;
+          } else {
+            cleanedCursors[mid] = cid;
+          }
+        }
+        if (cursorPruned) {
+          nextGroupConfig = { ...nextGroupConfig, readCursors: cleanedCursors };
+        }
+
+        const baseSessions = {
+          ...(patch.sessionIds !== undefined ? patch.sessionIds : (existing.sessionIds ?? {}))
+        };
+        let sessionPruned = false;
+        for (const key of Object.keys(baseSessions)) {
+          for (const mid of invalidatedMemberIds) {
+            if (key.startsWith(`member:${mid}:`)) {
+              delete baseSessions[key];
+              sessionPruned = true;
+              break;
+            }
+          }
+        }
+        if (sessionPruned) {
+          prunedSessionIds = baseSessions;
+        }
+      }
+    }
+
     const updated: Task = {
       ...existing,
       ...patch,
       ...(nextGroupConfig !== undefined ? { groupConfig: nextGroupConfig } : {}),
+      ...(prunedSessionIds !== undefined ? { sessionIds: prunedSessionIds } : {}),
       updatedAt: new Date().toISOString()
     };
 
@@ -5245,6 +5306,9 @@ export class PhasorRuntime {
       ...task,
       status: keptNodes.length > 0 ? 'review' : 'todo',
       sessionIds: {},
+      ...(task.groupConfig?.enabled
+        ? { groupConfig: { ...task.groupConfig, readCursors: {} } }
+        : {}),
       updatedAt: new Date().toISOString()
     };
     this.store.upsertTask(updatedTask);
@@ -8843,13 +8907,149 @@ export class PhasorRuntime {
     });
   }
 
+  private extractGroupTimelineFromNodes(allNodes: ReadonlyArray<EventNode>): {
+    items: GroupContextTimelineItem[];
+    itemSenderById: Map<string, string | null>;
+    itemRunIdById: Map<string, string>;
+    resolveLegacyCursorId: (rawCursorId?: string | null) => string | null;
+  } {
+    const items: GroupContextTimelineItem[] = [];
+    const itemSenderById = new Map<string, string | null>();
+    const itemRunIdById = new Map<string, string>();
+    const itemSourceNodeIndices: number[] = [];
+    const itemIdSet = new Set<string>();
+    const nodeIndexById = new Map<string, number>();
+
+    for (let i = 0; i < allNodes.length; i += 1) {
+      const node = allNodes[i];
+      nodeIndexById.set(node.id, i);
+      const meta = node.meta as Record<string, unknown> | undefined;
+
+      if (meta?.sessionCleared) {
+        items.push({
+          id: node.id,
+          kind: 'boundary_clear',
+          senderId: null,
+          senderName: 'System',
+          content: node.content
+        });
+        itemSenderById.set(node.id, null);
+        itemRunIdById.set(node.id, node.runId);
+        itemSourceNodeIndices.push(i);
+        itemIdSet.add(node.id);
+        continue;
+      }
+
+      if (meta?.compacted) {
+        items.push({
+          id: node.id,
+          kind: 'boundary_compact',
+          senderId: null,
+          senderName: 'System',
+          content: node.content,
+          compactedSummary: node.content,
+          nativeCompacted: Boolean(meta.nativeCompacted)
+        });
+        itemSenderById.set(node.id, null);
+        itemRunIdById.set(node.id, node.runId);
+        itemSourceNodeIndices.push(i);
+        itemIdSet.add(node.id);
+        continue;
+      }
+
+      if (node.type === 'prompt' && meta?.isGroupUserPrompt) {
+        items.push({
+          id: node.id,
+          kind: 'user',
+          senderId: null,
+          senderName: '用户',
+          content: node.content
+        });
+        itemSenderById.set(node.id, null);
+        itemRunIdById.set(node.id, node.runId);
+        itemSourceNodeIndices.push(i);
+        itemIdSet.add(node.id);
+        continue;
+      }
+
+      if (node.type === 'status' && meta?.kind === 'group_task_claimed' && node.content.trim()) {
+        const claimedByMemberId =
+          typeof meta.claimedByMemberId === 'string' && meta.claimedByMemberId
+            ? meta.claimedByMemberId
+            : null;
+        const claimedByName =
+          typeof meta.claimedByName === 'string' && meta.claimedByName
+            ? meta.claimedByName
+            : node.agentId;
+        items.push({
+          id: node.id,
+          kind: 'claim',
+          senderId: claimedByMemberId,
+          senderName: claimedByName,
+          content: node.content
+        });
+        itemSenderById.set(node.id, claimedByMemberId);
+        itemRunIdById.set(node.id, node.runId);
+        itemSourceNodeIndices.push(i);
+        itemIdSet.add(node.id);
+        continue;
+      }
+
+      if (node.type === 'message' && node.content.trim() && !meta?.emptyReplyRecovery) {
+        const senderMemberId =
+          typeof meta?.groupMemberId === 'string' && meta.groupMemberId ? meta.groupMemberId : null;
+        const senderName =
+          typeof meta?.groupMemberName === 'string' && meta.groupMemberName
+            ? meta.groupMemberName
+            : node.agentId;
+        items.push({
+          id: node.id,
+          kind: 'member',
+          senderId: senderMemberId,
+          senderName,
+          content: node.content
+        });
+        itemSenderById.set(node.id, senderMemberId);
+        itemRunIdById.set(node.id, node.runId);
+        itemSourceNodeIndices.push(i);
+        itemIdSet.add(node.id);
+      }
+    }
+
+    const resolveLegacyCursorId = (rawCursorId?: string | null): string | null => {
+      if (!rawCursorId) return null;
+      if (itemIdSet.has(rawCursorId)) return rawCursorId;
+      const rawNodeIdx = nodeIndexById.get(rawCursorId);
+      if (rawNodeIdx === undefined) return null;
+      for (let i = itemSourceNodeIndices.length - 1; i >= 0; i -= 1) {
+        if (itemSourceNodeIndices[i] <= rawNodeIdx) {
+          return items[i].id;
+        }
+      }
+      return null;
+    };
+
+    return { items, itemSenderById, itemRunIdById, resolveLegacyCursorId };
+  }
+
+  private hasActiveGroupMemberSession(task: Task, member: AgentGroupMember): boolean {
+    const chosenProvider = this.resolveUnifiedProvider(member.agentId, member.profileId ?? null);
+    const baseSessionSlotKey = chosenProvider
+      ? `${member.agentId}@provider:${chosenProvider.id}`
+      : member.agentId;
+    const sessionSlotKey = `member:${member.id}:${baseSessionSlotKey}`;
+    return Boolean(task.sessionIds?.[sessionSlotKey]);
+  }
+
   private buildAgentGroupMemberPrompt(opts: {
     task: Task;
     member: AgentGroupMember;
     members: AgentGroupMember[];
     turnRole: GroupTurnRole;
     userPromptText: string;
+    currentUserPromptNodeId?: string | null;
     priorRoundReplies: Array<{
+      nodeId?: string;
       senderName: string;
       senderHandle: string;
       content: string;
@@ -8866,39 +9066,29 @@ export class PhasorRuntime {
   }): string {
     const groupCfg = opts.task.groupConfig!;
     const allNodes = this.trees.list(opts.task.id);
-    const cursorId = groupCfg.readCursors?.[opts.member.id];
-    let recentNodes = allNodes;
-    if (cursorId) {
-      const idx = allNodes.findIndex((n) => n.id === cursorId);
-      if (idx >= 0) {
-        recentNodes = allNodes.slice(idx + 1);
-      }
+    const { items: timelineItems, resolveLegacyCursorId } =
+      this.extractGroupTimelineFromNodes(allNodes);
+    const readCursorId = resolveLegacyCursorId(groupCfg.readCursors?.[opts.member.id]);
+    const hasActiveNativeSession = this.hasActiveGroupMemberSession(opts.task, opts.member);
+
+    const priorRoundItemIds = new Set<string>();
+    for (const r of opts.priorRoundReplies) {
+      if (r.nodeId) priorRoundItemIds.add(r.nodeId);
     }
 
-    // Build compact recent room transcript (excluding current round's fresh nodes which are in priorRoundReplies)
-    const transcriptLines: string[] = [];
-    for (const node of recentNodes.slice(-30)) {
-      if (node.type === 'prompt' && node.meta?.isGroupUserPrompt) {
-        if (node.content.trim() === opts.userPromptText.trim()) continue;
-        transcriptLines.push(`[用户]: ${node.content.trim().slice(0, 600)}`);
-      } else if (node.type === 'message' && node.content.trim()) {
-        const senderName =
-          typeof node.meta?.groupMemberName === 'string' && node.meta.groupMemberName
-            ? node.meta.groupMemberName
-            : node.agentId;
-        const senderMemberId =
-          typeof node.meta?.groupMemberId === 'string' ? node.meta.groupMemberId : '';
-        if (senderMemberId === opts.member.id) continue;
-        if (
-          opts.priorRoundReplies.some(
-            (r) => r.senderName === senderName && node.content.includes(r.content.slice(0, 60))
-          )
-        ) {
-          continue;
-        }
-        transcriptLines.push(`[${senderName}]: ${node.content.trim().slice(0, 700)}`);
-      }
-    }
+    const contextWindow = buildGroupContextWindow({
+      items: timelineItems,
+      selfId: opts.member.id,
+      selfName: opts.member.name,
+      readCursorId,
+      hasActiveNativeSession,
+      currentUserPromptId: opts.currentUserPromptNodeId ?? null,
+      priorRoundItemIds,
+      priorRoundFallbackMatches: opts.priorRoundReplies.map((r) => ({
+        senderName: r.senderName,
+        content: r.content
+      }))
+    });
 
     const participants: GroupParticipantSpec[] = opts.members.map((m) => ({
       id: m.id,
@@ -8937,10 +9127,7 @@ export class PhasorRuntime {
       sharedMemory: groupCfg.systemPrompt || undefined
     });
 
-    const sections: string[] = [roleBlock];
-    if (transcriptLines.length > 0) {
-      sections.push(`[群内近期未读对话上下文]\n${transcriptLines.slice(-14).join('\n')}`);
-    }
+    const sections: string[] = [roleBlock, ...formatGroupContextWindowSections(contextWindow)];
     if (opts.turnRole === 'banter' && !opts.isCrossTalk && opts.primaryTargetNames.length > 0) {
       sections.push(
         `[用户发给 ${opts.primaryTargetNames.join('、')} 的消息（注意：不是发给你 ${opts.member.name} 的，请仅以第三方队友视角决定是否自然插话，严禁以被问者自居）]\n${opts.userPromptText.trim()}`
@@ -9133,12 +9320,18 @@ export class PhasorRuntime {
     this.activeAgentGroupRounds.set(task.id, roundState);
 
     const priorRoundReplies: Array<{
+      nodeId?: string;
       senderName: string;
       senderHandle: string;
       content: string;
       turnRole: GroupTurnRole;
     }> = [];
     let latestPrimaryMessageNodeId = userPromptNode.id;
+
+    const captureTimelineTailId = (): string | null => {
+      const { items } = this.extractGroupTimelineFromNodes(this.trees.list(task.id));
+      return items[items.length - 1]?.id ?? null;
+    };
 
     const launchSlotRun = (
       slot: { memberId: string; turnRole: GroupTurnRole },
@@ -9178,6 +9371,7 @@ export class PhasorRuntime {
         members: curMembers,
         turnRole: slot.turnRole,
         userPromptText: rawText,
+        currentUserPromptNodeId: userPromptNode.id,
         priorRoundReplies,
         primaryTargetNames: opts?.primaryNamesOverride ?? primaryTargetNames,
         replyQuote: input.replyQuote,
@@ -9241,8 +9435,11 @@ export class PhasorRuntime {
         .filter((x): x is NonNullable<typeof x> => Boolean(x));
     };
 
-    // Synchronously launch Wave 0 so startRun returns a live Run handle immediately
+    // Synchronously launch Wave 0 so startRun returns a live Run handle immediately.
+    // Capture the exact canonical timeline watermark BEFORE Wave 0 launches so concurrent
+    // siblings never advance readCursors past each other's outputs.
     setListeningForWave(0);
+    const wave0PreLaunchLastId = captureTimelineTailId();
     const firstWaveRuns = mutableWaves[0].slots
       .map((slot) => ({ slot, run: launchSlotRun(slot) }))
       .filter((entry): entry is { slot: { memberId: string; turnRole: GroupTurnRole }; run: Run } =>
@@ -9257,7 +9454,8 @@ export class PhasorRuntime {
     }
 
     const harvestWaveOutputs = (
-      waveEntries: Array<{ slot: { memberId: string; turnRole: GroupTurnRole }; run: Run }>
+      waveEntries: Array<{ slot: { memberId: string; turnRole: GroupTurnRole }; run: Run }>,
+      wavePreLaunchLastId: string | null
     ): Array<{
       memberId: string;
       senderName: string;
@@ -9267,9 +9465,17 @@ export class PhasorRuntime {
       silent: boolean;
     }> => {
       const allNodesAfter = this.trees.list(task.id);
-      const latestNodeId = allNodesAfter[allNodesAfter.length - 1]?.id;
+      const {
+        items: timelineItemsAfter,
+        itemSenderById,
+        itemRunIdById,
+        resolveLegacyCursorId
+      } = this.extractGroupTimelineFromNodes(allNodesAfter);
+      const orderedItemIds = timelineItemsAfter.map((item) => item.id);
+      const isConcurrentWave = waveEntries.length >= 2;
       const latestTaskSnap = this.store.getTask(task.id);
       const nextReadCursors = { ...(latestTaskSnap?.groupConfig?.readCursors ?? {}) };
+      let cursorsChanged = false;
       const harvested: Array<{
         memberId: string;
         senderName: string;
@@ -9286,6 +9492,8 @@ export class PhasorRuntime {
           this.groupFloorByRunId.delete(run.id);
           continue;
         }
+        const freshRun = this.store.getRun(run.id) ?? run;
+        const runCompleted = freshRun.status === 'completed';
         const member = members.find((m) => m.id === slot.memberId);
         const runNodes = allNodesAfter.filter((n) => n.runId === run.id);
         const report = collectDelegationRunReport(runNodes, 4000);
@@ -9293,9 +9501,14 @@ export class PhasorRuntime {
         const capturedFloor = this.groupFloorByRunId.get(run.id) ?? parsedFloor ?? null;
         this.groupFloorByRunId.delete(run.id);
 
+        const lastMsgNode = [...runNodes]
+          .reverse()
+          .find((n) => n.type === 'message' && !n.meta?.emptyReplyRecovery);
+
         if (member) {
           if (cleanText && !silent) {
             priorRoundReplies.push({
+              nodeId: lastMsgNode?.id,
               senderName: member.name,
               senderHandle: member.handle,
               content: cleanText,
@@ -9312,17 +9525,37 @@ export class PhasorRuntime {
           });
         }
         if (slot.turnRole === 'primary' || slot.turnRole === 'roundtable') {
-          const lastMsgNode = [...runNodes].reverse().find((n) => n.type === 'message');
           if (lastMsgNode) {
             latestPrimaryMessageNodeId = lastMsgNode.id;
           }
         }
-        if (latestNodeId) {
-          nextReadCursors[slot.memberId] = latestNodeId;
+
+        const ownEmittedItemIds = timelineItemsAfter
+          .filter(
+            (item) =>
+              itemRunIdById.get(item.id) === run.id ||
+              (item.kind === 'claim' && item.senderId === slot.memberId)
+          )
+          .map((item) => item.id);
+
+        const prevCanonicalCursor = resolveLegacyCursorId(nextReadCursors[slot.memberId]);
+        const nextCursor = resolveNextGroupReadCursor({
+          orderedItemIds,
+          itemSenderById,
+          previousCursorId: prevCanonicalCursor,
+          wavePreLaunchLastId,
+          memberId: slot.memberId,
+          completed: runCompleted,
+          isConcurrentWave,
+          ownEmittedItemIds
+        });
+        if (nextCursor && nextCursor !== nextReadCursors[slot.memberId]) {
+          nextReadCursors[slot.memberId] = nextCursor;
+          cursorsChanged = true;
         }
       }
 
-      if (latestTaskSnap?.groupConfig && latestNodeId) {
+      if (latestTaskSnap?.groupConfig && cursorsChanged) {
         this.updateTask(task.id, {
           groupConfig: {
             ...latestTaskSnap.groupConfig,
@@ -9359,7 +9592,7 @@ export class PhasorRuntime {
       try {
         await waitForWaveRunsSettled(firstWaveRuns);
         if (roundState.cancelled) return;
-        let latestHarvested = harvestWaveOutputs(firstWaveRuns);
+        let latestHarvested = harvestWaveOutputs(firstWaveRuns, wave0PreLaunchLastId);
         const recentSpeakerIds: string[] = latestHarvested
           .filter((h) => !h.silent && h.content.trim().length > 0)
           .map((h) => h.memberId);
@@ -9379,6 +9612,7 @@ export class PhasorRuntime {
             for (const peer of selectedPeers) {
               if (roundState.cancelled) break;
               roundState.listening = [];
+              const banterPreLaunchLastId = captureTimelineTailId();
               const run = launchSlotRun(
                 { memberId: peer.id, turnRole: 'banter' },
                 { isPostClaimBanter: true, primaryNamesOverride: [ownerName] }
@@ -9388,7 +9622,7 @@ export class PhasorRuntime {
               const entry = [{ slot: { memberId: peer.id, turnRole: 'banter' as const }, run }];
               await waitForWaveRunsSettled(entry);
               if (roundState.cancelled) break;
-              harvestWaveOutputs(entry);
+              harvestWaveOutputs(entry, banterPreLaunchLastId);
             }
           }
           return;
@@ -9422,6 +9656,7 @@ export class PhasorRuntime {
                 : 'primary';
           setListeningForWave(w);
 
+          const wavePreLaunchLastId = captureTimelineTailId();
           const waveRuns = wave.slots
             .map((slot) => ({ slot, run: launchSlotRun(slot, { isCrossTalk: wave.isCrossTalk }) }))
             .filter(
@@ -9433,7 +9668,7 @@ export class PhasorRuntime {
 
           await waitForWaveRunsSettled(waveRuns);
           if (roundState.cancelled) break;
-          latestHarvested = harvestWaveOutputs(waveRuns);
+          latestHarvested = harvestWaveOutputs(waveRuns, wavePreLaunchLastId);
           for (const h of latestHarvested) {
             if (!h.silent && h.content.trim()) {
               recentSpeakerIds.push(h.memberId);
@@ -9498,6 +9733,7 @@ export class PhasorRuntime {
             roundState.phase = 'banter';
             roundState.listening = [];
             const nextSlot = { memberId: decision.nextMemberId, turnRole: 'banter' as const };
+            const relayPreLaunchLastId = captureTimelineTailId();
             const relayRun = launchSlotRun(nextSlot, {
               isCrossTalk: true,
               floorPromptHint: decision.reasonHint,
@@ -9509,7 +9745,7 @@ export class PhasorRuntime {
             const relayEntry = [{ slot: nextSlot, run: relayRun }];
             await waitForWaveRunsSettled(relayEntry);
             if (roundState.cancelled) break;
-            latestHarvested = harvestWaveOutputs(relayEntry);
+            latestHarvested = harvestWaveOutputs(relayEntry, relayPreLaunchLastId);
             for (const h of latestHarvested) {
               if (!h.silent && h.content.trim()) {
                 recentSpeakerIds.push(h.memberId);
