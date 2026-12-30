@@ -61,6 +61,7 @@ import {
   type GroupFloorDirective,
   type GroupParticipantSpec,
   type GroupSharedStateBoardInput,
+  isExplicitParallelWorkSplit,
   isPrimaryHostedGroupActivity,
   listGitChangedFiles,
   listRepoGitBranches,
@@ -764,6 +765,8 @@ export class PhasorRuntime {
       userPrompt: string;
       allowRuntimeAutoClaim: boolean;
       allowParallelImageGen: boolean;
+      allowParallelWorktreeDispatch: boolean;
+      relayStep: { current: number; max: number } | null;
       activeWaveRunIds: Map<string, string>;
       preemptedMemberIds: Set<string>;
       exclusiveClaim: {
@@ -8345,6 +8348,7 @@ export class PhasorRuntime {
         phase: 'idle',
         speakingMembers: [],
         listeningMembers: [],
+        relayStep: null,
         queuedCount: queued.length,
         queuedPreviews: queued.map((q) => q.prompt.trim().slice(0, 80))
       };
@@ -8355,6 +8359,7 @@ export class PhasorRuntime {
       phase: state.phase,
       speakingMembers: Array.from(state.speaking.values()),
       listeningMembers: state.listening,
+      relayStep: state.relayStep,
       queuedCount: queued.length,
       queuedPreviews: queued.map((q) => q.prompt.trim().slice(0, 80))
     };
@@ -8517,6 +8522,235 @@ export class PhasorRuntime {
     return { task: updated, node };
   }
 
+  /**
+   * Independently retries a single member in an Agent Group Chat without re-triggering
+   * teammates or appending a duplicate user message bubble.
+   */
+  retryAgentGroupMemberTurn(
+    taskId: string,
+    memberId: string,
+    opts?: { prompt?: string; failedRunId?: string }
+  ): Run {
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+    if (!task.groupConfig?.enabled || task.groupConfig.members.length === 0) {
+      throw new Error('This session is not an Agent Group Chat');
+    }
+    if (this.hasActiveAgentGroupRound(taskId)) {
+      throw new Error('GROUP_ROUND_BUSY: Another group round is currently running');
+    }
+
+    const allMembers = task.groupConfig.members;
+    const member = allMembers.find((m) => m.id === memberId);
+    if (!member) {
+      throw new Error(`Group member not found: ${memberId}`);
+    }
+
+    const allNodes = this.trees.list(taskId);
+    let latestClearIdx = -1;
+    for (let i = allNodes.length - 1; i >= 0; i -= 1) {
+      if ((allNodes[i].meta as Record<string, unknown> | undefined)?.sessionCleared) {
+        latestClearIdx = i;
+        break;
+      }
+    }
+    const topicNodes = latestClearIdx >= 0 ? allNodes.slice(latestClearIdx + 1) : allNodes;
+
+    let targetPromptNode: EventNode | undefined;
+    if (opts?.failedRunId) {
+      const failedRun = this.store.getRun(opts.failedRunId);
+      if (failedRun?.groupRoundId) {
+        targetPromptNode = topicNodes.find(
+          (n) =>
+            n.type === 'prompt' &&
+            (n.meta as Record<string, unknown> | undefined)?.isGroupUserPrompt === true &&
+            (n.meta as Record<string, unknown> | undefined)?.groupRoundId === failedRun.groupRoundId
+        );
+      }
+    }
+    if (!targetPromptNode) {
+      for (let i = topicNodes.length - 1; i >= 0; i -= 1) {
+        const n = topicNodes[i];
+        const meta = n.meta as Record<string, unknown> | undefined;
+        if (n.type === 'prompt' && meta?.isGroupUserPrompt === true && !meta?.isGroupContinueMarker) {
+          targetPromptNode = n;
+          break;
+        }
+      }
+    }
+
+    const rawText = opts?.prompt?.trim() || targetPromptNode?.content?.trim() || '';
+    if (!rawText) {
+      throw new Error('No user prompt found in the current topic to retry');
+    }
+
+    const retryRoundId = `grp-retry-${crypto.randomUUID().slice(0, 8)}`;
+    const parentNodeId = targetPromptNode?.id ?? this.trees.getLatestNode(taskId)?.id ?? null;
+
+    this.updateTask(taskId, { status: 'running' });
+
+    const roundState = {
+      roundId: retryRoundId,
+      cancelled: false,
+      phase: 'primary' as AgentGroupPresence['phase'],
+      userPrompt: rawText,
+      allowRuntimeAutoClaim: false,
+      allowParallelImageGen: true,
+      allowParallelWorktreeDispatch: false,
+      relayStep: null as { current: number; max: number } | null,
+      activeWaveRunIds: new Map<string, string>(),
+      preemptedMemberIds: new Set<string>(),
+      exclusiveClaim: null,
+      speaking: new Map<
+        string,
+        {
+          memberId: string;
+          name: string;
+          agentId: AgentId;
+          turnRole: GroupTurnRole;
+          activity: string;
+        }
+      >(),
+      listening: [] as Array<{
+        memberId: string;
+        name: string;
+        agentId: AgentId;
+        nextRole: GroupTurnRole;
+      }>
+    };
+    roundState.speaking.set(member.id, {
+      memberId: member.id,
+      name: member.name,
+      agentId: member.agentId,
+      turnRole: 'primary',
+      activity: '重试回复中...'
+    });
+    this.activeAgentGroupRounds.set(taskId, roundState);
+
+    const { items: timelineBefore } = this.extractGroupTimelineFromNodes(allNodes);
+    const preLaunchLastId = timelineBefore[timelineBefore.length - 1]?.id ?? null;
+
+    const memberPrompt = this.buildAgentGroupMemberPrompt({
+      task,
+      member,
+      members: allMembers,
+      turnRole: 'primary',
+      userPromptText: rawText,
+      currentUserPromptNodeId: targetPromptNode?.id ?? null,
+      priorRoundReplies: [],
+      primaryTargetNames: [member.name],
+      replyQuote:
+        (targetPromptNode?.meta as Record<string, unknown> | undefined)?.replyQuote as
+          | StartRunInput['replyQuote']
+          | undefined
+    });
+
+    const launched = this.startRun(
+      taskId,
+      {
+        prompt: memberPrompt,
+        agentId: member.agentId,
+        profileId: member.profileId,
+        model: member.model,
+        reasoningEffort: member.reasoningEffort,
+        executionMode: 'full-auto',
+        parentNodeId
+      },
+      {
+        isGroupMemberTurn: true,
+        rawUserPrompt: rawText,
+        skipActiveRunConflict: true,
+        existingQueuedNodeId: targetPromptNode?.id,
+        groupMemberId: member.id,
+        groupMemberName: member.name,
+        groupMemberHandle: member.handle,
+        groupTurnRole: 'primary',
+        groupRoundId: retryRoundId,
+        reactionTargetNodeId: targetPromptNode?.id ?? undefined
+      }
+    );
+    roundState.activeWaveRunIds.set(member.id, launched.id);
+    this.emitAgentGroupPresence(taskId);
+
+    void (async () => {
+      try {
+        await this.waitForRunSettled(launched.id);
+        const freshRun = this.store.getRun(launched.id) ?? launched;
+        const completed = freshRun.status === 'completed';
+        const allNodesAfter = this.trees.list(taskId);
+        const artifactsAfter = this.scopeArtifactsAfterLatestClear(
+          allNodesAfter,
+          this.store.listArtifacts(taskId)
+        );
+        const {
+          items: timelineAfter,
+          itemSenderById,
+          resolveLegacyCursorId
+        } = this.extractGroupTimelineFromNodes(allNodesAfter, artifactsAfter);
+
+        const runNodes = allNodesAfter.filter((n) => n.runId === launched.id);
+        const report = collectDelegationRunReport(runNodes, 4000);
+        const { decisions: parsedDecisions } = extractReactionDirectives(report);
+        const lastMsgNode = [...runNodes]
+          .reverse()
+          .find((n) => n.type === 'message' && !n.meta?.emptyReplyRecovery);
+
+        if (parsedDecisions.length > 0) {
+          for (const decision of parsedDecisions) {
+            this.pinGroupDecision(taskId, {
+              content: decision,
+              sourceNodeId: lastMsgNode?.id ?? null,
+              authorMemberId: member.id,
+              authorName: member.name
+            });
+          }
+        }
+
+        const latestTaskSnap = this.store.getTask(taskId);
+        if (latestTaskSnap?.groupConfig) {
+          const nextReadCursors = { ...(latestTaskSnap.groupConfig.readCursors ?? {}) };
+          const prevCanonical = resolveLegacyCursorId(nextReadCursors[member.id]);
+          const nextCursor = resolveNextGroupReadCursor({
+            orderedItemIds: timelineAfter.map((item) => item.id),
+            itemSenderById,
+            previousCursorId: prevCanonical,
+            wavePreLaunchLastId: preLaunchLastId,
+            memberId: member.id,
+            completed,
+            isConcurrentWave: false,
+            ownEmittedItemIds: lastMsgNode ? [lastMsgNode.id] : []
+          });
+          if (nextCursor && nextCursor !== nextReadCursors[member.id]) {
+            nextReadCursors[member.id] = nextCursor;
+            this.updateTask(taskId, {
+              groupConfig: {
+                ...latestTaskSnap.groupConfig,
+                readCursors: nextReadCursors
+              }
+            });
+          }
+        }
+      } finally {
+        this.releaseGroupRoundResourceLocks(taskId, retryRoundId);
+        const curState = this.activeAgentGroupRounds.get(taskId);
+        if (curState?.roundId === retryRoundId) {
+          this.activeAgentGroupRounds.delete(taskId);
+          this.emitAgentGroupPresence(taskId);
+          const stillRunning = this.store
+            .listRuns(taskId)
+            .some((r) => r.status === 'running');
+          if (!stillRunning) {
+            this.updateTask(taskId, { status: 'review' });
+          }
+        }
+      }
+    })();
+
+    return launched;
+  }
+
   toggleTaskNodeReaction(
     taskId: string,
     nodeId: string,
@@ -8590,14 +8824,20 @@ export class PhasorRuntime {
       memberName: callerRun.groupMemberName ?? callerRun.agentId,
       agentId: callerRun.agentId
     });
-    // Also trigger runtime exclusive auto-claim so concurrent peers yield cleanly into bystander mode
-    this.tryAutoClaimExclusiveGroupAction(
-      taskId,
-      callerRun,
-      resource === 'browser' ? 'phasor_browser_navigate' : 'phasor_computer_action',
-      'execute',
-      ''
-    );
+    // Physical host locks (browser/computer) are ALWAYS exclusive per round.
+    // In single-owner open rounds, also auto-claim to smoothly move peers into bystander mode;
+    // in explicit multi-member parallel worktree splits, hold the physical lock ONLY without
+    // cancelling teammates who are coding independently in isolated Git Worktrees!
+    const roundState = this.activeAgentGroupRounds.get(taskId);
+    if (!roundState?.allowParallelWorktreeDispatch) {
+      this.tryAutoClaimExclusiveGroupAction(
+        taskId,
+        callerRun,
+        resource === 'browser' ? 'phasor_browser_navigate' : 'phasor_computer_action',
+        'execute',
+        ''
+      );
+    }
     return { acquired: true };
   }
 
@@ -8857,6 +9097,10 @@ export class PhasorRuntime {
       return domains.some((re) => re.test(la) && re.test(lb));
     };
 
+    const isGenericClaimKey = (k: string): boolean =>
+      k === 'main' || k === 'default' || k === 'task';
+    const isParallelWorktreeClaim = input.spawnWorktree === true && !isGenericClaimKey(claimKey);
+
     const conflict = activeClaims.find((existing) => {
       const existingKey = normalizeKey(existing.claimKey);
       const existingNormTitle = normalizeTitle(existing.title);
@@ -8867,17 +9111,15 @@ export class PhasorRuntime {
         return true;
       }
       if (activeRoundId && existing.roundId === activeRoundId) {
-        if (
-          existingKey === 'main' ||
-          claimKey === 'main' ||
-          existingKey === 'default' ||
-          claimKey === 'default' ||
-          existingKey === 'task' ||
-          claimKey === 'task'
-        ) {
+        if (hasSameActionDomain(`${existing.claimKey} ${existing.title}`, `${claimKey} ${title}`)) {
           return true;
         }
-        if (hasSameActionDomain(`${existing.claimKey} ${existing.title}`, `${claimKey} ${title}`)) {
+        // Distinct scoped parallel worktree subtasks never conflict with each other;
+        // generic single-owner keys ("main"/"default"/"task") remain mutually exclusive per round.
+        if (isParallelWorktreeClaim && Boolean(existing.workerTaskId) && !isGenericClaimKey(existingKey)) {
+          return false;
+        }
+        if (isGenericClaimKey(existingKey) || isGenericClaimKey(claimKey)) {
           return true;
         }
       }
@@ -8963,7 +9205,7 @@ export class PhasorRuntime {
       type: 'status',
       agentId: claimant.agentId,
       title: `${claimant.name} 认领了任务`,
-      content: `${claimant.name} 认领了任务「${title}」`,
+      content: `${claimant.name} 认领了任务「${title}」${workerTaskId ? '（独立 Worktree 并行）' : ''}`,
       meta: {
         kind: 'group_task_claimed',
         claimId: newClaim.id,
@@ -8972,14 +9214,15 @@ export class PhasorRuntime {
         claimedByMemberId: claimant.id,
         claimedByName: claimant.name,
         claimedByHandle: claimant.handle,
-        workerTaskId
+        workerTaskId,
+        parallelWorktree: Boolean(workerTaskId && isParallelWorktreeClaim)
       },
       createdAt: new Date().toISOString()
     };
     this.trees.append(claimedNode);
     this.broadcast({ event: 'node.appended', payload: claimedNode });
 
-    if (activeRoundId) {
+    if (activeRoundId && !isParallelWorktreeClaim) {
       this.preemptGroupPeersOnClaim(taskId, activeRoundId, {
         memberId: claimant.id,
         memberName: claimant.name,
@@ -9473,6 +9716,7 @@ export class PhasorRuntime {
     isCrossTalk?: boolean;
     isClaimedTaskOwner?: boolean;
     isPostClaimBanter?: boolean;
+    isParallelWorkSplit?: boolean;
     isClosingBeat?: boolean;
     floorPromptHint?: string;
     relayStep?: { current: number; max: number };
@@ -9570,6 +9814,7 @@ export class PhasorRuntime {
       isCrossTalk: opts.isCrossTalk,
       isClaimedTaskOwner: opts.isClaimedTaskOwner,
       isPostClaimBanter: opts.isPostClaimBanter,
+      isParallelWorkSplit: opts.isParallelWorkSplit,
       isClosingBeat: opts.isClosingBeat,
       floorPromptHint: opts.floorPromptHint,
       relayStep: opts.relayStep,
@@ -9739,8 +9984,11 @@ export class PhasorRuntime {
 
     const allScheduledSlots = planned.waves.flat();
     const allowParallelImageGen = everyone || wantsEveryoneIndependentOutput(rawText);
+    const allowParallelWorktreeDispatch =
+      !input.continueGroupDiscussion && isExplicitParallelWorkSplit(rawText, mentionedIds);
     const allowRuntimeAutoClaim =
       !everyone &&
+      !allowParallelWorktreeDispatch &&
       mentionedIds.length === 0 &&
       !quotedMemberId &&
       !input.continueGroupDiscussion &&
@@ -9753,6 +10001,8 @@ export class PhasorRuntime {
       userPrompt: string;
       allowRuntimeAutoClaim: boolean;
       allowParallelImageGen: boolean;
+      allowParallelWorktreeDispatch: boolean;
+      relayStep: { current: number; max: number } | null;
       activeWaveRunIds: Map<string, string>;
       preemptedMemberIds: Set<string>;
       exclusiveClaim: {
@@ -9790,6 +10040,8 @@ export class PhasorRuntime {
       userPrompt: rawText,
       allowRuntimeAutoClaim,
       allowParallelImageGen,
+      allowParallelWorktreeDispatch,
+      relayStep: null,
       activeWaveRunIds: new Map(),
       preemptedMemberIds: new Set(),
       exclusiveClaim: null,
@@ -9863,6 +10115,7 @@ export class PhasorRuntime {
         continueDiscussion: Boolean(input.continueGroupDiscussion),
         isCrossTalk: opts?.isCrossTalk,
         isPostClaimBanter: opts?.isPostClaimBanter,
+        isParallelWorkSplit: allowParallelWorktreeDispatch && slot.turnRole !== 'banter',
         isClosingBeat: opts?.isClosingBeat,
         floorPromptHint: opts?.floorPromptHint,
         relayStep: opts?.relayStep
@@ -10128,9 +10381,16 @@ export class PhasorRuntime {
             const maxPeers = liveBanter === 'all_chime_in' ? peers.length : Math.min(2, peers.length);
             const selectedPeers = peers.slice(0, maxPeers);
             roundState.phase = 'banter';
-            for (const peer of selectedPeers) {
+            roundState.relayStep = null;
+            for (let peerIdx = 0; peerIdx < selectedPeers.length; peerIdx += 1) {
+              const peer = selectedPeers[peerIdx];
               if (roundState.cancelled) break;
-              roundState.listening = [];
+              roundState.listening = selectedPeers.slice(peerIdx + 1).map((nextPeer) => ({
+                memberId: nextPeer.id,
+                name: nextPeer.name,
+                agentId: nextPeer.agentId,
+                nextRole: 'banter' as const
+              }));
               const banterPreLaunchLastId = captureTimelineTailId();
               const run = launchSlotRun(
                 { memberId: peer.id, turnRole: 'banter' },
@@ -10213,6 +10473,11 @@ export class PhasorRuntime {
               : waveRole === 'roundtable'
                 ? 'roundtable'
                 : 'primary';
+          const waveRelayStep =
+            wave.isCrossTalk && waveRole === 'banter'
+              ? { current: followUpCount + 1, max: caseBMaxFollowUps }
+              : null;
+          roundState.relayStep = waveRelayStep;
           setListeningForWave(w);
 
           const wavePreLaunchLastId = captureTimelineTailId();
@@ -10222,9 +10487,7 @@ export class PhasorRuntime {
               run: launchSlotRun(slot, {
                 isCrossTalk: wave.isCrossTalk,
                 floorPromptHint: wave.floorPromptHint,
-                ...(wave.isCrossTalk && waveRole === 'banter'
-                  ? { relayStep: { current: followUpCount + 1, max: caseBMaxFollowUps } }
-                  : {})
+                ...(waveRelayStep ? { relayStep: waveRelayStep } : {})
               })
             }))
             .filter(
@@ -10322,6 +10585,7 @@ export class PhasorRuntime {
             }
             followUpCount += 1;
             roundState.phase = 'banter';
+            roundState.relayStep = { current: followUpCount, max: maxFollowUps };
             roundState.listening = [];
             const nextSlot = { memberId: decision.nextMemberId, turnRole: 'banter' as const };
             const relayPreLaunchLastId = captureTimelineTailId();

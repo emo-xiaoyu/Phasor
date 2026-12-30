@@ -17,6 +17,7 @@ import {
   getGroupDepthMaxFollowUps,
   type GroupContextTimelineItem,
   type GroupParticipantSpec,
+  isExplicitParallelWorkSplit,
   isPrimaryHostedGroupActivity,
   isSimpleGroupGreeting,
   looksLikeNaturalUserHandoff,
@@ -1725,5 +1726,29 @@ describe('Group Chat P2 Active History Search, Quote Enrichment & Epoch Mileston
     });
     expect(withoutPersona).not.toContain('[你的群内角色与观点张力]');
     expect(withoutPersona).toContain('[IM 群聊短消息节奏铁律]');
+  });
+
+  it('detects explicit multi-member parallel work splits while excluding casual greetings and single-owner requests', () => {
+    expect(
+      isExplicitParallelWorkSplit('@alpha 负责前端页面，@beta 负责后端接口', ['m-a', 'm-b'])
+    ).toBe(true);
+    expect(isExplicitParallelWorkSplit('你们分工各自开独立 worktree 并行实现这两个模块')).toBe(
+      true
+    );
+    expect(isExplicitParallelWorkSplit('Split the work in separate worktrees please')).toBe(true);
+
+    expect(isExplicitParallelWorkSplit('谁帮我打开浏览器查一下天气')).toBe(false);
+    expect(isExplicitParallelWorkSplit('我们来玩解密游戏')).toBe(false);
+    expect(isExplicitParallelWorkSplit('@alpha @beta 出来打个招呼', ['m-a', 'm-b'])).toBe(false);
+
+    const parallelPrompt = buildGroupTurnRoleInstructions({
+      self: SAMPLE_MEMBERS[0],
+      roomName: '开发冲刺群',
+      turnRole: 'primary',
+      members: SAMPLE_MEMBERS,
+      isParallelWorkSplit: true
+    });
+    expect(parallelPrompt).toContain('[本轮已开启多人并行分工模式]');
+    expect(parallelPrompt).toContain('spawnWorktree: true');
   });
 });

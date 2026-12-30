@@ -609,6 +609,8 @@ function AssistantTurnCard({
   onQuoteReply,
   onToggleReaction,
   onTogglePinDecision,
+  onRetryGroupMember,
+  isGroupRoundActive,
   onSpawnGroupWorktree
 }: {
   turn: Extract<ChatDisplayItem, { kind: 'assistant_turn' }>;
@@ -627,6 +629,8 @@ function AssistantTurnCard({
     authorName: string;
     existingDecisionId?: string | null;
   }) => void;
+  onRetryGroupMember?: (payload: { memberId: string; failedRunId?: string }) => void;
+  isGroupRoundActive?: boolean;
   onSpawnGroupWorktree?: (payload: {
     memberId?: string;
     agentId: AgentId;
@@ -1004,14 +1008,33 @@ function AssistantTurnCard({
                       <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
                       <span>{seg.node.title}</span>
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => onTrace(seg.node.id)}
-                      className="inline-flex items-center gap-1 text-[10px] font-medium text-rose-700 hover:underline"
-                    >
-                      <GitFork className="h-3 w-3" />
-                      {t.chat.traceLink}
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {groupMemberId && onRetryGroupMember && (
+                        <button
+                          type="button"
+                          disabled={Boolean(isGroupRoundActive)}
+                          onClick={() =>
+                            onRetryGroupMember({
+                              memberId: groupMemberId,
+                              failedRunId: turn.run?.id
+                            })
+                          }
+                          title={t.botFleet.group.retryMemberTip}
+                          className="inline-flex items-center gap-1 rounded-md border border-rose-200/90 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-rose-700 shadow-2xs transition hover:bg-rose-100/70 disabled:opacity-50"
+                        >
+                          <RotateCcw className="h-2.5 w-2.5" />
+                          <span>{t.botFleet.group.retryMemberBtn}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onTrace(seg.node.id)}
+                        className="inline-flex items-center gap-1 text-[10px] font-medium text-rose-700 hover:underline"
+                      >
+                        <GitFork className="h-3 w-3" />
+                        {t.chat.traceLink}
+                      </button>
+                    </div>
                   </div>
                   <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-rose-800">
                     {seg.node.content}
@@ -1112,6 +1135,61 @@ function AssistantTurnCard({
                   >
                     <Reply className="h-3 w-3" />
                     <span>{t.botFleet.group.quoteReply}</span>
+                  </button>
+                )}
+                {primaryMsgNodeId &&
+                  combinedCopyText &&
+                  onTogglePinDecision &&
+                  (() => {
+                    const matchedPin = (task?.groupConfig?.pinnedDecisions ?? []).find(
+                      (d) => d.sourceNodeId === primaryMsgNodeId
+                    );
+                    const concisePinText = combinedCopyText
+                      .replace(/```[\s\S]*?```/g, ' ')
+                      .replace(/[#>*_`~]/g, ' ')
+                      .replace(/\s+/g, ' ')
+                      .trim()
+                      .slice(0, 180);
+                    return (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onTogglePinDecision({
+                            nodeId: primaryMsgNodeId,
+                            content: concisePinText || combinedCopyText.slice(0, 180),
+                            authorName: agentDisplayName,
+                            existingDecisionId: matchedPin?.id ?? null
+                          })
+                        }
+                        title={
+                          matchedPin
+                            ? t.botFleet.group.unpinDecision
+                            : t.botFleet.group.pinDecision
+                        }
+                        className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-sans text-[10px] font-medium transition ${
+                          matchedPin
+                            ? 'bg-amber-50 text-amber-700 hover:bg-amber-100/80'
+                            : 'text-slate-500 hover:bg-slate-200/60 hover:text-slate-900'
+                        }`}
+                      >
+                        <Pin className="h-3 w-3" />
+                      </button>
+                    );
+                  })()}
+                {groupMemberId && onRetryGroupMember && (
+                  <button
+                    type="button"
+                    disabled={Boolean(isGroupRoundActive)}
+                    onClick={() =>
+                      onRetryGroupMember({
+                        memberId: groupMemberId,
+                        failedRunId: turn.run?.id
+                      })
+                    }
+                    title={t.botFleet.group.retryMemberTip}
+                    className="rounded-md p-1 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700 disabled:opacity-40"
+                  >
+                    <RotateCcw className="h-3 w-3" />
                   </button>
                 )}
                 {lastTraceOrMsgId && (
@@ -4369,6 +4447,10 @@ export function SessionConversationPane({
                                 });
                               }
                             }}
+                            onRetryGroupMember={({ memberId, failedRunId }) => {
+                              void api.retryAgentGroupMember(task.id, memberId, { failedRunId });
+                            }}
+                            isGroupRoundActive={isGroupRoundActive}
                             onSpawnGroupWorktree={(payload) => {
                               setGroupWorktreeDraft(payload);
                             }}
@@ -4662,13 +4744,13 @@ export function SessionConversationPane({
           >
             {isGroupRoundActive ? (
               <>
-                <div className="flex min-w-0 items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/90 px-2.5 py-0.5 text-slate-600 shadow-2xs">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/90 px-2.5 py-0.5 text-slate-600 shadow-2xs">
                   {groupPresence && groupPresence.speakingMembers.length > 0 ? (
                     <div className="flex items-center gap-1">
                       {groupPresence.speakingMembers.map((s) => (
                         <span
                           key={s.memberId}
-                          title={s.name}
+                          title={s.activity ? `${s.name} · ${s.activity}` : s.name}
                           className="relative inline-flex h-5 w-5 items-center justify-center bg-transparent"
                         >
                           <AgentBrandIcon agentId={s.agentId} size={15} className="rounded-[3px]" />
@@ -4683,6 +4765,33 @@ export function SessionConversationPane({
                   <span className="text-[10.5px] font-medium text-slate-500">
                     {t.botFleet.replying}
                   </span>
+                  {groupPresence?.relayStep && (
+                    <span className="rounded-full bg-sky-50 px-1.5 py-0 font-mono text-[9.5px] font-semibold text-sky-700">
+                      {t.botFleet.group.relayStepLabel} {groupPresence.relayStep.current}/
+                      {groupPresence.relayStep.max}
+                    </span>
+                  )}
+                  {groupPresence && groupPresence.listeningMembers.length > 0 && (
+                    <span className="inline-flex items-center gap-1 border-l border-slate-200/90 pl-1.5 text-[10px] font-medium text-amber-700">
+                      <span>{t.botFleet.group.nextUpListening}</span>
+                      <span className="inline-flex items-center gap-0.5">
+                        {groupPresence.listeningMembers.slice(0, 3).map((l) => (
+                          <span
+                            key={l.memberId}
+                            title={`${t.botFleet.group.nextUpListening}: ${l.name}`}
+                            className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-dashed border-amber-300/90 bg-amber-50/70 opacity-85"
+                          >
+                            <AgentBrandIcon agentId={l.agentId} size={12} className="rounded-[2px]" />
+                          </span>
+                        ))}
+                        {groupPresence.listeningMembers.length > 3 && (
+                          <span className="text-[9.5px] font-semibold text-amber-600">
+                            +{groupPresence.listeningMembers.length - 3}
+                          </span>
+                        )}
+                      </span>
+                    </span>
+                  )}
                   {groupPresence && groupPresence.queuedCount > 0 && (
                     <span className="rounded-full bg-amber-100 px-1.5 py-0 text-[10px] font-semibold text-amber-800">
                       {t.botFleet.group.queuedLabel} {groupPresence.queuedCount}

@@ -1716,4 +1716,218 @@ describe('Agent Group Chat & Refactored Bot Group Chat', () => {
       runtime.dispose();
     }
   }, 30_000);
+
+  it('Tier 3 Single-Member Retry, Live Listening Presence & Decoupled Physical vs Parallel Worktree Claims', async () => {
+    const dataDir = createTempDir();
+    const repoDir = createTempDir();
+    const runtime = new PhasorRuntime(dataDir);
+
+    try {
+      const groupTask = runtime.createTask({
+        title: '第三梯队重试与并行分工群',
+        description: '',
+        repoPath: repoDir,
+        useWorktree: false,
+        kind: 'session',
+        activeAgentId: 'simulator',
+        activeProfileId: null,
+        activeModel: 'sim-standard',
+        executionMode: 'full-auto',
+        reasoningEffort: 'medium',
+        previewUrl: null,
+        groupConfig: {
+          enabled: true,
+          roundMode: 'rolling_roundtable',
+          banterMode: 'off',
+          depthMode: 'concise',
+          systemPrompt: '',
+          rotationCursor: 0,
+          readCursors: {},
+          members: [
+            {
+              id: 'm-a',
+              agentId: 'simulator',
+              profileId: null,
+              model: 'sim-standard',
+              reasoningEffort: 'medium',
+              name: 'Alpha',
+              handle: 'alpha',
+              roleSummary: '前端开发',
+              enabled: true
+            },
+            {
+              id: 'm-b',
+              agentId: 'simulator',
+              profileId: null,
+              model: 'sim-standard',
+              reasoningEffort: 'medium',
+              name: 'Beta',
+              handle: 'beta',
+              roleSummary: '后端开发',
+              enabled: true
+            }
+          ]
+        }
+      });
+
+      // 1. In rolling_roundtable, Wave 0 immediately surfaces the next queued member in listeningMembers!
+      runtime.startRun(groupTask.id, { prompt: '聊聊接口鉴权方案' });
+      const livePresence = runtime.getAgentGroupPresence(groupTask.id);
+      expect(livePresence.speakingMembers).toHaveLength(1);
+      expect(livePresence.listeningMembers).toHaveLength(1);
+      expect(livePresence.listeningMembers[0].memberId).not.toBe(
+        livePresence.speakingMembers[0].memberId
+      );
+
+      await waitForCondition(() => {
+        const runs = runtime.listRuns(groupTask.id);
+        return (
+          runs.length === 2 &&
+          runs.every((r) => r.status === 'completed') &&
+          runtime.getAgentGroupPresence(groupTask.id).phase === 'idle'
+        );
+      });
+
+      const userPromptCountBeforeRetry = runtime
+        .listTreeNodes(groupTask.id)
+        .filter((n) => n.type === 'prompt' && n.meta?.isGroupUserPrompt === true).length;
+      expect(userPromptCountBeforeRetry).toBe(1);
+
+      // 2. Single-member independent retry runs ONLY Beta without adding a duplicate user bubble or waking Alpha
+      const retryRun = runtime.retryAgentGroupMemberTurn(groupTask.id, 'm-b');
+      expect(retryRun.groupMemberId).toBe('m-b');
+      await waitForCondition(() => {
+        const runs = runtime.listRuns(groupTask.id);
+        return (
+          runs.length === 3 &&
+          runs.every((r) => r.status === 'completed') &&
+          runtime.getAgentGroupPresence(groupTask.id).phase === 'idle'
+        );
+      });
+      const userPromptCountAfterRetry = runtime
+        .listTreeNodes(groupTask.id)
+        .filter((n) => n.type === 'prompt' && n.meta?.isGroupUserPrompt === true).length;
+      expect(userPromptCountAfterRetry).toBe(1);
+      expect(runtime.listRuns(groupTask.id)[2].prompt).toContain('聊聊接口鉴权方案');
+
+      // 3. Explicit multi-member parallel work split:
+      //    - Both members receive the parallel worktree dispatch guidance
+      //    - Distinct scoped worktree claims ("frontend" + "backend") BOTH succeed without preempting peers
+      //    - Duplicate claimKey ("frontend") is still rejected
+      //    - Physical host resource lock ("browser") remains strictly 1-owner-exclusive in the same round!
+      runtime.startRun(groupTask.id, {
+        prompt: '@alpha 负责前端页面，@beta 负责后端接口，各自开独立 worktree 并行实现'
+      });
+      await waitForCondition(() => runtime.listRuns(groupTask.id).length >= 5);
+      const parallelRuns = runtime.listRuns(groupTask.id).slice(3, 5);
+      const alphaRun = parallelRuns.find((r) => r.groupMemberId === 'm-a')!;
+      const betaRun = parallelRuns.find((r) => r.groupMemberId === 'm-b')!;
+      expect(alphaRun).toBeDefined();
+      expect(betaRun).toBeDefined();
+      expect(alphaRun.prompt).toContain('[本轮已开启多人并行分工模式]');
+      expect(betaRun.prompt).toContain('[本轮已开启多人并行分工模式]');
+
+      const parseMcp = (res: Awaited<ReturnType<typeof handleMcpJsonRpc>>) => {
+        const result = (res?.result ?? {}) as { content?: Array<{ text?: string }>; isError?: boolean };
+        expect(result.isError).not.toBe(true);
+        return JSON.parse(result.content?.[0]?.text ?? '{}');
+      };
+
+      const claimFrontend = parseMcp(
+        await handleMcpJsonRpc(
+          runtime,
+          {
+            jsonrpc: '2.0',
+            id: 11,
+            method: 'tools/call',
+            params: {
+              name: 'phasor_claim_group_task',
+              arguments: {
+                claimKey: 'frontend',
+                title: '前端页面实现',
+                prompt: '实现前端组件',
+                spawnWorktree: true
+              }
+            }
+          },
+          { taskId: groupTask.id, runId: alphaRun.id }
+        )
+      );
+      expect(claimFrontend.claimed).toBe(true);
+      expect(claimFrontend.workerTaskId).toBeTruthy();
+
+      const claimBackend = parseMcp(
+        await handleMcpJsonRpc(
+          runtime,
+          {
+            jsonrpc: '2.0',
+            id: 12,
+            method: 'tools/call',
+            params: {
+              name: 'phasor_claim_group_task',
+              arguments: {
+                claimKey: 'backend',
+                title: '后端接口实现',
+                prompt: '实现 REST API',
+                spawnWorktree: true
+              }
+            }
+          },
+          { taskId: groupTask.id, runId: betaRun.id }
+        )
+      );
+      expect(claimBackend.claimed).toBe(true);
+      expect(claimBackend.workerTaskId).toBeTruthy();
+      expect(claimBackend.workerTaskId).not.toBe(claimFrontend.workerTaskId);
+
+      // Duplicate scope still atomically blocked
+      const claimDuplicate = parseMcp(
+        await handleMcpJsonRpc(
+          runtime,
+          {
+            jsonrpc: '2.0',
+            id: 13,
+            method: 'tools/call',
+            params: {
+              name: 'phasor_claim_group_task',
+              arguments: {
+                claimKey: 'frontend',
+                title: '重复前端认领',
+                prompt: '重复实现前端',
+                spawnWorktree: true
+              }
+            }
+          },
+          { taskId: groupTask.id, runId: betaRun.id }
+        )
+      );
+      expect(claimDuplicate.claimed).toBe(false);
+
+      // Physical host resource lock ("browser") stays strictly 1-owner-exclusive without killing Beta's parallel worktree!
+      const browserLockA = runtime.acquireGroupRoundResourceLock(
+        { taskId: groupTask.id, runId: alphaRun.id },
+        'browser'
+      );
+      const browserLockB = runtime.acquireGroupRoundResourceLock(
+        { taskId: groupTask.id, runId: betaRun.id },
+        'browser'
+      );
+      expect(browserLockA.acquired).toBe(true);
+      expect(browserLockB.acquired).toBe(false);
+
+      // Wait for all runs (including spawned worker sub-topics) to settle cleanly before dispose
+      await waitForCondition(() => {
+        const groupIdle = runtime.getAgentGroupPresence(groupTask.id).phase === 'idle';
+        const workerTasks = [claimFrontend.workerTaskId, claimBackend.workerTaskId].filter(
+          (id): id is string => Boolean(id)
+        );
+        const workersDone = workerTasks.every((wid) =>
+          runtime.listRuns(wid).every((r) => r.status !== 'running' && r.status !== 'queued')
+        );
+        return groupIdle && workersDone;
+      }, 15_000);
+    } finally {
+      runtime.dispose();
+    }
+  }, 30_000);
 });

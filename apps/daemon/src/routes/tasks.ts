@@ -688,6 +688,34 @@ export function registerTaskRoutes(
     return c.json(result, 201);
   });
 
+  app.post('/api/tasks/:id/group/members/:memberId/retry', async (c) => {
+    let prompt: string | undefined;
+    let failedRunId: string | undefined;
+    try {
+      const body = (await c.req.json()) as { prompt?: unknown; failedRunId?: unknown };
+      if (typeof body?.prompt === 'string' && body.prompt.trim()) {
+        prompt = body.prompt.trim();
+      }
+      if (typeof body?.failedRunId === 'string' && body.failedRunId.trim()) {
+        failedRunId = body.failedRunId.trim();
+      }
+    } catch {
+      // Optional JSON body
+    }
+    try {
+      const run = runtime.retryAgentGroupMemberTurn(
+        c.req.param('id'),
+        c.req.param('memberId'),
+        { prompt, failedRunId }
+      );
+      return c.json(run, 201);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = msg.startsWith('GROUP_ROUND_BUSY:') ? 409 : 400;
+      return c.json({ error: msg }, status);
+    }
+  });
+
   app.post('/api/tasks/:id/group/spawn-worktree', async (c) => {
     let body: unknown = {};
     try {

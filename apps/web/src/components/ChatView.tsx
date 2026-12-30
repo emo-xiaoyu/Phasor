@@ -22,6 +22,7 @@ import {
   Pin,
   Play,
   Plus,
+  RotateCcw,
   Square,
   Trash2,
   Users,
@@ -72,6 +73,7 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
     insertTextIntoComposer,
     openAgentGroupLobby,
     agentGroupEligibility,
+    agentGroupPresences,
     refreshAgentGroupEligibility,
     settings,
     quotas
@@ -99,6 +101,7 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
       insertTextIntoComposer: s.insertTextIntoComposer,
       openAgentGroupLobby: s.openAgentGroupLobby,
       agentGroupEligibility: s.agentGroupEligibility,
+      agentGroupPresences: s.agentGroupPresences,
       refreshAgentGroupEligibility: s.refreshAgentGroupEligibility,
       settings: s.settings,
       quotas: s.quotas
@@ -115,6 +118,7 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
   const [startingNewTopic, setStartingNewTopic] = useState(false);
   const [editingRoleMemberId, setEditingRoleMemberId] = useState<string | null>(null);
   const [roleDraft, setRoleDraft] = useState('');
+  const [retryingMemberId, setRetryingMemberId] = useState<string | null>(null);
 
   const task = tasks.find((item) => item.id === selectedTaskId);
   const parentTask = task?.parentTaskId
@@ -856,67 +860,140 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
               <Users className="h-3 w-3" />
               <span>{locale === 'zh' ? 'Agent 群聊' : 'Agent Group'}</span>
             </span>
-            {task.groupConfig.members.map((m) => {
-              const isMuted = m.enabled === false;
+            {(() => {
+              const groupPresence = agentGroupPresences[task.id];
+              const isGroupBusy =
+                Boolean(activeRun) ||
+                Boolean(groupPresence && groupPresence.phase !== 'idle');
+              const speakingMemberIds = new Set(
+                (groupPresence?.speakingMembers ?? []).map((s) => s.memberId)
+              );
+              const listeningMemberIds = new Set(
+                (groupPresence?.listeningMembers ?? []).map((l) => l.memberId)
+              );
+              const taskNodes = nodesByTask[task.id] ?? [];
+              let latestClearAt: string | null = null;
+              for (let i = taskNodes.length - 1; i >= 0; i -= 1) {
+                if ((taskNodes[i].meta as Record<string, unknown> | undefined)?.sessionCleared) {
+                  latestClearAt = taskNodes[i].createdAt;
+                  break;
+                }
+              }
+              const latestRunByMemberId = new Map<string, (typeof runs)[number]>();
+              for (const r of runs) {
+                if (!r.groupMemberId) continue;
+                if (latestClearAt && r.startedAt < latestClearAt) continue;
+                latestRunByMemberId.set(r.groupMemberId, r);
+              }
               const activeCount = task.groupConfig!.members.filter(
                 (x) => x.enabled !== false
               ).length;
-              const canMute = isMuted || activeCount > 1;
-              const shortRole = m.roleSummary?.trim() ? m.roleSummary.split('·')[0].trim() : '';
-              const isEditingRole = editingRoleMemberId === m.id;
-              const saveMemberRole = (nextRole: string) => {
-                const nextMembers = task.groupConfig!.members.map((x) =>
-                  x.id === m.id ? { ...x, roleSummary: nextRole.trim() } : x
-                );
-                void api.updateTask(task.id, {
-                  groupConfig: { ...task.groupConfig!, members: nextMembers }
-                });
-                setEditingRoleMemberId(null);
-              };
-              return (
-                <span
-                  key={m.id}
-                  className={`group/mbr relative inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium shadow-2xs transition ${
-                    isMuted
-                      ? 'border-dashed border-slate-200/90 bg-slate-100/75 text-slate-400 hover:border-sky-300'
-                      : 'border-slate-200/90 bg-white text-slate-700 hover:border-sky-300'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => insertTextIntoComposer(task.id, `@${m.handle} `)}
-                    title={
-                      isMuted
-                        ? locale === 'zh'
-                          ? `${m.name} 当前旁听静音中，点击可 @${m.handle} 唤醒定向回复`
-                          : `${m.name} is listening (muted); click to @${m.handle} to wake`
-                        : locale === 'zh'
-                          ? `点击 @${m.handle}（${m.name}${m.roleSummary ? ` · ${m.roleSummary}` : ''}）定向提问，其余成员自由抢麦接话`
-                          : `Click to @${m.handle} (${m.name}${m.roleSummary ? ` · ${m.roleSummary}` : ''}); others chime in freely`
-                    }
-                    className="inline-flex items-center gap-1.5"
+
+              return task.groupConfig!.members.map((m) => {
+                const isMuted = m.enabled === false;
+                const canMute = isMuted || activeCount > 1;
+                const shortRole = m.roleSummary?.trim() ? m.roleSummary.split('·')[0].trim() : '';
+                const isEditingRole = editingRoleMemberId === m.id;
+                const isSpeaking = speakingMemberIds.has(m.id);
+                const isListeningNext = !isSpeaking && listeningMemberIds.has(m.id);
+                const latestMemberRun = latestRunByMemberId.get(m.id);
+                const hasFailedLatestRun =
+                  !isSpeaking &&
+                  (latestMemberRun?.status === 'failed' ||
+                    latestMemberRun?.status === 'rate_limited');
+                const saveMemberRole = (nextRole: string) => {
+                  const nextMembers = task.groupConfig!.members.map((x) =>
+                    x.id === m.id ? { ...x, roleSummary: nextRole.trim() } : x
+                  );
+                  void api.updateTask(task.id, {
+                    groupConfig: { ...task.groupConfig!, members: nextMembers }
+                  });
+                  setEditingRoleMemberId(null);
+                };
+                return (
+                  <span
+                    key={m.id}
+                    className={`group/mbr relative inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium shadow-2xs transition ${
+                      isSpeaking
+                        ? 'border-sky-300 bg-sky-50/75 text-sky-900 ring-1 ring-sky-200/70'
+                        : isListeningNext
+                          ? 'border-dashed border-amber-300/90 bg-amber-50/60 text-amber-900'
+                          : hasFailedLatestRun
+                            ? 'border-rose-200/95 bg-rose-50/55 text-rose-900 hover:border-rose-300'
+                            : isMuted
+                              ? 'border-dashed border-slate-200/90 bg-slate-100/75 text-slate-400 hover:border-sky-300'
+                              : 'border-slate-200/90 bg-white text-slate-700 hover:border-sky-300'
+                    }`}
                   >
-                    <span className={isMuted ? 'opacity-55' : ''}>
-                      <AgentBrandIcon agentId={m.agentId} size={15} />
-                    </span>
-                    <span
-                      className={`max-w-[100px] truncate font-semibold ${
-                        isMuted ? 'text-slate-400' : 'text-slate-800'
-                      }`}
+                    <button
+                      type="button"
+                      onClick={() => insertTextIntoComposer(task.id, `@${m.handle} `)}
+                      title={
+                        isMuted
+                          ? locale === 'zh'
+                            ? `${m.name} 当前旁听静音中，点击可 @${m.handle} 唤醒定向回复`
+                            : `${m.name} is listening (muted); click to @${m.handle} to wake`
+                          : locale === 'zh'
+                            ? `点击 @${m.handle}（${m.name}${m.roleSummary ? ` · ${m.roleSummary}` : ''}）定向提问，其余成员自由抢麦接话`
+                            : `Click to @${m.handle} (${m.name}${m.roleSummary ? ` · ${m.roleSummary}` : ''}); others chime in freely`
+                      }
+                      className="inline-flex items-center gap-1.5"
                     >
-                      {m.name}
-                    </span>
-                    {shortRole && !isMuted && (
-                      <span className="max-w-[72px] truncate rounded bg-slate-100 px-1 py-0 text-[9.5px] font-medium text-slate-500">
-                        {shortRole}
+                      <span className={`relative inline-flex ${isMuted ? 'opacity-55' : ''}`}>
+                        <AgentBrandIcon agentId={m.agentId} size={15} />
+                        {isSpeaking && (
+                          <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-sky-500 ring-1 ring-white" />
+                        )}
+                        {hasFailedLatestRun && (
+                          <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-rose-500 ring-1 ring-white" />
+                        )}
                       </span>
-                    )}
-                    {isMuted && (
-                      <span className="rounded bg-slate-200/80 px-1 py-0 text-[9px] font-semibold text-slate-500">
-                        {t.botFleet.group.memberListeningBadge}
+                      <span
+                        className={`max-w-[100px] truncate font-semibold ${
+                          isMuted ? 'text-slate-400' : 'text-slate-800'
+                        }`}
+                      >
+                        {m.name}
                       </span>
+                      {isListeningNext && (
+                        <span className="rounded bg-amber-100/90 px-1 py-0 text-[9px] font-semibold text-amber-800">
+                          {t.botFleet.group.nextUpListening}
+                        </span>
+                      )}
+                      {!isListeningNext && shortRole && !isMuted && (
+                        <span className="max-w-[72px] truncate rounded bg-slate-100 px-1 py-0 text-[9.5px] font-medium text-slate-500">
+                          {shortRole}
+                        </span>
+                      )}
+                      {isMuted && !isListeningNext && (
+                        <span className="rounded bg-slate-200/80 px-1 py-0 text-[9px] font-semibold text-slate-500">
+                          {t.botFleet.group.memberListeningBadge}
+                        </span>
+                      )}
+                    </button>
+                    {hasFailedLatestRun && (
+                      <button
+                        type="button"
+                        disabled={isGroupBusy || retryingMemberId === m.id}
+                        onClick={async () => {
+                          setRetryingMemberId(m.id);
+                          try {
+                            await api.retryAgentGroupMember(task.id, m.id, {
+                              failedRunId: latestMemberRun?.id
+                            });
+                          } finally {
+                            setRetryingMemberId(null);
+                          }
+                        }}
+                        title={t.botFleet.group.retryMemberTip}
+                        className="inline-flex items-center gap-0.5 rounded-full bg-rose-100/90 px-1.5 py-0 text-[9.5px] font-semibold text-rose-700 transition hover:bg-rose-200/80 disabled:opacity-50"
+                      >
+                        <RotateCcw
+                          className={`h-2.5 w-2.5 ${retryingMemberId === m.id ? 'animate-spin' : ''}`}
+                        />
+                        <span>{t.botFleet.group.memberFailedBadge}</span>
+                      </button>
                     )}
-                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1055,7 +1132,8 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
                   )}
                 </span>
               );
-            })}
+              });
+            })()}
 
             <div className="relative">
               <button
