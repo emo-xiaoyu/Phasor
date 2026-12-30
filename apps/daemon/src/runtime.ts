@@ -9312,6 +9312,7 @@ export class PhasorRuntime {
     isCrossTalk?: boolean;
     isClaimedTaskOwner?: boolean;
     isPostClaimBanter?: boolean;
+    isClosingBeat?: boolean;
     floorPromptHint?: string;
     relayStep?: { current: number; max: number };
   }): string {
@@ -9405,6 +9406,7 @@ export class PhasorRuntime {
       isCrossTalk: opts.isCrossTalk,
       isClaimedTaskOwner: opts.isClaimedTaskOwner,
       isPostClaimBanter: opts.isPostClaimBanter,
+      isClosingBeat: opts.isClosingBeat,
       floorPromptHint: opts.floorPromptHint,
       relayStep: opts.relayStep,
       sharedMemory: groupCfg.systemPrompt || undefined,
@@ -9613,6 +9615,7 @@ export class PhasorRuntime {
       artifactRefs?: ReadonlyArray<string>;
     }> = [];
     let latestPrimaryMessageNodeId = userPromptNode.id;
+    let latestRelayMessageNodeId = userPromptNode.id;
 
     const captureTimelineTailId = (): string | null => {
       const { items } = this.extractGroupTimelineFromNodes(this.trees.list(task.id));
@@ -9624,6 +9627,7 @@ export class PhasorRuntime {
       opts?: {
         isCrossTalk?: boolean;
         isPostClaimBanter?: boolean;
+        isClosingBeat?: boolean;
         floorPromptHint?: string;
         relayStep?: { current: number; max: number };
         primaryNamesOverride?: string[];
@@ -9635,13 +9639,15 @@ export class PhasorRuntime {
       const member = curMembers.find((m) => m.id === slot.memberId);
       if (!member) return null;
 
-      const activityLabel = opts?.relayStep
-        ? `接力讨论 (${opts.relayStep.current}/${opts.relayStep.max})...`
-        : opts?.isPostClaimBanter
-          ? '围观接话...'
-          : slot.turnRole === 'banter'
-            ? '准备接话...'
-            : '思考中...';
+      const activityLabel = opts?.isClosingBeat
+        ? '自然收口...'
+        : opts?.relayStep
+          ? `接力讨论 (${opts.relayStep.current}/${opts.relayStep.max})...`
+          : opts?.isPostClaimBanter
+            ? '围观接话...'
+            : slot.turnRole === 'banter'
+              ? '准备接话...'
+              : '思考中...';
 
       roundState.speaking.set(member.id, {
         memberId: member.id,
@@ -9664,6 +9670,7 @@ export class PhasorRuntime {
         continueDiscussion: Boolean(input.continueGroupDiscussion),
         isCrossTalk: opts?.isCrossTalk,
         isPostClaimBanter: opts?.isPostClaimBanter,
+        isClosingBeat: opts?.isClosingBeat,
         floorPromptHint: opts?.floorPromptHint,
         relayStep: opts?.relayStep
       });
@@ -9689,8 +9696,11 @@ export class PhasorRuntime {
           groupMemberHandle: member.handle,
           groupTurnRole: slot.turnRole,
           groupRoundId: roundId,
-          reactionTargetNodeId:
-            slot.turnRole === 'banter' ? latestPrimaryMessageNodeId : userPromptNode.id
+          reactionTargetNodeId: opts?.isCrossTalk
+            ? latestRelayMessageNodeId
+            : slot.turnRole === 'banter'
+              ? latestPrimaryMessageNodeId
+              : userPromptNode.id
         }
       );
       roundState.activeWaveRunIds.set(member.id, launched.id);
@@ -9835,6 +9845,9 @@ export class PhasorRuntime {
             floor: capturedFloor,
             silent: silent || !cleanText
           });
+        }
+        if (lastMsgNode && cleanText && !silent) {
+          latestRelayMessageNodeId = lastMsgNode.id;
         }
         if (slot.turnRole === 'primary' || slot.turnRole === 'roundtable') {
           if (lastMsgNode) {
@@ -10007,6 +10020,7 @@ export class PhasorRuntime {
         // and naturally converges on <phasor-floor action="done"/> or depthMode budget cap.
         if (!roundState.cancelled && !isTargetedShortQuote && latestHarvested.length > 0) {
           let consecutiveDoneCount = 0;
+          let closingBeatUsed = false;
           while (!roundState.cancelled) {
             const liveCfg = this.store.getTask(task.id)?.groupConfig ?? groupCfg;
             const liveMembers: GroupParticipantSpec[] = (liveCfg.members ?? members)
@@ -10034,13 +10048,18 @@ export class PhasorRuntime {
               afterParallelOpening: isParallelOpeningBurst && !input.continueGroupDiscussion,
               banterMode: liveBanterMode,
               depthMode: liveDepthMode,
-              rotationCursor: liveCfg.rotationCursor ?? 0
+              rotationCursor: liveCfg.rotationCursor ?? 0,
+              closingBeatUsed
             });
             consecutiveDoneCount = decision.nextConsecutiveDone;
             if (!decision.continue || !decision.nextMemberId) {
               break;
             }
 
+            const isClosingBeat = Boolean(decision.isClosingBeat);
+            if (isClosingBeat) {
+              closingBeatUsed = true;
+            }
             followUpCount += 1;
             roundState.phase = 'banter';
             roundState.listening = [];
@@ -10048,6 +10067,7 @@ export class PhasorRuntime {
             const relayPreLaunchLastId = captureTimelineTailId();
             const relayRun = launchSlotRun(nextSlot, {
               isCrossTalk: true,
+              isClosingBeat,
               floorPromptHint: decision.reasonHint,
               relayStep: { current: followUpCount, max: maxFollowUps }
             });
