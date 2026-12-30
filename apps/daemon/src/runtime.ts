@@ -61,6 +61,7 @@ import {
   type GroupFloorDirective,
   type GroupParticipantSpec,
   type GroupSharedStateBoardInput,
+  isPrimaryHostedGroupActivity,
   listGitChangedFiles,
   listRepoGitBranches,
   mergeWorktreeIntoBranch,
@@ -9710,6 +9711,7 @@ export class PhasorRuntime {
     const mutableWaves: Array<{
       slots: Array<{ memberId: string; turnRole: GroupTurnRole }>;
       isCrossTalk: boolean;
+      floorPromptHint?: string;
     }> = planned.waves.map((wave) => ({
       slots: wave.map((s) => ({ memberId: s.memberId, turnRole: s.turnRole })),
       isCrossTalk: false
@@ -9953,8 +9955,47 @@ export class PhasorRuntime {
           return;
         }
 
-        // Case B: Run any remaining pre-planned waves (e.g. rolling roundtable or @mention initial banter)
-        if (mutableWaves.length > 1 && latestHarvested.length > 0) {
+        // Case B: Run any remaining pre-planned waves (e.g. rolling roundtable or @mention initial banter).
+        // When a targeted primary turn launches a room-wide interactive activity (e.g. puzzle/game/PK hosted
+        // by @someone), expand ALL remaining active members into staggered 1-by-1 active participant turns
+        // rather than capping smart_pick at 2 passive bystanders.
+        const liveCfgAfterW0 = this.store.getTask(task.id)?.groupConfig ?? groupCfg;
+        const primaryHostId =
+          planned.primaryMemberIds.length === 1 ? planned.primaryMemberIds[0] : null;
+        const wave0PrimaryReply = latestHarvested[0];
+        const isPrimaryHostedActivity =
+          Boolean(primaryHostId) &&
+          !isTargetedShortQuote &&
+          (liveCfgAfterW0.banterMode ?? 'smart_pick') !== 'off' &&
+          mutableWaves[0]?.slots.length === 1 &&
+          mutableWaves[0]?.slots[0]?.turnRole === 'primary' &&
+          isPrimaryHostedGroupActivity(rawText, wave0PrimaryReply?.content);
+
+        if (isPrimaryHostedActivity && primaryHostId) {
+          const maxFollowUpsForActivity = getGroupDepthMaxFollowUps(
+            liveCfgAfterW0.depthMode ?? 'natural'
+          );
+          const remainingPeers = participants.filter((m) => m.id !== primaryHostId);
+          const rotOffset =
+            remainingPeers.length > 1
+              ? (liveCfgAfterW0.rotationCursor ?? 0) % remainingPeers.length
+              : 0;
+          const orderedPeers =
+            rotOffset > 0
+              ? [...remainingPeers.slice(rotOffset), ...remainingPeers.slice(0, rotOffset)]
+              : remainingPeers;
+          const maxInitialPlayers = Math.min(
+            orderedPeers.length,
+            Math.max(2, maxFollowUpsForActivity - 1)
+          );
+          const hostName = wave0PrimaryReply?.senderName || primaryTargetNames[0] || '出题队友';
+          const expandedActivityWaves = orderedPeers.slice(0, maxInitialPlayers).map((peer) => ({
+            slots: [{ memberId: peer.id, turnRole: 'banter' as const }],
+            isCrossTalk: true,
+            floorPromptHint: `${hostName} 刚刚发起了全群互动/出题，请直接积极参与作答、推理、挑刺或接招（不要只当旁观者）！`
+          }));
+          mutableWaves.splice(1, mutableWaves.length - 1, ...expandedActivityWaves);
+        } else if (mutableWaves.length > 1 && latestHarvested.length > 0) {
           const reordered = reorderRemainingWavesByMentions(
             mutableWaves.slice(1).map((w) => w.slots),
             latestHarvested.map((h) => ({ memberId: h.memberId, content: h.content })),
@@ -9968,6 +10009,7 @@ export class PhasorRuntime {
         }
 
         let followUpCount = 0;
+        const caseBMaxFollowUps = getGroupDepthMaxFollowUps(liveCfgAfterW0.depthMode ?? 'natural');
         for (let w = 1; w < mutableWaves.length; w += 1) {
           if (roundState.cancelled) break;
           const wave = mutableWaves[w];
@@ -9983,7 +10025,16 @@ export class PhasorRuntime {
 
           const wavePreLaunchLastId = captureTimelineTailId();
           const waveRuns = wave.slots
-            .map((slot) => ({ slot, run: launchSlotRun(slot, { isCrossTalk: wave.isCrossTalk }) }))
+            .map((slot) => ({
+              slot,
+              run: launchSlotRun(slot, {
+                isCrossTalk: wave.isCrossTalk,
+                floorPromptHint: wave.floorPromptHint,
+                ...(wave.isCrossTalk && waveRole === 'banter'
+                  ? { relayStep: { current: followUpCount + 1, max: caseBMaxFollowUps } }
+                  : {})
+              })
+            }))
             .filter(
               (entry): entry is { slot: { memberId: string; turnRole: GroupTurnRole }; run: Run } =>
                 Boolean(entry.run)
@@ -10001,7 +10052,16 @@ export class PhasorRuntime {
             }
           }
 
-          if (!wave.isCrossTalk && w + 1 < mutableWaves.length && latestHarvested.length > 0) {
+          if (w + 1 < mutableWaves.length && latestHarvested.length > 0) {
+            const remainingHintByKey = new Map<string, { isCrossTalk: boolean; floorPromptHint?: string }>();
+            for (const item of mutableWaves.slice(w + 1)) {
+              for (const s of item.slots) {
+                remainingHintByKey.set(s.memberId, {
+                  isCrossTalk: item.isCrossTalk,
+                  floorPromptHint: item.floorPromptHint
+                });
+              }
+            }
             const reordered = reorderRemainingWavesByMentions(
               mutableWaves.slice(w + 1).map((item) => item.slots),
               latestHarvested.map((h) => ({ memberId: h.memberId, content: h.content })),
@@ -10010,7 +10070,14 @@ export class PhasorRuntime {
             mutableWaves.splice(
               w + 1,
               mutableWaves.length - (w + 1),
-              ...reordered.map((slots) => ({ slots, isCrossTalk: false }))
+              ...reordered.map((slots) => {
+                const preserved = slots[0] ? remainingHintByKey.get(slots[0].memberId) : undefined;
+                return {
+                  slots,
+                  isCrossTalk: preserved?.isCrossTalk ?? false,
+                  ...(preserved?.floorPromptHint ? { floorPromptHint: preserved.floorPromptHint } : {})
+                };
+              })
             );
           }
         }
@@ -10049,6 +10116,7 @@ export class PhasorRuntime {
               banterMode: liveBanterMode,
               depthMode: liveDepthMode,
               rotationCursor: liveCfg.rotationCursor ?? 0,
+              primaryHostMemberId: primaryHostId,
               closingBeatUsed
             });
             consecutiveDoneCount = decision.nextConsecutiveDone;

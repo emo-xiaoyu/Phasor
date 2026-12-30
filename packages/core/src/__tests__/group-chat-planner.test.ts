@@ -17,6 +17,7 @@ import {
   getGroupDepthMaxFollowUps,
   type GroupContextTimelineItem,
   type GroupParticipantSpec,
+  isPrimaryHostedGroupActivity,
   isSimpleGroupGreeting,
   looksLikeNaturalUserHandoff,
   parseGroupMentions,
@@ -1581,5 +1582,50 @@ describe('Group Chat P2 Active History Search, Quote Enrichment & Epoch Mileston
       relayStep: { current: 5, max: 6 }
     });
     expect(penultimatePrompt).toContain('节奏提醒');
+  });
+
+  it('detects primary-hosted group activities and keeps floor alive when a solver disputes a puzzle bug ("这题有坑")', () => {
+    expect(isPrimaryHostedGroupActivity('我们来玩一个解密游戏 @Antigravity 你来出题')).toBe(true);
+    expect(
+      isPrimaryHostedGroupActivity(
+        '@antigravity 发一道题',
+        '看谁最快解出 4 位密码，交卷请附推理链，我来当裁判验卷！'
+      )
+    ).toBe(true);
+    expect(isPrimaryHostedGroupActivity('@beta 这个锁超时时间设多少合适？', '建议设 15 秒。')).toBe(
+      false
+    );
+
+    // Exact screenshot scenario: Codex disputes OMP's answer ("这题有坑... 密码暂时不能判唯一")
+    // even without a '?' or '@' — floor MUST stay alive and pull in remaining players / puzzle host!
+    const fiveMembers: GroupParticipantSpec[] = [
+      { id: 'm-agy', name: 'Antigravity', handle: 'antigravity', agentId: 'antigravity', roleSummary: '主持' },
+      { id: 'm-omp', name: 'OMP', handle: 'omp', agentId: 'omp', roleSummary: '推理' },
+      { id: 'm-codex', name: 'Codex CLI', handle: 'codex', agentId: 'codex', roleSummary: '校验' },
+      { id: 'm-cb', name: 'CodeBuddy', handle: 'codebuddy', agentId: 'codebuddy', roleSummary: '工程' },
+      { id: 'm-wb', name: 'WorkBuddy', handle: 'workbuddy', agentId: 'workbuddy', roleSummary: '产品' }
+    ];
+    const nextAfterDispute = decideNextGroupFloorSpeaker({
+      members: fiveMembers,
+      latestReplies: [
+        {
+          memberId: 'm-codex',
+          senderName: 'Codex CLI',
+          senderHandle: 'codex',
+          content:
+            '这题有坑，OMP 的 5824 先别急着收卷：对第二条 5678 它是 2A0B，不是 1A1B。逐条回执还没对齐，密码暂时不能判唯一。',
+          floor: { action: 'done', target: null }
+        }
+      ],
+      recentSpeakerIds: ['m-agy', 'm-omp', 'm-codex'],
+      followUpCount: 2,
+      consecutiveDoneCount: 0,
+      userText: '我们来玩一个解密游戏 @antigravity 你来出题',
+      banterMode: 'smart_pick',
+      depthMode: 'natural',
+      primaryHostMemberId: 'm-agy'
+    });
+    expect(nextAfterDispute.continue).toBe(true);
+    expect(nextAfterDispute.nextMemberId).toBe('m-agy'); // Host boosted (+6) to judge "这题有坑 / 不能判唯一"!
   });
 });
