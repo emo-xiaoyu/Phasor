@@ -982,6 +982,13 @@ export const AgentGroupPresenceSchema = z.object({
       })
     )
     .default([]),
+  relayStep: z
+    .object({
+      current: z.number().int().min(1),
+      max: z.number().int().min(1)
+    })
+    .nullable()
+    .optional(),
   queuedCount: z.number().int().min(0).default(0),
   queuedPreviews: z.array(z.string()).default([])
 });

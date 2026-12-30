@@ -136,6 +136,31 @@ export function wantsEveryoneIndependentOutput(rawText: string): boolean {
   return EVERYONE_INDEPENDENT_OUTPUT_RE.test(rawText.trim());
 }
 
+const EXPLICIT_PARALLEL_SPLIT_RE =
+  /(?:独立\s*worktree|各自开|各自负责|分工(?:合作|实现|改造|开发|处理|执行|来|做)?|并行(?:开发|实现|改|推进|执行|干|做)|分别(?:实现|开发|负责|改|写|处理)|同时(?:改|开发|实现|推进)|separate\s+worktrees?|parallel\s+worktrees?|split\s+(?:the\s+)?(?:work|tasks?)|work\s+in\s+parallel|each\s+(?:take|own|handle|build))/i;
+
+const MULTI_MENTION_WORK_ASSIGNMENT_RE =
+  /(?:负责|改|写|做|实现|修|补|排查|测|开发|搭建|迁移|重构|优化|\b(?:build|fix|implement|handle|own|take|write|update|refactor|test|review)\b)/i;
+
+/**
+ * Returns true when the user explicitly dispatches a multi-member parallel division of labor
+ * (e.g. "@alpha 负责前端 @beta 负责后端" or "你们分工各自开独立 worktree 并行实现").
+ * In this mode, isolated Git Worktree claims with distinct `claimKey`s run concurrently without
+ * preempting peers, while physical host resources (`browser`, `computer`) remain strictly exclusive.
+ */
+export function isExplicitParallelWorkSplit(
+  rawText: string,
+  mentionedIds: ReadonlyArray<string> = []
+): boolean {
+  const trimmed = rawText.trim();
+  if (!trimmed) return false;
+  if (EXPLICIT_PARALLEL_SPLIT_RE.test(trimmed)) return true;
+  if (mentionedIds.length >= 2 && MULTI_MENTION_WORK_ASSIGNMENT_RE.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
 function rotateArray<T>(items: ReadonlyArray<T>, cursor: number): T[] {
   if (items.length <= 1) return [...items];
   const offset = ((cursor % items.length) + items.length) % items.length;
@@ -1127,6 +1152,7 @@ export function buildGroupTurnRoleInstructions(opts: {
   isCrossTalk?: boolean;
   isClaimedTaskOwner?: boolean;
   isPostClaimBanter?: boolean;
+  isParallelWorkSplit?: boolean;
   isClosingBeat?: boolean;
   floorPromptHint?: string;
   relayStep?: { current: number; max: number };
@@ -1150,7 +1176,7 @@ export function buildGroupTurnRoleInstructions(opts: {
     `[Phasor Group Chat Room: "${opts.roomName}"]`,
     `你的群内昵称：${opts.self.name} (@${opts.self.handle}${opts.self.roleSummary ? `，专长：${opts.self.roleSummary}` : ''})`,
     `[同群成员]\n${roster}`,
-    `[群聊自然对话基本原则]\n- 像微信/Slack 里的聪明老同事一样自然、直接、有主见地聊天。**严禁**复读「大家好我是 xxx，引擎是 xxx，我的强项是…」这类死板自我介绍。${personaDirective}\n- **[IM 群聊短消息节奏铁律]**：群聊不是写周报或长篇论文！在普通讨论、方案碰撞、PK 或闲聊中，**严禁**使用 \`#\`/\`##\`/\`###\` 多级标题或冗长编号大纲——首波亮出 1 个最核心立场 + 1~2 句理由（尽量 ≤ 200 字），接力/插话严格保持 **1~3 句真实群聊短句（≤ 120 字）**；**仅当**用户明确要求输出完整代码、长文档、HTML/SVG/图表可视化预览，或你独占认领了具体交付任务时，才放开篇幅完整交付。\n- **克制使用 @，严禁动不动就带上其他成员**：默认直接面向用户或自然表达自己的观点即可；**只有**当你真的在回应某位队友刚说的某个具体观点、或确实要把具体事项交接给某个人时，才自然带上对方。严禁在打招呼、寒暄或首波回复结尾机械群发 @xxx @yyy 拉人接棒或点名！\n- 如果是日常决策、产品方案、脑暴等非代码话题，**严禁**生硬提及 git 状态、未提交文件、schema 或 worktree。\n- **群聊内严禁套娃委派/建子主题**：当前已是 Agent 群聊房间，严禁调用 \`phasor_delegate_agents\`（内联委派）或 \`phasor_spawn_worker\`（新建子主题），同群协作请直接在当前房间内对话。\n- [智能任务认领与独占执行机制]：\n  1. 遇到需要**单人独占执行**的实际操作（无论用户怎么口语化表述，如打开浏览器、操作电脑、修改文件、执行命令、单张生图等），如果你具备对应工具能力并决定出手，直接调用工具或先调 \`phasor_claim_group_task\`（\`spawnWorktree: false\`）即可——Phasor 运行时会在首个实质动作发起时自动原子锁定认领权，并把未动手的队友平滑切入围观状态。\n  2. 若工具返回已被其他成员认领（\`claimed: false\` 或 \`skipped: true\`），**严禁**重复动手，只需简短回应确认交给对方或用 \`<phasor-react emoji="👍"/> <phasor-silent/>\` 静默即可。\n  3. 若用户只是在闲聊、辩论、PK 或明确要求「各自 / 都生成一份」，正常各自发挥，不要调用 \`phasor_claim_group_task\`。\n- [多轮持续对话与共识隐形标签（用户不可见，放在回复最末尾）]：\n  - 若你刚抛题、反杀、挑刺或想点名某位队友接招，末尾附 \`<phasor-floor action="pass" to="@对方handle"/>\`；\n  - 若话题/PK/方案讨论正热、值得队友继续接力推进，末尾附 \`<phasor-floor action="open"/>\`；\n  - 若已经回答清楚、达成共识或该等用户拍板，末尾附 \`<phasor-floor action="done"/>\`；\n  - 若全群刚明确敲定了关键方案或分工共识，可附 \`<phasor-decision>一句话共识</phasor-decision>\` 写入共享状态板（仅在真正拍板时使用）。\n- [历史按需主动回查]：如需核对更早轮次的具体发言、决策、报错或文件产物，可直接调用 \`phasor_group_search_history\` / \`phasor_get_group_state\` 按关键词回查，无需臆测。`
+    `[群聊自然对话基本原则]\n- 像微信/Slack 里的聪明老同事一样自然、直接、有主见地聊天。**严禁**复读「大家好我是 xxx，引擎是 xxx，我的强项是…」这类死板自我介绍。${personaDirective}\n- **[IM 群聊短消息节奏铁律]**：群聊不是写周报或长篇论文！在普通讨论、方案碰撞、PK 或闲聊中，**严禁**使用 \`#\`/\`##\`/\`###\` 多级标题或冗长编号大纲——首波亮出 1 个最核心立场 + 1~2 句理由（尽量 ≤ 200 字），接力/插话严格保持 **1~3 句真实群聊短句（≤ 120 字）**；**仅当**用户明确要求输出完整代码、长文档、HTML/SVG/图表可视化预览，或你独占认领了具体交付任务时，才放开篇幅完整交付。\n- **克制使用 @，严禁动不动就带上其他成员**：默认直接面向用户或自然表达自己的观点即可；**只有**当你真的在回应某位队友刚说的某个具体观点、或确实要把具体事项交接给某个人时，才自然带上对方。严禁在打招呼、寒暄或首波回复结尾机械群发 @xxx @yyy 拉人接棒或点名！\n- 如果是日常决策、产品方案、脑暴等非代码话题，**严禁**生硬提及 git 状态、未提交文件、schema 或 worktree。\n- **群聊内严禁套娃委派/建子主题**：当前已是 Agent 群聊房间，严禁调用 \`phasor_delegate_agents\`（内联委派）或 \`phasor_spawn_worker\`（新建子主题），同群协作请直接在当前房间内对话。\n- [智能任务认领与独占执行机制]：\n  1. **单人独占操作**（打开浏览器、操作电脑、单一文件小改、执行命令、单张生图等）：如果你具备对应工具能力并决定出手，直接调用工具或先调 \`phasor_claim_group_task\`（\`claimKey: "main"\`, \`spawnWorktree: false\`）即可——Phasor 运行时会在首个实质动作发起时自动原子锁定认领权，并把未动手的队友平滑切入围观状态。\n  2. **显式多人并行分工**（当用户明确点名不同成员负责不同模块，或要求「分工 / 各自开独立 worktree / 并行实现」时）：每人只认领**属于自己的那一块**，调用 \`phasor_claim_group_task({ claimKey: "<子任务slug如frontend/backend/tests>", title: "...", prompt: "...", spawnWorktree: true })\` 各自拉起独立 Git Worktree 并行推进，互不抢占队友；但宿主机物理资源（浏览器 / 桌面控制）仍严格 1 人独占，不可争抢。\n  3. 若工具返回已被其他成员认领（\`claimed: false\` 或 \`skipped: true\`），**严禁**重复动手，只需简短回应确认交给对方或用 \`<phasor-react emoji="👍"/> <phasor-silent/>\` 静默即可。\n  4. 若用户只是在闲聊、辩论、PK 或明确要求「各自 / 都生成一份」，正常各自发挥，不要调用 \`phasor_claim_group_task\`。${opts.isParallelWorkSplit ? `\n- **[本轮已开启多人并行分工模式]**：用户本轮明确要求多人各自并行负责不同子任务。请只认领你负责的那一块，务必传入区分度清晰的 \`claimKey\` 并设置 \`spawnWorktree: true\` 在独立 Worktree 中并行开发，避免直接在同一分支覆写队友文件。` : ''}\n- [多轮持续对话与共识隐形标签（用户不可见，放在回复最末尾）]：\n  - 若你刚抛题、反杀、挑刺或想点名某位队友接招，末尾附 \`<phasor-floor action="pass" to="@对方handle"/>\`；\n  - 若话题/PK/方案讨论正热、值得队友继续接力推进，末尾附 \`<phasor-floor action="open"/>\`；\n  - 若已经回答清楚、达成共识或该等用户拍板，末尾附 \`<phasor-floor action="done"/>\`；\n  - 若全群刚明确敲定了关键方案或分工共识，可附 \`<phasor-decision>一句话共识</phasor-decision>\` 写入共享状态板（仅在真正拍板时使用）。\n- [历史按需主动回查]：如需核对更早轮次的具体发言、决策、报错或文件产物，可直接调用 \`phasor_group_search_history\` / \`phasor_get_group_state\` 按关键词回查，无需臆测。`
   ];
 
   if (opts.sharedMemory?.trim()) {

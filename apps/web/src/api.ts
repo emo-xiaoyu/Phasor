@@ -629,6 +629,18 @@ export const api = {
         body: JSON.stringify(topicTitle ? { topicTitle } : {})
       }
     ),
+  retryAgentGroupMember: (
+    taskId: string,
+    memberId: string,
+    input?: { failedRunId?: string; prompt?: string }
+  ) =>
+    request<Run>(
+      `/api/tasks/${encodeURIComponent(taskId)}/group/members/${encodeURIComponent(memberId)}/retry`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input ?? {})
+      }
+    ),
   pinAgentGroupDecision: (
     taskId: string,
     input: { content: string; sourceNodeId?: string | null; authorName?: string | null }

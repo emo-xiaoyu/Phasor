@@ -1412,7 +1412,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_claim_group_task',
     description:
-      'Atomically claim an actionable task dispatched inside an Agent Group Chat (browser/desktop action, command execution, or code change) so at most ONE agent owns and executes it. Pass spawnWorktree=false for lightweight/live actions (opening browser, desktop operations, quick checks) or spawnWorktree=true (default) for isolated Git Worktree code changes. Use claimKey="main" for a single shared task, or distinct claimKey values (e.g. "frontend", "backend", "tests") when the user splits out multiple parallel sub-tasks. If another agent already claimed it, this returns { claimed: false, alreadyClaimedBy } so you must NOT duplicate the work.',
+      'Atomically claim an actionable task dispatched inside an Agent Group Chat (browser/desktop action, command execution, or code change) so at most ONE agent owns each scope. Pass spawnWorktree=false (default) for single-owner in-room actions (opening browser, desktop ops, quick checks) or spawnWorktree=true with a distinct claimKey (e.g. "frontend", "backend", "tests") when the user splits out parallel multi-member subtasks into isolated Git Worktrees. If another agent already claimed the same scope, this returns { claimed: false, alreadyClaimedBy } so you must NOT duplicate the work.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1435,7 +1435,8 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         },
         spawnWorktree: {
           type: 'boolean',
-          description: 'Automatically spawn an isolated Git Worktree worker on win (default true)'
+          description:
+            'Spawn an isolated Git Worktree worker on win (default false; set true with a distinct claimKey for parallel multi-member coding subtasks)'
         }
       },
       required: ['title', 'prompt']
@@ -2266,6 +2267,7 @@ async function executeToolCall(
         return toolError('Missing required arguments: title, prompt (and valid taskId context)');
       }
       const callerRun = ctx?.runId ? runtime.getRun(ctx.runId) : undefined;
+      const spawnWorktree = args.spawnWorktree === true;
       try {
         const result = runtime.claimGroupTask(taskId, {
           claimKey,
@@ -2274,7 +2276,7 @@ async function executeToolCall(
           memberId: callerRun?.groupMemberId ?? null,
           agentId: callerRun?.agentId ?? null,
           roundId: callerRun?.groupRoundId ?? null,
-          spawnWorktree: false
+          spawnWorktree
         });
         return toolSuccess(result);
       } catch (err) {
