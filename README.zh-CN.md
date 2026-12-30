@@ -15,6 +15,8 @@
   <a href="https://github.com/emo-xiaoyu/Phasor/releases"><img src="https://img.shields.io/github/v/release/emo-xiaoyu/Phasor?include_prereleases&style=flat-square&color=10B981&label=Release" alt="GitHub Release" /></a>
   <a href="#-原生多-agent-自主群聊"><img src="https://img.shields.io/badge/Agent_%E7%BE%A4%E8%81%8A-%E8%87%AA%E4%B8%BB%E5%A4%9A%E8%BD%AE_%C2%B7_%E7%8B%AC%E5%8D%A0%E8%AE%A4%E9%A2%86-D97706?style=flat-square" alt="原生多 Agent 自主群聊" /></a>
   <a href="#-桌面浮窗-agent-hub灵动-mini-hud"><img src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E6%B5%AE%E7%AA%97_Agent_Hub-8_%E5%BD%A2%E6%80%81_%C2%B7_13_%E5%BD%A2%E8%B1%A1-F59E0B?style=flat-square" alt="桌面浮窗 Agent Hub" /></a>
+  <a href="https://github.com/emo-xiaoyu/homebrew-tap"><img src="https://img.shields.io/badge/macOS-Homebrew_Tap-FBB040?style=flat-square&logo=homebrew&logoColor=white" alt="macOS Homebrew Tap" /></a>
+  <a href="https://github.com/microsoft/winget-pkgs/pull/521618"><img src="https://img.shields.io/badge/Windows-WinGet-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows WinGet" /></a>
   <a href="https://appimage.github.io/Phasor/"><img src="https://img.shields.io/badge/AppImageHub-已收录-2C974B?style=flat-square&logo=linux&logoColor=white" alt="AppImageHub 已收录" /></a>
   <a href="https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json"><img src="https://img.shields.io/badge/iOS-AltStore_源-007AFF?style=flat-square&logo=apple&logoColor=white" alt="iOS AltStore Source" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="License: GPL-3.0" /></a>
@@ -141,12 +143,24 @@
 
 ## 📦 多平台安装包下载
 
+### ⚡ 命令行一行快速安装
+
+```bash
+# macOS（Apple Silicon & Intel · 官方 Homebrew Tap，开箱即用）
+brew install --cask --no-quarantine emo-xiaoyu/tap/phasor
+```
+
+```powershell
+# Windows 10 / 11（WinGet · 官方清单 PR #521618 审核合并后直接生效）
+winget install Phasor.Phasor
+```
+
 前往 [**GitHub Releases**](https://github.com/emo-xiaoyu/Phasor/releases) 一键下载各平台桌面客户端（内置独立后台 Daemon 与桌面浮窗 Agent Hub，开箱即用）以及原生 **Android / iOS** 伴侣 App：
 
 | 平台 | 架构 / 客户端形态 | 安装包格式 | 下载与商店入口 |
 | :--- | :--- | :--- | :--- |
-| **Windows** | `x64` | `.exe`（NSIS 安装程序） | [下载 Windows 版](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
-| **macOS** | `Apple Silicon (arm64)` / `Intel (x64)` | `.dmg` / `.zip` | [下载 macOS 版](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
+| **Windows** | `x64` | `.exe`（NSIS 安装程序） / `winget` | [下载 Windows 版](https://github.com/emo-xiaoyu/Phasor/releases/latest) · [**WinGet (`Phasor.Phasor`)**](https://github.com/microsoft/winget-pkgs/pull/521618) |
+| **macOS** | `Apple Silicon (arm64)` / `Intel (x64)` | `.dmg` / `.zip` / Homebrew Cask | [下载 macOS 版](https://github.com/emo-xiaoyu/Phasor/releases/latest) · [**Homebrew Tap**](https://github.com/emo-xiaoyu/homebrew-tap) |
 | **Linux** | `x64` | `.AppImage` / `.deb` | [下载 Linux 版](https://github.com/emo-xiaoyu/Phasor/releases/latest) · [**AppImageHub 官方目录**](https://appimage.github.io/Phasor/) |
 | **Android** | 原生 Kotlin + Jetpack Compose（M3） | 通用 `.apk` | [下载 Android APK](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
 | **iOS** | 原生 SwiftUI（iOS 17+ · 液态玻璃） | 未签名 `.ipa` | [下载 iOS IPA](https://github.com/emo-xiaoyu/Phasor/releases/latest) · [**AltStore / SideStore 订阅源**](https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json) |

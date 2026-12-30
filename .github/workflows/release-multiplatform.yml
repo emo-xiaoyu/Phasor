@@ -362,3 +362,115 @@ jobs:
           body_path: docs/RELEASE_NOTES.md
           files: |
             release-artifacts/*
+
+  update-homebrew-tap:
+    name: Update Homebrew Tap Cask (macOS)
+    needs: [publish-release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Sync Casks/phasor.rb to emo-xiaoyu/homebrew-tap
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "HOMEBREW_TAP_TOKEN secret not configured; skipping automatic Homebrew Tap update."
+            exit 0
+          fi
+
+          VERSION="${TAG_NAME#v}"
+          ARM_URL="https://github.com/emo-xiaoyu/Phasor/releases/download/${TAG_NAME}/Phasor-${VERSION}-mac-arm64.dmg"
+          X64_URL="https://github.com/emo-xiaoyu/Phasor/releases/download/${TAG_NAME}/Phasor-${VERSION}-mac-x64.dmg"
+
+          curl -fSL "$ARM_URL" -o /tmp/phasor-arm64.dmg
+          curl -fSL "$X64_URL" -o /tmp/phasor-x64.dmg
+          SHA_ARM=$(sha256sum /tmp/phasor-arm64.dmg | awk '{print $1}')
+          SHA_X64=$(sha256sum /tmp/phasor-x64.dmg | awk '{print $1}')
+          echo "Computed SHA256: arm64=${SHA_ARM} x64=${SHA_X64}"
+
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/emo-xiaoyu/homebrew-tap.git" /tmp/homebrew-tap
+          cd /tmp/homebrew-tap
+          mkdir -p Casks
+
+          cat > Casks/phasor.rb <<EOF
+          cask "phasor" do
+            arch arm: "arm64", intel: "x64"
+
+            version "${VERSION}"
+            sha256 arm:   "${SHA_ARM}",
+                   intel: "${SHA_X64}"
+
+            url "https://github.com/emo-xiaoyu/Phasor/releases/download/v#{version}/Phasor-#{version}-mac-#{arch}.dmg",
+                verified: "github.com/emo-xiaoyu/Phasor/"
+            name "Phasor"
+            desc "Local-first multi-agent group chat, orchestration workbench & floating Agent Hub"
+            homepage "https://github.com/emo-xiaoyu/Phasor"
+
+            livecheck do
+              url :url
+              strategy :github_latest
+            end
+
+            auto_updates true
+            depends_on macos: ">= :ventura"
+
+            app "Phasor.app"
+
+            zap trash: [
+              "~/Library/Application Support/Phasor",
+              "~/Library/Caches/dev.phasor.workbench",
+              "~/Library/Logs/Phasor",
+              "~/Library/Preferences/dev.phasor.workbench.plist",
+              "~/Library/Saved Application State/dev.phasor.workbench.savedState",
+            ]
+
+            caveats <<~EOS
+              Phasor macOS builds are currently unnotarized.
+              To install without Gatekeeper quarantine prompts, run:
+                brew install --cask --no-quarantine emo-xiaoyu/tap/phasor
+
+              If macOS blocks the first launch, clear the quarantine attribute with:
+                xattr -cr /Applications/Phasor.app
+            EOS
+          end
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/phasor.rb
+          if git diff --cached --quiet; then
+            echo "Homebrew Cask already up to date for v${VERSION}."
+          else
+            git commit -m "chore(cask): bump phasor to v${VERSION}"
+            git push origin main
+          fi
+
+  submit-winget-manifest:
+    name: Submit WinGet Manifest Update (Windows)
+    needs: [publish-release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Check WINGET_TOKEN Secret
+        id: check_token
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [ -n "$WINGET_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "WINGET_TOKEN secret not configured; skipping automatic WinGet manifest PR."
+          fi
+
+      - name: Submit New Version to microsoft/winget-pkgs
+        if: steps.check_token.outputs.enabled == 'true'
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: Phasor.Phasor
+          installers-regex: 'Phasor-.*-win-x64-setup\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}
