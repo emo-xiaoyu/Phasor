@@ -1456,6 +1456,79 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     }
   },
   {
+    name: 'phasor_group_search_history',
+    description:
+      'Search or browse earlier conversation turns, task claims, worker deliverables, and tool/artifact records in the current Agent Group Chat beyond the active unread window. Use this on demand whenever you need to verify an earlier decision, quote, error, or file path from previous rounds.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: {
+          type: 'string',
+          description: 'Optional group chat task ID; defaults to the current PHASOR_TASK_ID'
+        },
+        query: {
+          type: 'string',
+          description:
+            'Keyword or phrase to search across messages, tool digests, artifacts, and attachments. Omit to browse recent history chronologically.'
+        },
+        sender: {
+          type: 'string',
+          description: 'Optional filter by sender name, member ID, or "user"'
+        },
+        kinds: {
+          type: 'array',
+          items: { type: 'string', enum: ['user', 'member', 'claim', 'worker_report'] },
+          description: 'Optional whitelist of timeline entry kinds'
+        },
+        limit: {
+          type: 'number',
+          description: 'Maximum results to return (default 8, max 25)'
+        },
+        offset: {
+          type: 'number',
+          description: 'Pagination offset (default 0)'
+        },
+        contextNeighbors: {
+          type: 'number',
+          description: 'Number of surrounding turns (0-2) to include around each matched hit'
+        }
+      }
+    }
+  },
+  {
+    name: 'phasor_pin_group_decision',
+    description:
+      'Pin a concise, agreed-upon consensus decision onto the current Agent Group Chat shared state board so all members see it in future rounds. Only call when a concrete decision or division of responsibility is finalized.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: {
+          type: 'string',
+          description: 'Optional group chat task ID; defaults to the current PHASOR_TASK_ID'
+        },
+        content: {
+          type: 'string',
+          description: 'One-sentence concise consensus decision (<= 220 chars)'
+        }
+      },
+      required: ['content']
+    }
+  },
+  {
+    name: 'phasor_get_group_state',
+    description:
+      'Inspect the live structured shared state board of the current Agent Group Chat, including members, pinned consensus decisions, task claims, recent artifacts, and finished sub-topic worker outcomes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: {
+          type: 'string',
+          description: 'Optional group chat task ID; defaults to the current PHASOR_TASK_ID'
+        }
+      }
+    }
+  },
+  {
     name: 'phasor_spawn_worker',
     description:
       '[EXPLICIT SUB-TOPIC ONLY] Create a separate collaborating sub-topic (child task / split-pane workspace) for a worker agent. ONLY call this tool when the user EXPLICITLY asks to create/open a sub-topic (e.g. "创建子主题", "新建子主题", "开子主题", "分屏子主题", "create sub-topic"). For ALL other delegation requests (reviews, bug fixes, parallel/sequential tasks), ALWAYS use phasor_delegate_agents instead. After spawning the requested sub-topics, briefly inform the user and END YOUR TURN immediately without polling phasor_list_workers or sleeping — Phasor will automatically deliver all reports and wake you when done.',
@@ -2219,6 +2292,62 @@ async function executeToolCall(
         taskId,
         claims: runtime.listGroupTaskClaims(taskId)
       });
+    }
+
+    case 'phasor_group_search_history': {
+      const taskId =
+        (typeof args.taskId === 'string' && args.taskId.trim()) || ctx?.taskId?.trim() || '';
+      if (!taskId) {
+        return toolError('Missing required argument: taskId');
+      }
+      const allowedKinds = new Set(['user', 'member', 'claim', 'worker_report']);
+      const kinds = Array.isArray(args.kinds)
+        ? (args.kinds.filter(
+            (k): k is 'user' | 'member' | 'claim' | 'worker_report' =>
+              typeof k === 'string' && allowedKinds.has(k)
+          ) as Array<'user' | 'member' | 'claim' | 'worker_report'>)
+        : undefined;
+      const result = runtime.searchGroupHistory(taskId, {
+        query: typeof args.query === 'string' ? args.query : undefined,
+        sender: typeof args.sender === 'string' ? args.sender : undefined,
+        kinds,
+        limit: typeof args.limit === 'number' ? args.limit : 8,
+        offset: typeof args.offset === 'number' ? args.offset : 0,
+        contextNeighbors: typeof args.contextNeighbors === 'number' ? args.contextNeighbors : 0
+      });
+      return toolSuccess({ taskId, ...result });
+    }
+
+    case 'phasor_pin_group_decision': {
+      const taskId =
+        (typeof args.taskId === 'string' && args.taskId.trim()) || ctx?.taskId?.trim() || '';
+      const content = typeof args.content === 'string' ? args.content.trim() : '';
+      if (!taskId || !content) {
+        return toolError('Missing required arguments: content (and valid taskId context)');
+      }
+      const callerRun = ctx?.runId ? runtime.getRun(ctx.runId) : undefined;
+      const pinned = runtime.pinGroupDecision(taskId, {
+        content,
+        authorMemberId: callerRun?.groupMemberId ?? null,
+        authorName: callerRun?.groupMemberName ?? callerRun?.agentId ?? null
+      });
+      if (!pinned) {
+        return toolError('Target task is not an enabled Agent Group Chat or decision is too short');
+      }
+      return toolSuccess({ pinned: true, decision: pinned });
+    }
+
+    case 'phasor_get_group_state': {
+      const taskId =
+        (typeof args.taskId === 'string' && args.taskId.trim()) || ctx?.taskId?.trim() || '';
+      if (!taskId) {
+        return toolError('Missing required argument: taskId');
+      }
+      const state = runtime.getGroupStateSnapshot(taskId);
+      if (!state) {
+        return toolError('Target task is not an enabled Agent Group Chat');
+      }
+      return toolSuccess(state);
     }
 
     case 'phasor_spawn_worker': {

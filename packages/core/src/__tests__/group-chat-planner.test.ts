@@ -23,7 +23,9 @@ import {
   planGroupTurnWaves,
   readBotGroupMemory,
   reorderRemainingWavesByMentions,
+  resolveEnrichedGroupReplyQuote,
   resolveNextGroupReadCursor,
+  searchGroupTimelineHistory,
   summarizeGroupMessageForContext,
   toggleMessageReaction,
   wantsEveryoneIndependentOutput,
@@ -1302,5 +1304,180 @@ describe('Group Chat P1 Smart Compression, Dynamic Budget & Shared Room State Bo
     expect(win.transcriptLines[2]).toBe(
       '[子任务汇报 (顶栏样式单测 Worker)]: 已补齐 5 条快照测试，全部通过。 [产物: apps/web/src/Header.test.tsx]'
     );
+  });
+});
+
+describe('Group Chat P2 Active History Search, Quote Enrichment & Epoch Milestones', () => {
+  it('resolves full compressed content, parent prompt, and tool/artifact trail for quoted historical messages', () => {
+    const items: GroupContextTimelineItem[] = [
+      {
+        id: 'u-old-1',
+        kind: 'user',
+        senderId: null,
+        senderName: '用户',
+        content: '支付回调签名校验怎么防止重放攻击？'
+      },
+      {
+        id: 'm-old-1',
+        kind: 'member',
+        senderId: 'm-a',
+        senderName: 'Alpha',
+        content: `\`\`\`ts\n${Array.from({ length: 12 }, (_, i) => `const line${i} = ${i};`).join('\n')}\n\`\`\`\n建议同时校验 X-Timestamp (±5分钟窗口) 和 X-Nonce Redis 去重键。`,
+        toolDigest: ['read_file×2'],
+        artifactRefs: ['src/pay/verify.ts']
+      },
+      {
+        id: 'u-now',
+        kind: 'user',
+        senderId: null,
+        senderName: '用户',
+        content: '当时这个重放窗口设的是几分钟来着？'
+      }
+    ];
+
+    const resolved = resolveEnrichedGroupReplyQuote(items, {
+      messageId: 'm-old-1',
+      senderName: 'Alpha',
+      excerpt: 'const line0 = 0;...'
+    });
+    expect(resolved?.resolved).toBe(true);
+    expect(resolved?.fullContent).toContain('[已输出代码块: ts (12 行)]');
+    expect(resolved?.fullContent).toContain('X-Timestamp (±5分钟窗口)');
+    expect(resolved?.parentContext).toContain('支付回调签名校验怎么防止重放攻击');
+    expect(resolved?.metaTrail).toBe('[工具: read_file×2 | 产物: src/pay/verify.ts]');
+
+    const rolePrompt = buildGroupTurnRoleInstructions({
+      self: SAMPLE_MEMBERS[0],
+      roomName: '支付安全群',
+      turnRole: 'primary',
+      members: SAMPLE_MEMBERS,
+      replyQuote: resolved
+    });
+    expect(rolePrompt).toContain('(对应当时的问题：支付回调签名校验怎么防止重放攻击？)');
+    expect(rolePrompt).toContain('X-Timestamp (±5分钟窗口)');
+    expect(rolePrompt).toContain('[工具: read_file×2 | 产物: src/pay/verify.ts]');
+    expect(rolePrompt).toContain('phasor_group_search_history');
+
+    // Graceful fallback when messageId does not exist
+    const fallback = resolveEnrichedGroupReplyQuote(items, {
+      messageId: 'non-existent',
+      senderName: 'Alpha',
+      excerpt: '原始截断摘要'
+    });
+    expect(fallback?.resolved).toBe(false);
+    expect(fallback?.fullContent).toBeNull();
+  });
+
+  it('searches group timeline history by keyword, artifacts, sender, kind, pagination, and context neighbors', () => {
+    const items: GroupContextTimelineItem[] = [
+      { id: 'u1', kind: 'user', senderId: null, senderName: '用户', content: '我们先定 Redis 缓存策略' },
+      {
+        id: 'a1',
+        kind: 'member',
+        senderId: 'm-a',
+        senderName: 'Alpha',
+        content: '建议给热点商品加本地 LRU + Redis 二级缓存',
+        toolDigest: ['edit_file'],
+        artifactRefs: ['src/cache/lru.ts']
+      },
+      {
+        id: 'b1',
+        kind: 'member',
+        senderId: 'm-b',
+        senderName: 'Beta',
+        content: '补充：回源要走 singleflight 防止击穿'
+      },
+      {
+        id: 'c1',
+        kind: 'claim',
+        senderId: 'm-b',
+        senderName: 'Beta',
+        content: 'Beta 认领了任务「实现 singleflight 合并回源」'
+      },
+      {
+        id: 'w1',
+        kind: 'worker_report',
+        senderId: null,
+        senderName: 'Singleflight Worker',
+        content: '已完成回源合并与压测报告',
+        artifactRefs: ['src/cache/singleflight.ts']
+      }
+    ];
+
+    // Keyword + neighbor context search
+    const hitSingle = searchGroupTimelineHistory(items, {
+      query: 'singleflight',
+      contextNeighbors: 1
+    });
+    expect(hitSingle.totalMatches).toBe(3); // b1, c1, w1 (matched via artifactRefs!)
+    expect(hitSingle.hits.some((h) => h.id === 'w1' && h.artifactRefs?.includes('src/cache/singleflight.ts'))).toBe(true);
+    const b1Hit = hitSingle.hits.find((h) => h.id === 'b1')!;
+    expect(b1Hit.neighbors?.some((n) => n.relation === 'before' && n.senderName === 'Alpha')).toBe(true);
+    expect(b1Hit.neighbors?.some((n) => n.relation === 'after' && n.content.includes('认领了任务'))).toBe(true);
+
+    // Artifact path search + sender filter
+    const artifactHit = searchGroupTimelineHistory(items, {
+      query: 'lru.ts',
+      sender: 'Alpha'
+    });
+    expect(artifactHit.totalMatches).toBe(1);
+    expect(artifactHit.hits[0].id).toBe('a1');
+
+    // Kinds filter + browse mode (empty query returns newest first with pagination)
+    const browsePage = searchGroupTimelineHistory(items, {
+      kinds: ['claim', 'worker_report'],
+      limit: 1,
+      offset: 0
+    });
+    expect(browsePage.totalMatches).toBe(2);
+    expect(browsePage.hits).toHaveLength(1);
+    expect(browsePage.hits[0].id).toBe('w1');
+  });
+
+  it('captures intermediate [阶段议题] topic-shift milestones in long-room cold-start recaps', () => {
+    const items: GroupContextTimelineItem[] = [];
+    const topics = [
+      '第一阶段：确定消息队列选型',
+      '第二阶段：设计死信重试与告警',
+      '第三阶段：梳理灰度发布方案',
+      '第四阶段：评估压测吞吐瓶颈',
+      '第五阶段：收尾上线检查清单'
+    ];
+    for (let r = 0; r < topics.length; r += 1) {
+      items.push({
+        id: `u-${r}`,
+        kind: 'user',
+        senderId: null,
+        senderName: '用户',
+        content: topics[r]
+      });
+      for (let m = 0; m < 6; m += 1) {
+        items.push({
+          id: `m-${r}-${m}`,
+          kind: 'member',
+          senderId: m % 2 === 0 ? 'm-a' : 'm-b',
+          senderName: m % 2 === 0 ? 'Alpha' : 'Beta',
+          content: `关于第 ${r + 1} 阶段的第 ${m + 1} 条详细讨论内容`
+        });
+      }
+    }
+    items.push({ id: 'u-final', kind: 'user', senderId: null, senderName: '用户', content: '新同学总结一下' });
+
+    const win = buildGroupContextWindow({
+      items,
+      selfId: 'm-new',
+      selfName: 'Newcomer',
+      readCursorId: null,
+      hasActiveNativeSession: false,
+      currentUserPromptId: 'u-final',
+      earlierRecapMaxChars: 1400
+    });
+
+    expect(win.mode).toBe('cold_start_hydrated');
+    expect(win.earlierRecapLines[0]).toContain('[开场话题]');
+    expect(win.earlierRecapLines[0]).toContain('第一阶段：确定消息队列选型');
+    const stageMilestones = win.earlierRecapLines.filter((l) => l.includes('[阶段议题]'));
+    expect(stageMilestones.length).toBeGreaterThanOrEqual(2);
+    expect(win.transcriptLines).toHaveLength(12);
   });
 });

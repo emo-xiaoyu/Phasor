@@ -602,6 +602,55 @@ export function registerTaskRoutes(
     return c.json(runtime.getAgentGroupPresence(c.req.param('id')));
   });
 
+  app.get('/api/tasks/:id/group/state', (c) => {
+    const state = runtime.getGroupStateSnapshot(c.req.param('id'));
+    if (!state) return c.json({ error: 'Group task not found' }, 404);
+    return c.json(state);
+  });
+
+  app.get('/api/tasks/:id/group/history', (c) => {
+    const query = c.req.query('q') ?? c.req.query('query') ?? undefined;
+    const sender = c.req.query('sender') ?? undefined;
+    const limitRaw = Number(c.req.query('limit') ?? '10');
+    const offsetRaw = Number(c.req.query('offset') ?? '0');
+    const neighborsRaw = Number(c.req.query('neighbors') ?? '0');
+    return c.json(
+      runtime.searchGroupHistory(c.req.param('id'), {
+        query,
+        sender,
+        limit: Number.isFinite(limitRaw) ? limitRaw : 10,
+        offset: Number.isFinite(offsetRaw) ? offsetRaw : 0,
+        contextNeighbors: Number.isFinite(neighborsRaw) ? neighborsRaw : 0
+      })
+    );
+  });
+
+  app.post('/api/tasks/:id/group/decisions', async (c) => {
+    let body: { content?: unknown; sourceNodeId?: unknown; authorName?: unknown } = {};
+    try {
+      body = (await c.req.json()) as typeof body;
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const content = typeof body.content === 'string' ? body.content.trim() : '';
+    if (content.length < 3) {
+      return c.json({ error: 'Decision content must be at least 3 characters' }, 400);
+    }
+    const pinned = runtime.pinGroupDecision(c.req.param('id'), {
+      content,
+      sourceNodeId: typeof body.sourceNodeId === 'string' ? body.sourceNodeId : null,
+      authorName: typeof body.authorName === 'string' ? body.authorName : '用户'
+    });
+    if (!pinned) return c.json({ error: 'Group task not found' }, 404);
+    return c.json(pinned, 201);
+  });
+
+  app.delete('/api/tasks/:id/group/decisions/:decisionId', (c) => {
+    const updated = runtime.unpinGroupDecision(c.req.param('id'), c.req.param('decisionId'));
+    if (!updated) return c.json({ error: 'Group task not found' }, 404);
+    return c.json(updated);
+  });
+
   app.post('/api/tasks/:id/group/stop', (c) => {
     return c.json(runtime.stopAgentGroupRound(c.req.param('id')));
   });

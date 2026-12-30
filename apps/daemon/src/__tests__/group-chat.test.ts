@@ -11,6 +11,7 @@ import {
   PhasorRuntime,
   shouldInjectInlinePreviewHint
 } from '../runtime.js';
+import { handleMcpJsonRpc } from '../services/mcp-server.js';
 
 const tempDirs: string[] = [];
 
@@ -1204,6 +1205,217 @@ describe('Agent Group Chat & Refactored Bot Group Chat', () => {
       expect(betaPrompt).not.toContain('.card{padding:8px;}');
       expect(betaPrompt).toContain('[工具: edit_file×2 | 产物: src/protocol/rpc.ts]');
       expect(betaPrompt).toContain('[子任务汇报 (错误码收敛单测)]');
+    } finally {
+      runtime.dispose();
+    }
+  }, 30_000);
+
+  it('P2 Active Recall MCP Tools, Decision Pin/Unpin & Enriched Reply-Quote Context: supports phasor_group_search_history, phasor_pin_group_decision, phasor_get_group_state, and full historical quote resolution', async () => {
+    const dataDir = createTempDir();
+    const repoDir = createTempDir();
+    const runtime = new PhasorRuntime(dataDir);
+
+    try {
+      const groupTask = runtime.createTask({
+        title: 'P2 主动回查与引用增强群',
+        description: '',
+        repoPath: repoDir,
+        useWorktree: false,
+        kind: 'session',
+        activeAgentId: 'simulator',
+        activeProfileId: null,
+        activeModel: 'sim-standard',
+        executionMode: 'full-auto',
+        reasoningEffort: 'medium',
+        previewUrl: null,
+        groupConfig: {
+          enabled: true,
+          roundMode: 'parallel_burst',
+          banterMode: 'off',
+          depthMode: 'concise',
+          systemPrompt: '',
+          rotationCursor: 0,
+          readCursors: {},
+          members: [
+            {
+              id: 'm-a',
+              agentId: 'simulator',
+              profileId: null,
+              model: 'sim-standard',
+              reasoningEffort: 'medium',
+              name: 'Alpha',
+              handle: 'alpha',
+              roleSummary: '后端',
+              enabled: true
+            },
+            {
+              id: 'm-b',
+              agentId: 'simulator',
+              profileId: null,
+              model: 'sim-standard',
+              reasoningEffort: 'medium',
+              name: 'Beta',
+              handle: 'beta',
+              roleSummary: '安全',
+              enabled: true
+            }
+          ]
+        }
+      });
+
+      const internal = runtime as unknown as {
+        trees: { append: (node: import('@phasor/protocol').EventNode) => void };
+        recordArtifact: (input: {
+          taskId: string;
+          runId: string;
+          sourceNodeId: string;
+          filePath: string;
+          changeType: 'created' | 'modified' | 'deleted' | 'report';
+          summary: string;
+        }) => void;
+      };
+      const now = new Date().toISOString();
+
+      internal.trees.append({
+        id: 'u-hist-1',
+        taskId: groupTask.id,
+        runId: 'grp-hist',
+        parentId: null,
+        type: 'prompt',
+        agentId: 'simulator',
+        title: 'Group Prompt',
+        content: 'Webhook 验签窗口应该定多久？',
+        meta: { isGroupUserPrompt: true },
+        createdAt: now
+      });
+      internal.trees.append({
+        id: 'tc-hist-1',
+        taskId: groupTask.id,
+        runId: 'run-alpha-hist',
+        parentId: 'u-hist-1',
+        type: 'tool_call',
+        agentId: 'simulator',
+        title: 'Tool: read_file',
+        content: '{}',
+        meta: { groupMemberId: 'm-a', toolName: 'read_file' },
+        createdAt: now
+      });
+      internal.trees.append({
+        id: 'msg-hist-1',
+        taskId: groupTask.id,
+        runId: 'run-alpha-hist',
+        parentId: 'tc-hist-1',
+        type: 'message',
+        agentId: 'simulator',
+        title: 'Alpha',
+        content: '建议验签时间窗口设为 ±300 秒，同时把 Nonce 写入 Redis 防重放。',
+        meta: { groupMemberId: 'm-a', groupMemberName: 'Alpha' },
+        createdAt: now
+      });
+      internal.recordArtifact({
+        taskId: groupTask.id,
+        runId: 'run-alpha-hist',
+        sourceNodeId: 'msg-hist-1',
+        filePath: 'src/webhook/verify.ts',
+        changeType: 'modified',
+        summary: 'Added 300s timestamp replay guard'
+      });
+
+      const parseToolPayload = (res: Awaited<ReturnType<typeof handleMcpJsonRpc>>) => {
+        const result = (res?.result ?? {}) as { content?: Array<{ text?: string }>; isError?: boolean };
+        expect(result.isError).not.toBe(true);
+        return JSON.parse(result.content?.[0]?.text ?? '{}');
+      };
+
+      // 1. MCP phasor_pin_group_decision
+      const pinRes = parseToolPayload(
+        await handleMcpJsonRpc(
+          runtime,
+          {
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: {
+              name: 'phasor_pin_group_decision',
+              arguments: { content: 'Webhook 验签窗口固定为 ±300 秒并启用 Redis Nonce 去重' }
+            }
+          },
+          { taskId: groupTask.id }
+        )
+      );
+      expect(pinRes.pinned).toBe(true);
+      expect(pinRes.decision.content).toContain('±300 秒');
+
+      // 2. MCP phasor_group_search_history (with neighbor context and artifact matching)
+      const searchRes = parseToolPayload(
+        await handleMcpJsonRpc(
+          runtime,
+          {
+            jsonrpc: '2.0',
+            id: 2,
+            method: 'tools/call',
+            params: {
+              name: 'phasor_group_search_history',
+              arguments: { query: 'verify.ts', contextNeighbors: 1 }
+            }
+          },
+          { taskId: groupTask.id }
+        )
+      );
+      expect(searchRes.totalMatches).toBe(1);
+      expect(searchRes.hits[0].id).toBe('msg-hist-1');
+      expect(searchRes.hits[0].artifactRefs).toContain('src/webhook/verify.ts');
+      expect(searchRes.hits[0].neighbors?.[0]?.content).toContain('Webhook 验签窗口');
+
+      // 3. MCP phasor_get_group_state
+      const stateRes = parseToolPayload(
+        await handleMcpJsonRpc(
+          runtime,
+          {
+            jsonrpc: '2.0',
+            id: 3,
+            method: 'tools/call',
+            params: {
+              name: 'phasor_get_group_state',
+              arguments: {}
+            }
+          },
+          { taskId: groupTask.id }
+        )
+      );
+      expect(stateRes.pinnedDecisions).toHaveLength(1);
+      expect(stateRes.recentArtifacts[0].filePath).toBe('src/webhook/verify.ts');
+      expect(stateRes.members).toHaveLength(2);
+      expect(stateRes.totalTimelineItems).toBe(2);
+
+      // 4. Reply-Quote enrichment resolves truncated excerpt to full message + parent question + tool/artifact trail
+      runtime.startRun(groupTask.id, {
+        prompt: '这里 300 秒对慢网回调够用吗？',
+        replyQuote: {
+          messageId: 'msg-hist-1',
+          senderId: 'm-a',
+          senderHandle: 'alpha',
+          senderName: 'Alpha',
+          excerpt: '建议验签时间...'
+        }
+      });
+      await waitForCondition(() => {
+        const runs = runtime.listRuns(groupTask.id);
+        return (
+          runs.length === 1 &&
+          runs[0].status === 'completed' &&
+          runtime.getAgentGroupPresence(groupTask.id).phase === 'idle'
+        );
+      });
+
+      const quotedPrompt = runtime.listRuns(groupTask.id)[0].prompt;
+      expect(quotedPrompt).toContain('(对应当时的问题：Webhook 验签窗口应该定多久？)');
+      expect(quotedPrompt).toContain('建议验签时间窗口设为 ±300 秒，同时把 Nonce 写入 Redis 防重放。');
+      expect(quotedPrompt).toContain('[工具: read_file | 产物: src/webhook/verify.ts]');
+
+      // 5. Unpin decision cleanly removes it
+      const afterUnpin = runtime.unpinGroupDecision(groupTask.id, pinRes.decision.id);
+      expect(afterUnpin?.groupConfig?.pinnedDecisions).toHaveLength(0);
     } finally {
       runtime.dispose();
     }

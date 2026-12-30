@@ -27,7 +27,9 @@ import {
   readBotWorkspaceFile,
   reorderRemainingWavesByMentions,
   resolveBotWorkspaceDir,
+  resolveEnrichedGroupReplyQuote,
   resolveNextGroupReadCursor,
+  type ResolvedGroupReplyQuote,
   toggleBotSkill,
   toggleMessageReaction,
   upsertBotSkill,
@@ -2234,6 +2236,17 @@ export class BotFleetService {
       }))
     });
 
+    const enrichedReplyQuote = resolveEnrichedGroupReplyQuote(
+      timelineBefore.items,
+      extra?.replyQuote
+        ? {
+            messageId: extra.replyQuote.messageId,
+            senderName: extra.replyQuote.senderName,
+            excerpt: extra.replyQuote.excerpt
+          }
+        : null
+    );
+
     const effectiveRepo = repoPath || group.boundProjectPath || bot.boundProjectPath || undefined;
     const prompt = this.buildBotTurnPrompt(bot, {
       channelKind: 'group',
@@ -2248,7 +2261,7 @@ export class BotFleetService {
       pipelineStage: extra?.pipelineStage,
       priorRoundReplies: extra?.priorRoundReplies,
       primaryTargetNames: extra?.primaryTargetNames,
-      replyQuote: extra?.replyQuote,
+      replyQuote: enrichedReplyQuote,
       continueDiscussion: extra?.continueDiscussion,
       isCrossTalk: extra?.isCrossTalk
     });
@@ -2321,7 +2334,7 @@ export class BotFleetService {
         toolDigest?: ReadonlyArray<string>;
       }>;
       primaryTargetNames?: string[];
-      replyQuote?: GroupReplyQuote | null;
+      replyQuote?: ResolvedGroupReplyQuote | GroupReplyQuote | null;
       continueDiscussion?: boolean;
       isCrossTalk?: boolean;
     }
@@ -2430,7 +2443,17 @@ export class BotFleetService {
         priorRoundReplies: ctx.priorRoundReplies,
         primaryTargetNames: ctx.primaryTargetNames,
         replyQuote: ctx.replyQuote
-          ? { senderName: ctx.replyQuote.senderName, excerpt: ctx.replyQuote.excerpt }
+          ? {
+              senderName: ctx.replyQuote.senderName,
+              excerpt: ctx.replyQuote.excerpt,
+              ...('fullContent' in ctx.replyQuote
+                ? {
+                    fullContent: ctx.replyQuote.fullContent,
+                    parentContext: ctx.replyQuote.parentContext,
+                    metaTrail: ctx.replyQuote.metaTrail
+                  }
+                : {})
+            }
           : null,
         continueDiscussion: ctx.continueDiscussion,
         isCrossTalk: ctx.isCrossTalk,
