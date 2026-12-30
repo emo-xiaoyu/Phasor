@@ -469,7 +469,28 @@ export interface GroupFloorDecision {
 }
 
 const ACTIVE_CHALLENGE_RE =
-  /[？?]|谁能|挑出漏洞|接招|反驳|怎么看|同意吗|下一局|下一题|第一局|第二局|第三局|出题|不服|挑战|PK|质疑|轮到|该你/i;
+  /[？?]|谁能|挑出漏洞|有坑|漏洞|接招|反驳|怎么看|同意吗|下一局|下一题|第一局|第二局|第三局|出题|不服|挑战|PK|质疑|轮到|该你|验卷|交卷|别急|先别|不对|错了|无解|不唯一|不能判唯一|没对齐|冲突|矛盾|反例|推翻|抢答|裁判/i;
+
+const OPEN_GROUP_ACTIVITY_USER_RE =
+  /(?:我们|咱们|大家|各位|群里)(?:来|一起)?(?:玩|开一局|搞个|来个|PK|比一比|辩论|接龙|评审|头脑风暴)|(?:你来出题|你出题|你当裁判|你来主持|你主持|玩(?:一个|个)?(?:解密|推理|猜谜|游戏|卧底|辩论|脑筋急转弯))/i;
+
+const OPEN_GROUP_ACTIVITY_PRIMARY_RE =
+  /(?:看谁最快|谁最快|谁先|谁能(?:解|猜|破|答)|交卷|验卷|我(?:来)?当裁判|来挑战|抢答|请(?:各位|大家|你们)(?:作答|接招|解题|投票|点评|补充)|欢迎(?:大家|各位|来挑刺|来找茬))/i;
+
+/**
+ * Returns true when a targeted `@member` turn actually kicks off a room-wide interactive activity
+ * (e.g. "我们来玩一个解密游戏 @Antigravity 你来出题", or the primary member posts a puzzle/challenge
+ * inviting teammates to solve/debate/judge), so the rest of the room should join as active
+ * staggered participants instead of being capped to 2 passive bystanders.
+ */
+export function isPrimaryHostedGroupActivity(
+  userText: string,
+  primaryReplyText?: string | null
+): boolean {
+  if (OPEN_GROUP_ACTIVITY_USER_RE.test(userText.trim())) return true;
+  if (primaryReplyText && OPEN_GROUP_ACTIVITY_PRIMARY_RE.test(primaryReplyText.trim())) return true;
+  return false;
+}
 
 const NATURAL_USER_HANDOFF_RE =
   /(?:老板|裁判|楼主|群主|主持人|你(?:看|来|定|选|发|出|拍板|验收|觉得|说呢)|您(?:看|来|定|拍板)|交给你|交给您|下一题|下一关|下一轮|等(?:你|您|揭晓|发题|拍板)|请(?:出题|发题|拍板|验收|定夺)|算定案|就按这个|先这样|总结一下|收工|完结|落幕|over\s+to\s+you|your\s+call|what\s+do\s+you\s+think)/i;
@@ -510,6 +531,8 @@ export function decideNextGroupFloorSpeaker(opts: {
   banterMode?: GroupBanterMode;
   depthMode?: GroupDepthMode;
   rotationCursor?: number;
+  /** Optional primary/host member ID (e.g. puzzle creator or targeted lead) for host-judging priority */
+  primaryHostMemberId?: string | null;
   /** True once a dedicated closing wrap beat has already executed in this round */
   closingBeatUsed?: boolean;
 }): GroupFloorDecision {
@@ -655,7 +678,20 @@ export function decideNextGroupFloorSpeaker(opts: {
   const allSignaledDone = opts.latestReplies.every(
     (r) => r.silent || r.floor?.action === 'done'
   );
-  if (allSignaledDone) {
+  // Strip quoted user excerpts (「...」 / “...” / > ...) so merely echoing the user's question
+  // does not falsely register as a new challenge or peer @mention.
+  const stripQuotedExcerpts = (text: string): string =>
+    text
+      .replace(/^>[^\n]*$/gm, '')
+      .replace(/「[^」]{1,120}」/g, '')
+      .replace(/“[^”]{1,120}”/g, '');
+
+  const hasUnresolvedDispute = nonSilentReplies.some((r) => {
+    const unquoted = stripQuotedExcerpts(r.content);
+    return !looksLikeNaturalUserHandoff(unquoted) && ACTIVE_CHALLENGE_RE.test(unquoted);
+  });
+
+  if (allSignaledDone && !hasUnresolvedDispute) {
     const nextDone = opts.consecutiveDoneCount + 1;
     // Respect explicit `done` signals during follow-up relays (or when every opening speaker marked done)
     // unless a speaker still explicitly @mentioned a teammate.
@@ -685,14 +721,6 @@ export function decideNextGroupFloorSpeaker(opts: {
   }
 
   // 3. Check explicit `<phasor-floor action="open"/>` or organic debate/mention/challenge momentum
-  // Strip quoted user excerpts (「...」 / “...” / > ...) so merely echoing the user's question
-  // does not falsely register as a new challenge or peer @mention.
-  const stripQuotedExcerpts = (text: string): string =>
-    text
-      .replace(/^>[^\n]*$/gm, '')
-      .replace(/「[^」]{1,120}」/g, '')
-      .replace(/“[^”]{1,120}”/g, '');
-
   const explicitOpen = nonSilentReplies.some((r) => r.floor?.action === 'open');
   const mentionScores = new Map<string, number>();
   let anyPeerMention = false;
@@ -700,7 +728,8 @@ export function decideNextGroupFloorSpeaker(opts: {
 
   for (const rep of nonSilentReplies) {
     const unquoted = stripQuotedExcerpts(rep.content);
-    if (ACTIVE_CHALLENGE_RE.test(unquoted)) {
+    const hasChallengeInRep = ACTIVE_CHALLENGE_RE.test(unquoted);
+    if (hasChallengeInRep) {
       anyChallenge = true;
     }
     const { mentionedIds, everyone } = parseGroupMentions(unquoted, candidates);
@@ -710,16 +739,31 @@ export function decideNextGroupFloorSpeaker(opts: {
         mentionScores.set(mid, (mentionScores.get(mid) ?? 0) + 10);
       }
     } else {
-      // Also detect natural name mentions without `@` (e.g. "Codex 刚说的...", "WorkBuddy 埋的坑...")
+      // Also detect natural name mentions without `@` (e.g. "Codex 刚说的...", "OMP 的 5824...")
       const lowerBody = unquoted.toLowerCase();
       for (const c of candidates) {
         if (
           lowerBody.includes(c.name.toLowerCase()) ||
+          lowerBody.includes(c.handle.toLowerCase()) ||
           lowerBody.includes(c.agentId.toLowerCase())
         ) {
           mentionScores.set(c.id, (mentionScores.get(c.id) ?? 0) + 4);
+          if (hasChallengeInRep) {
+            anyPeerMention = true;
+          }
         }
       }
+    }
+    // When someone calls out a puzzle bug or asks for judging ("裁判/验卷/这题有坑"), boost the primary host
+    if (
+      opts.primaryHostMemberId &&
+      opts.primaryHostMemberId !== rep.memberId &&
+      /(?:裁判|验卷|这题有坑|出题|题有漏洞|判唯一)/i.test(unquoted)
+    ) {
+      mentionScores.set(
+        opts.primaryHostMemberId,
+        (mentionScores.get(opts.primaryHostMemberId) ?? 0) + 6
+      );
     }
   }
 
