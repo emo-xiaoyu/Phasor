@@ -17,6 +17,15 @@
       "category": "developer",
       "versions": [
         {
+          "version": "5.0.0",
+          "buildVersion": "12",
+          "date": "2026-12-30",
+          "localizedDescription": "Phasor v5.0.0: Native Multi-Agent Group Chat with autonomous multi-turn floor engine, quota eligibility gate, capability-aware exclusive task auto-claim & resource locks; Porcelain 3D animated reactions; refactored Bot Groups; Diffusion Latent Matrix media loader & unified HTML/SVG/Excel/image previews; segmented Subagent Mission Console; Tactile Porcelain Telemetry Instrument HUD; and OAuth popup dedup & ACP stall watchdog fixes.",
+          "downloadURL": "https://github.com/emo-xiaoyu/Phasor/releases/download/v5.0.0/Phasor-5.0.0-ios-unsigned.ipa",
+          "size": 5280000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "4.6.0",
           "buildVersion": "11",
           "date": "2026-12-27",
