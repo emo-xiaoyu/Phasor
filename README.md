@@ -14,6 +14,8 @@
   <a href="https://github.com/emo-xiaoyu/Phasor/releases"><img src="https://img.shields.io/github/v/release/emo-xiaoyu/Phasor?include_prereleases&style=flat-square&color=10B981&label=Release" alt="GitHub Release" /></a>
   <a href="#-native-multi-agent-group-chat"><img src="https://img.shields.io/badge/Agent_Group_Chat-Autonomous_Multi--Turn-D97706?style=flat-square" alt="Native Multi-Agent Group Chat" /></a>
   <a href="#-desktop-floating-agent-hub-mini-hud"><img src="https://img.shields.io/badge/Desktop_Agent_Hub-8_Forms_%C2%B7_13_Bots-F59E0B?style=flat-square" alt="Desktop Floating Agent Hub" /></a>
+  <a href="https://github.com/emo-xiaoyu/homebrew-tap"><img src="https://img.shields.io/badge/macOS-Homebrew_Tap-FBB040?style=flat-square&logo=homebrew&logoColor=white" alt="macOS Homebrew Tap" /></a>
+  <a href="https://github.com/microsoft/winget-pkgs/pull/521618"><img src="https://img.shields.io/badge/Windows-WinGet-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows WinGet" /></a>
   <a href="https://appimage.github.io/Phasor/"><img src="https://img.shields.io/badge/AppImageHub-Listed-2C974B?style=flat-square&logo=linux&logoColor=white" alt="Listed on AppImageHub" /></a>
   <a href="https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json"><img src="https://img.shields.io/badge/iOS-AltStore_Source-007AFF?style=flat-square&logo=apple&logoColor=white" alt="iOS AltStore Source" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="License: GPL-3.0" /></a>
@@ -140,12 +142,24 @@
 
 ## 📦 Multi-Platform Downloads
 
+### ⚡ One-Line Package Manager Install
+
+```bash
+# macOS (Apple Silicon & Intel · Official Homebrew Tap)
+brew install --cask --no-quarantine emo-xiaoyu/tap/phasor
+```
+
+```powershell
+# Windows 10 / 11 (WinGet · official manifest PR #521618 submitted)
+winget install Phasor.Phasor
+```
+
 Download ready-to-run desktop installers (bundled with the standalone local background Daemon and **Desktop Floating Agent Hub**) and native **Android / iOS** companion apps from [**GitHub Releases**](https://github.com/emo-xiaoyu/Phasor/releases):
 
 | Platform | Architecture / Client | Format | Download &amp; Store |
 | :--- | :--- | :--- | :--- |
-| **Windows** | `x64` | `.exe` (NSIS Installer) | [Download for Windows](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
-| **macOS** | `Apple Silicon (arm64)` / `Intel (x64)` | `.dmg` / `.zip` | [Download for macOS](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
+| **Windows** | `x64` | `.exe` (NSIS Installer) / `winget` | [Download for Windows](https://github.com/emo-xiaoyu/Phasor/releases/latest) · [**WinGet (`Phasor.Phasor`)**](https://github.com/microsoft/winget-pkgs/pull/521618) |
+| **macOS** | `Apple Silicon (arm64)` / `Intel (x64)` | `.dmg` / `.zip` / Homebrew Cask | [Download for macOS](https://github.com/emo-xiaoyu/Phasor/releases/latest) · [**Homebrew Tap**](https://github.com/emo-xiaoyu/homebrew-tap) |
 | **Linux** | `x64` | `.AppImage` / `.deb` | [Download for Linux](https://github.com/emo-xiaoyu/Phasor/releases/latest) · [**AppImageHub Catalog**](https://appimage.github.io/Phasor/) |
 | **Android** | Native Kotlin + Jetpack Compose (M3) | Universal `.apk` | [Download Android APK](https://github.com/emo-xiaoyu/Phasor/releases/latest) |
 | **iOS** | Native SwiftUI (iOS 17+ · Liquid Glass) | Unsigned `.ipa` | [Download iOS IPA](https://github.com/emo-xiaoyu/Phasor/releases/latest) · [**AltStore / SideStore Source**](https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json) |
