@@ -70,7 +70,10 @@ import {
   provisionWorktree,
   removeWorktree,
   reorderRemainingWavesByMentions,
+  resolveEnrichedGroupReplyQuote,
   resolveNextGroupReadCursor,
+  searchGroupTimelineHistory,
+  type SearchGroupTimelineHistoryOptions,
   wantsEveryoneIndependentOutput,
   toggleMessageReaction
 } from '@phasor/core';
@@ -8947,6 +8950,96 @@ export class PhasorRuntime {
     return created;
   }
 
+  unpinGroupDecision(taskId: string, decisionId: string): Task | null {
+    const task = this.store.getTask(taskId);
+    if (!task?.groupConfig?.enabled) return null;
+    const existing = task.groupConfig.pinnedDecisions ?? [];
+    const nextDecisions = existing.filter((d) => d.id !== decisionId);
+    if (nextDecisions.length === existing.length) return task;
+    return this.updateTask(taskId, {
+      groupConfig: {
+        ...task.groupConfig,
+        pinnedDecisions: nextDecisions
+      }
+    });
+  }
+
+  searchGroupHistory(
+    taskId: string,
+    opts: SearchGroupTimelineHistoryOptions = {}
+  ): ReturnType<typeof searchGroupTimelineHistory> {
+    const task = this.store.getTask(taskId);
+    if (!task?.groupConfig?.enabled) {
+      return { totalTimelineItems: 0, totalMatches: 0, offset: 0, limit: 10, hits: [] };
+    }
+    const allNodes = this.trees.list(taskId);
+    const artifacts = this.store.listArtifacts(taskId);
+    const { items } = this.extractGroupTimelineFromNodes(allNodes, artifacts);
+    return searchGroupTimelineHistory(items, opts);
+  }
+
+  getGroupStateSnapshot(taskId: string): {
+    taskId: string;
+    title: string;
+    members: Array<{
+      id: string;
+      name: string;
+      handle: string;
+      agentId: AgentId;
+      roleSummary: string;
+      enabled: boolean;
+      hasActiveNativeSession: boolean;
+      readCursorId: string | null;
+    }>;
+    pinnedDecisions: AgentGroupPinnedDecision[];
+    claims: AgentGroupTaskClaim[];
+    recentArtifacts: Array<{
+      id: string;
+      filePath: string;
+      changeType: string;
+      summary: string;
+      createdAt: string;
+    }>;
+    workerOutcomes: Array<{ title: string; status: string; changedFiles: string[] }>;
+    totalTimelineItems: number;
+  } | null {
+    const task = this.store.getTask(taskId);
+    if (!task?.groupConfig?.enabled) return null;
+    const allNodes = this.trees.list(taskId);
+    const artifacts = this.store.listArtifacts(taskId);
+    const { items, workerOutcomes, resolveLegacyCursorId } = this.extractGroupTimelineFromNodes(
+      allNodes,
+      artifacts
+    );
+    return {
+      taskId: task.id,
+      title: task.title,
+      members: task.groupConfig.members.map((m) => ({
+        id: m.id,
+        name: m.name,
+        handle: m.handle,
+        agentId: m.agentId,
+        roleSummary: m.roleSummary ?? '',
+        enabled: m.enabled !== false,
+        hasActiveNativeSession: this.hasActiveGroupMemberSession(task, m),
+        readCursorId: resolveLegacyCursorId(task.groupConfig?.readCursors?.[m.id])
+      })),
+      pinnedDecisions: task.groupConfig.pinnedDecisions ?? [],
+      claims: task.groupConfig.claims ?? [],
+      recentArtifacts: artifacts.slice(-12).map((a) => ({
+        id: a.id,
+        filePath: a.filePath,
+        changeType: a.changeType,
+        summary: a.summary,
+        createdAt: a.createdAt
+      })),
+      workerOutcomes,
+      totalTimelineItems: items.filter(
+        (i) => i.kind !== 'boundary_clear' && i.kind !== 'boundary_compact'
+      ).length
+    };
+  }
+
   private extractGroupTimelineFromNodes(
     allNodes: ReadonlyArray<EventNode>,
     artifacts: ReadonlyArray<Artifact> = []
@@ -9281,6 +9374,17 @@ export class PhasorRuntime {
       enabled: m.enabled
     }));
 
+    const enrichedReplyQuote = resolveEnrichedGroupReplyQuote(
+      timelineItems,
+      opts.replyQuote
+        ? {
+            messageId: opts.replyQuote.messageId,
+            senderName: opts.replyQuote.senderName,
+            excerpt: opts.replyQuote.excerpt
+          }
+        : null
+    );
+
     const roleBlock = buildGroupTurnRoleInstructions({
       self: {
         id: opts.member.id,
@@ -9296,9 +9400,7 @@ export class PhasorRuntime {
       members: participants,
       priorRoundReplies: opts.priorRoundReplies,
       primaryTargetNames: opts.primaryTargetNames,
-      replyQuote: opts.replyQuote
-        ? { senderName: opts.replyQuote.senderName, excerpt: opts.replyQuote.excerpt }
-        : null,
+      replyQuote: enrichedReplyQuote,
       continueDiscussion: opts.continueDiscussion,
       isCrossTalk: opts.isCrossTalk,
       isClaimedTaskOwner: opts.isClaimedTaskOwner,

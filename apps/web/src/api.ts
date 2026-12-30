@@ -38,6 +38,7 @@ import type {
   AdoptArenaWinnerResponse,
   AgentDetection,
   AgentGroupEligibility,
+  AgentGroupPinnedDecision,
   AgentGroupPresence,
   AgentId,
   AgentInstallJob,
@@ -620,6 +621,19 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(prompt ? { prompt } : {})
     }),
+  pinAgentGroupDecision: (
+    taskId: string,
+    input: { content: string; sourceNodeId?: string | null; authorName?: string | null }
+  ) =>
+    request<AgentGroupPinnedDecision>(`/api/tasks/${encodeURIComponent(taskId)}/group/decisions`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  unpinAgentGroupDecision: (taskId: string, decisionId: string) =>
+    request<Task>(
+      `/api/tasks/${encodeURIComponent(taskId)}/group/decisions/${encodeURIComponent(decisionId)}`,
+      { method: 'DELETE' }
+    ),
   spawnAgentGroupWorktree: (taskId: string, input: SpawnAgentGroupWorktreeInput) =>
     request<{ worker: Task; run: Run | null }>(
       `/api/tasks/${encodeURIComponent(taskId)}/group/spawn-worktree`,

@@ -5,17 +5,19 @@ import {
   ArrowRightLeft,
   ArrowUpRight,
   ChevronRight,
+  ClipboardList,
   Columns2,
   CornerDownLeft,
+  FileText,
   GitBranch,
   GitMerge,
   Layers,
   LayoutGrid,
   Loader2,
   Merge,
-  MessageCircle,
   MoreHorizontal,
   Pencil,
+  Pin,
   Play,
   Plus,
   Square,
@@ -48,6 +50,7 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
     selectedTaskId,
     runsByTask,
     diffByTask,
+    artifactsByTask,
     approvals,
     agents,
     selectTask,
@@ -73,6 +76,7 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
       selectedTaskId: s.selectedTaskId,
       runsByTask: s.runsByTask,
       diffByTask: s.diffByTask,
+      artifactsByTask: s.artifactsByTask,
       approvals: s.approvals,
       agents: s.agents,
       selectTask: s.selectTask,
@@ -99,6 +103,9 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
   const [titleDraft, setTitleDraft] = useState('');
   const [mergeWorktreeOpen, setMergeWorktreeOpen] = useState(false);
   const [splitMode, setSplitMode] = useState(false);
+  const [stateBoardOpen, setStateBoardOpen] = useState(false);
+  const [decisionDraft, setDecisionDraft] = useState('');
+  const [pinningDecision, setPinningDecision] = useState(false);
 
   const task = tasks.find((item) => item.id === selectedTaskId);
   const parentTask = task?.parentTaskId
@@ -108,6 +115,11 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
   const childSubTopics = rootTopic
     ? tasks.filter((item) => item.parentTaskId === rootTopic.id && !item.archived)
     : [];
+
+  useEffect(() => {
+    setStateBoardOpen(false);
+    setDecisionDraft('');
+  }, [selectedTaskId]);
 
   useEffect(() => {
     if (childSubTopics.length === 0 && splitMode) {
@@ -1002,8 +1014,224 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
             )}
           </div>
 
-          {/* Quick Rhythm & Banter Toggles */}
+          {/* Quick Rhythm, Shared State Board & Banter Toggles */}
           <div className="flex shrink-0 items-center gap-1.5">
+            {(() => {
+              const pinnedDecisions = task.groupConfig!.pinnedDecisions ?? [];
+              const claims = task.groupConfig!.claims ?? [];
+              const activeClaimsCount = claims.filter(
+                (c) => c.status === 'claimed' || c.status === 'running'
+              ).length;
+              const rawArtifacts = artifactsByTask[task.id] ?? [];
+              const uniqueArtifacts: Array<{ filePath: string; changeType: string }> = [];
+              const seenArtPaths = new Set<string>();
+              for (const art of [...rawArtifacts].reverse()) {
+                if (!art.filePath || seenArtPaths.has(art.filePath)) continue;
+                seenArtPaths.add(art.filePath);
+                uniqueArtifacts.push({ filePath: art.filePath, changeType: art.changeType });
+                if (uniqueArtifacts.length >= 6) break;
+              }
+              const boardBadgeCount =
+                pinnedDecisions.length + activeClaimsCount + uniqueArtifacts.length;
+
+              const handleAddDecision = async () => {
+                const text = decisionDraft.trim();
+                if (text.length < 3 || pinningDecision) return;
+                setPinningDecision(true);
+                try {
+                  await api.pinAgentGroupDecision(task.id, { content: text });
+                  setDecisionDraft('');
+                } finally {
+                  setPinningDecision(false);
+                }
+              };
+
+              return (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setStateBoardOpen((v) => !v)}
+                    title={t.botFleet.group.stateBoardTitle}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-semibold shadow-2xs transition ${
+                      stateBoardOpen || boardBadgeCount > 0
+                        ? 'border-amber-200/90 bg-amber-50/80 text-amber-800 hover:border-amber-300'
+                        : 'border-slate-200/90 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-800'
+                    }`}
+                  >
+                    <ClipboardList className="h-3 w-3 text-amber-600" />
+                    <span>{t.botFleet.group.stateBoardButton}</span>
+                    {boardBadgeCount > 0 && (
+                      <span className="rounded-full bg-amber-200/75 px-1.5 text-[9.5px] font-bold text-amber-900">
+                        {boardBadgeCount}
+                      </span>
+                    )}
+                  </button>
+
+                  {stateBoardOpen && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label="Close shared state board"
+                        onClick={() => setStateBoardOpen(false)}
+                        className="fixed inset-0 z-30 cursor-default"
+                      />
+                      <div className="absolute right-0 top-full z-40 mt-1.5 w-[356px] max-w-[calc(100vw-2rem)] rounded-2xl border border-slate-200/90 bg-white/98 p-3.5 text-left shadow-xl backdrop-blur-md">
+                        <div className="mb-2.5 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-slate-800">
+                            <ClipboardList className="h-3.5 w-3.5 text-amber-600" />
+                            <span>{t.botFleet.group.stateBoardTitle}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setStateBoardOpen(false)}
+                            className="rounded-md p-0.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+
+                        {/* Pinned Decisions */}
+                        <div className="mb-3">
+                          <div className="mb-1.5 flex items-center gap-1 text-[10.5px] font-semibold text-slate-500">
+                            <Pin className="h-3 w-3 text-amber-500" />
+                            <span>{t.botFleet.group.pinnedTitle}</span>
+                          </div>
+                          {pinnedDecisions.length > 0 && (
+                            <div className="mb-2 max-h-32 space-y-1.5 overflow-y-auto pr-0.5">
+                              {pinnedDecisions.map((dec, idx) => (
+                                <div
+                                  key={dec.id}
+                                  className="group flex items-start justify-between gap-2 rounded-xl border border-amber-100/90 bg-amber-50/45 px-2.5 py-1.5 text-[11px] leading-relaxed text-slate-700"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <span className="mr-1 font-semibold text-amber-700">
+                                      {idx + 1}.
+                                    </span>
+                                    <span>{dec.content}</span>
+                                    {dec.authorName && (
+                                      <span className="ml-1.5 text-[10px] text-slate-400">
+                                        · {dec.authorName}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    title={t.botFleet.group.unpinDecision}
+                                    onClick={() => void api.unpinAgentGroupDecision(task.id, dec.id)}
+                                    className="shrink-0 rounded p-0.5 text-slate-400 opacity-0 transition hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={decisionDraft}
+                              onChange={(e) => setDecisionDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void handleAddDecision();
+                                }
+                              }}
+                              placeholder={t.botFleet.group.stateBoardDecisionPlaceholder}
+                              className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1 text-[11px] text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-amber-300 focus:bg-white"
+                            />
+                            <button
+                              type="button"
+                              disabled={decisionDraft.trim().length < 3 || pinningDecision}
+                              onClick={() => void handleAddDecision()}
+                              title={t.botFleet.group.pinDecision}
+                              className="inline-flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white transition hover:bg-slate-800 disabled:opacity-40"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Task Claims */}
+                        {claims.length > 0 && (
+                          <div className="mb-3 border-t border-slate-100 pt-2.5">
+                            <div className="mb-1.5 text-[10.5px] font-semibold text-slate-500">
+                              {t.botFleet.group.stateBoardClaimsTitle}
+                            </div>
+                            <div className="max-h-28 space-y-1 overflow-y-auto pr-0.5">
+                              {claims.slice(-6).map((claim) => {
+                                const statusText =
+                                  claim.status === 'running' || claim.status === 'claimed'
+                                    ? t.botFleet.group.stateBoardClaimRunning
+                                    : claim.status === 'completed'
+                                      ? t.botFleet.group.stateBoardClaimDone
+                                      : claim.status === 'failed'
+                                        ? t.botFleet.group.stateBoardClaimFailed
+                                        : t.botFleet.group.stateBoardClaimReleased;
+                                const statusCls =
+                                  claim.status === 'running' || claim.status === 'claimed'
+                                    ? 'bg-sky-50 text-sky-700 border-sky-200/80'
+                                    : claim.status === 'completed'
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                                      : 'bg-slate-100 text-slate-500 border-slate-200';
+                                return (
+                                  <div
+                                    key={claim.id}
+                                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50/60 px-2 py-1 text-[10.5px]"
+                                  >
+                                    <div className="flex min-w-0 items-center gap-1.5">
+                                      <AgentBrandIcon agentId={claim.claimedByAgentId} size={13} />
+                                      <span className="truncate font-medium text-slate-700">
+                                        {claim.title}
+                                      </span>
+                                    </div>
+                                    <span
+                                      className={`shrink-0 rounded-md border px-1.5 py-0.25 text-[9.5px] font-semibold ${statusCls}`}
+                                    >
+                                      {statusText}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Recent Artifacts */}
+                        {uniqueArtifacts.length > 0 && (
+                          <div className="border-t border-slate-100 pt-2.5">
+                            <div className="mb-1.5 flex items-center gap-1 text-[10.5px] font-semibold text-slate-500">
+                              <FileText className="h-3 w-3 text-slate-400" />
+                              <span>{t.botFleet.group.stateBoardArtifactsTitle}</span>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {uniqueArtifacts.map((art) => (
+                                <span
+                                  key={art.filePath}
+                                  title={art.filePath}
+                                  className="inline-flex max-w-full items-center gap-1 truncate rounded-md border border-slate-200/80 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-600"
+                                >
+                                  <span className="truncate">{art.filePath}</span>
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {pinnedDecisions.length === 0 &&
+                          claims.length === 0 &&
+                          uniqueArtifacts.length === 0 && (
+                            <p className="text-[10.5px] text-slate-400">
+                              {t.botFleet.group.stateBoardEmpty}
+                            </p>
+                          )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
+
             <button
               type="button"
               onClick={() => {

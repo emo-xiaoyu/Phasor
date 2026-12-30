@@ -937,7 +937,13 @@ export function buildGroupTurnRoleInstructions(opts: {
     artifactRefs?: ReadonlyArray<string>;
   }>;
   primaryTargetNames?: ReadonlyArray<string>;
-  replyQuote?: { senderName: string; excerpt: string } | null;
+  replyQuote?: {
+    senderName: string;
+    excerpt: string;
+    fullContent?: string | null;
+    parentContext?: string | null;
+    metaTrail?: string | null;
+  } | null;
   continueDiscussion?: boolean;
   isCrossTalk?: boolean;
   isClaimedTaskOwner?: boolean;
@@ -960,7 +966,7 @@ export function buildGroupTurnRoleInstructions(opts: {
     `[Phasor Group Chat Room: "${opts.roomName}"]`,
     `你的群内昵称：${opts.self.name} (@${opts.self.handle}${opts.self.roleSummary ? `，专长：${opts.self.roleSummary}` : ''})`,
     `[同群成员]\n${roster}`,
-    `[群聊自然对话基本原则]\n- 像微信/Slack 里的聪明老同事一样自然、直接、有主见地聊天。**严禁**复读「大家好我是 xxx，引擎是 xxx，我的强项是…」这类死板自我介绍。\n- **克制使用 @，严禁动不动就带上其他成员**：默认直接面向用户或自然表达自己的观点即可；**只有**当你真的在回应某位队友刚说的某个具体观点、或确实要把具体事项交接给某个人时，才自然带上对方。严禁在打招呼、寒暄或首波回复结尾机械群发 @xxx @yyy 拉人接棒或点名！\n- 如果是日常决策、产品方案、脑暴等非代码话题，**严禁**生硬提及 git 状态、未提交文件、schema 或 worktree。\n- **群聊内严禁套娃委派/建子主题**：当前已是 Agent 群聊房间，严禁调用 \`phasor_delegate_agents\`（内联委派）或 \`phasor_spawn_worker\`（新建子主题），同群协作请直接在当前房间内对话。\n- [智能任务认领与独占执行机制]：\n  1. 遇到需要**单人独占执行**的实际操作（无论用户怎么口语化表述，如打开浏览器、操作电脑、修改文件、执行命令、单张生图等），如果你具备对应工具能力并决定出手，直接调用工具或先调 \`phasor_claim_group_task\`（\`spawnWorktree: false\`）即可——Phasor 运行时会在首个实质动作发起时自动原子锁定认领权，并把未动手的队友平滑切入围观状态。\n  2. 若工具返回已被其他成员认领（\`claimed: false\` 或 \`skipped: true\`），**严禁**重复动手，只需简短回应确认交给对方或用 \`<phasor-react emoji="👍"/> <phasor-silent/>\` 静默即可。\n  3. 若用户只是在闲聊、辩论、PK 或明确要求「各自 / 都生成一份」，正常各自发挥，不要调用 \`phasor_claim_group_task\`。\n- [多轮持续对话与共识隐形标签（用户不可见，放在回复最末尾）]：\n  - 若你刚抛题、反杀、挑刺或想点名某位队友接招，末尾附 \`<phasor-floor action="pass" to="@对方handle"/>\`；\n  - 若话题/PK/方案讨论正热、值得队友继续接力推进，末尾附 \`<phasor-floor action="open"/>\`；\n  - 若已经回答清楚、达成共识或该等用户拍板，末尾附 \`<phasor-floor action="done"/>\`；\n  - 若全群刚明确敲定了关键方案或分工共识，可附 \`<phasor-decision>一句话共识</phasor-decision>\` 写入共享状态板（仅在真正拍板时使用）。`
+    `[群聊自然对话基本原则]\n- 像微信/Slack 里的聪明老同事一样自然、直接、有主见地聊天。**严禁**复读「大家好我是 xxx，引擎是 xxx，我的强项是…」这类死板自我介绍。\n- **克制使用 @，严禁动不动就带上其他成员**：默认直接面向用户或自然表达自己的观点即可；**只有**当你真的在回应某位队友刚说的某个具体观点、或确实要把具体事项交接给某个人时，才自然带上对方。严禁在打招呼、寒暄或首波回复结尾机械群发 @xxx @yyy 拉人接棒或点名！\n- 如果是日常决策、产品方案、脑暴等非代码话题，**严禁**生硬提及 git 状态、未提交文件、schema 或 worktree。\n- **群聊内严禁套娃委派/建子主题**：当前已是 Agent 群聊房间，严禁调用 \`phasor_delegate_agents\`（内联委派）或 \`phasor_spawn_worker\`（新建子主题），同群协作请直接在当前房间内对话。\n- [智能任务认领与独占执行机制]：\n  1. 遇到需要**单人独占执行**的实际操作（无论用户怎么口语化表述，如打开浏览器、操作电脑、修改文件、执行命令、单张生图等），如果你具备对应工具能力并决定出手，直接调用工具或先调 \`phasor_claim_group_task\`（\`spawnWorktree: false\`）即可——Phasor 运行时会在首个实质动作发起时自动原子锁定认领权，并把未动手的队友平滑切入围观状态。\n  2. 若工具返回已被其他成员认领（\`claimed: false\` 或 \`skipped: true\`），**严禁**重复动手，只需简短回应确认交给对方或用 \`<phasor-react emoji="👍"/> <phasor-silent/>\` 静默即可。\n  3. 若用户只是在闲聊、辩论、PK 或明确要求「各自 / 都生成一份」，正常各自发挥，不要调用 \`phasor_claim_group_task\`。\n- [多轮持续对话与共识隐形标签（用户不可见，放在回复最末尾）]：\n  - 若你刚抛题、反杀、挑刺或想点名某位队友接招，末尾附 \`<phasor-floor action="pass" to="@对方handle"/>\`；\n  - 若话题/PK/方案讨论正热、值得队友继续接力推进，末尾附 \`<phasor-floor action="open"/>\`；\n  - 若已经回答清楚、达成共识或该等用户拍板，末尾附 \`<phasor-floor action="done"/>\`；\n  - 若全群刚明确敲定了关键方案或分工共识，可附 \`<phasor-decision>一句话共识</phasor-decision>\` 写入共享状态板（仅在真正拍板时使用）。\n- [历史按需主动回查]：如需核对更早轮次的具体发言、决策、报错或文件产物，可直接调用 \`phasor_group_search_history\` / \`phasor_get_group_state\` 按关键词回查，无需臆测。`
   ];
 
   if (opts.sharedMemory?.trim()) {
@@ -987,9 +993,18 @@ export function buildGroupTurnRoleInstructions(opts: {
     );
   }
   if (opts.replyQuote) {
-    lines.push(
-      `[用户引用的历史消息 (来自 ${opts.replyQuote.senderName})]\n> ${opts.replyQuote.excerpt.replace(/\n/g, '\n> ')}`
-    );
+    const quoteBody = (opts.replyQuote.fullContent?.trim() || opts.replyQuote.excerpt).trim();
+    const quoteLines = [
+      `[用户引用的历史消息 (来自 ${opts.replyQuote.senderName})]`
+    ];
+    if (opts.replyQuote.parentContext?.trim()) {
+      quoteLines.push(`(对应当时的问题：${opts.replyQuote.parentContext.trim()})`);
+    }
+    quoteLines.push(`> ${quoteBody.replace(/\n/g, '\n> ')}`);
+    if (opts.replyQuote.metaTrail?.trim()) {
+      quoteLines.push(opts.replyQuote.metaTrail.trim());
+    }
+    lines.push(quoteLines.join('\n'));
   }
 
   const prior = (opts.priorRoundReplies ?? []).filter(
@@ -1535,6 +1550,34 @@ function buildDeterministicEarlierRecap(
     );
   }
 
+  // 3b. For long rooms (14+ earlier items spanning multiple user rounds), capture up to 3 intermediate
+  // topic-shift milestones so cold-starting members see the room's chronological progression.
+  if (earlierItems.length >= 14) {
+    const intermediateUsers = earlierItems.filter(
+      (item) => item.kind === 'user' && !usedIds.has(item.id)
+    );
+    if (intermediateUsers.length > 0) {
+      const picked: GroupContextTimelineItem[] = [];
+      if (intermediateUsers.length <= 3) {
+        picked.push(...intermediateUsers);
+      } else {
+        // Pick evenly distributed epoch anchors across intermediate rounds
+        const step = (intermediateUsers.length - 1) / 2;
+        for (let k = 0; k < 3; k += 1) {
+          const candidate = intermediateUsers[Math.round(k * step)];
+          if (candidate && !picked.some((p) => p.id === candidate.id)) {
+            picked.push(candidate);
+          }
+        }
+      }
+      for (const topic of picked) {
+        const cleanShift = summarizeGroupMessageForContext(topic.content, 120);
+        if (!cleanShift || cleanShift.length < 4) continue;
+        tryPushHeader(`- [阶段议题]: ${collapseToSingleLine(cleanShift, 100)}`, topic.id);
+      }
+    }
+  }
+
   // 4. Fill remaining budget with recency-biased 1-line turn digests right before the verbatim window
   const remainingPool = earlierItems.filter((item) => !usedIds.has(item.id));
   const tailDigests: string[] = [];
@@ -1865,4 +1908,278 @@ export function resolveNextGroupReadCursor(
     return opts.orderedItemIds[finalIdx];
   }
   return prev;
+}
+
+// ---------------------------------------------------------------------------
+// Group Chat Reply-Quote Context Resolution & Active History Search (P2)
+// ---------------------------------------------------------------------------
+
+export interface ResolvedGroupReplyQuote {
+  senderName: string;
+  excerpt: string;
+  fullContent: string | null;
+  parentContext: string | null;
+  metaTrail: string | null;
+  resolved: boolean;
+}
+
+/**
+ * Resolves a user's `replyQuote` against the full canonical room timeline so quoting an old
+ * message from 20+ turns ago delivers its full smart-compressed content, tool/artifact trail,
+ * and the immediately preceding user question instead of only a truncated UI snippet.
+ */
+export function resolveEnrichedGroupReplyQuote(
+  items: ReadonlyArray<GroupContextTimelineItem>,
+  replyQuote?: {
+    messageId?: string | null;
+    senderName: string;
+    excerpt: string;
+  } | null
+): ResolvedGroupReplyQuote | null {
+  if (!replyQuote) return null;
+  const fallback: ResolvedGroupReplyQuote = {
+    senderName: replyQuote.senderName,
+    excerpt: replyQuote.excerpt,
+    fullContent: null,
+    parentContext: null,
+    metaTrail: null,
+    resolved: false
+  };
+  if (!replyQuote.messageId) return fallback;
+
+  const targetIdx = items.findIndex((item) => item.id === replyQuote.messageId);
+  if (targetIdx < 0) return fallback;
+
+  const target = items[targetIdx];
+  const fullContent = summarizeGroupMessageForContext(target.content, 1100);
+  const extracted = extractAttachmentRefsFromText(target.content);
+  const mergedAttachments =
+    extracted.attachments.length > 0 || (target.attachmentRefs && target.attachmentRefs.length > 0)
+      ? Array.from(new Set([...(target.attachmentRefs ?? []), ...extracted.attachments]))
+      : undefined;
+  const metaTrail =
+    formatTimelineMetaTrail({
+      attachmentRefs: mergedAttachments,
+      toolDigest: target.toolDigest,
+      artifactRefs: target.artifactRefs
+    }) || null;
+
+  let parentContext: string | null = null;
+  if (target.kind !== 'user') {
+    for (let i = targetIdx - 1; i >= Math.max(0, targetIdx - 8); i -= 1) {
+      const candidate = items[i];
+      if (candidate.kind === 'boundary_clear' || candidate.kind === 'boundary_compact') break;
+      if (candidate.kind === 'user' && candidate.content.trim()) {
+        parentContext = collapseToSingleLine(
+          summarizeGroupMessageForContext(candidate.content, 220),
+          180
+        );
+        break;
+      }
+    }
+  }
+
+  return {
+    senderName: replyQuote.senderName || target.senderName,
+    excerpt: replyQuote.excerpt,
+    fullContent: fullContent || replyQuote.excerpt,
+    parentContext,
+    metaTrail,
+    resolved: true
+  };
+}
+
+export interface SearchGroupTimelineHistoryOptions {
+  /** Optional keyword / phrase query (supports CJK substrings and multi-token English/Chinese) */
+  query?: string | null;
+  /** Optional sender filter (matches senderId, senderName, or 'user'/'用户') */
+  sender?: string | null;
+  /** Optional item kind whitelist */
+  kinds?: ReadonlyArray<'user' | 'member' | 'claim' | 'worker_report'>;
+  /** Max results to return (default 10, max 25) */
+  limit?: number;
+  /** Pagination offset (default 0) */
+  offset?: number;
+  /** Number of surrounding timeline messages to attach as context per hit (0..2, default 0) */
+  contextNeighbors?: number;
+  /** Max character length per returned content body (default 900) */
+  maxContentChars?: number;
+}
+
+export interface GroupHistorySearchHit {
+  id: string;
+  index: number;
+  kind: 'user' | 'member' | 'claim' | 'worker_report';
+  senderId: string | null;
+  senderName: string;
+  content: string;
+  toolDigest?: string[];
+  artifactRefs?: string[];
+  attachmentRefs?: string[];
+  score: number;
+  neighbors?: Array<{
+    relation: 'before' | 'after';
+    senderName: string;
+    content: string;
+  }>;
+}
+
+export interface GroupHistorySearchResult {
+  totalTimelineItems: number;
+  totalMatches: number;
+  offset: number;
+  limit: number;
+  hits: GroupHistorySearchHit[];
+}
+
+/**
+ * Deterministic on-demand active recall search over a group chat's full timeline.
+ * Supports relevance-scored keyword search (CJK + multi-token), sender/kind filtering,
+ * artifact/tool matching, pagination, and optional surrounding-turn context neighbors.
+ */
+export function searchGroupTimelineHistory(
+  items: ReadonlyArray<GroupContextTimelineItem>,
+  opts: SearchGroupTimelineHistoryOptions = {}
+): GroupHistorySearchResult {
+  const limit = Math.max(1, Math.min(25, Math.floor(opts.limit ?? 10)));
+  const offset = Math.max(0, Math.floor(opts.offset ?? 0));
+  const neighborRadius = Math.max(0, Math.min(2, Math.floor(opts.contextNeighbors ?? 0)));
+  const maxContentChars = Math.max(120, Math.min(2000, Math.floor(opts.maxContentChars ?? 900)));
+
+  const searchable: Array<{
+    item: GroupContextTimelineItem;
+    kind: 'user' | 'member' | 'claim' | 'worker_report';
+    index: number;
+  }> = [];
+
+  for (const item of items) {
+    if (item.kind === 'boundary_clear' || item.kind === 'boundary_compact') continue;
+    const hasContent =
+      item.content.trim().length > 0 ||
+      Boolean(item.toolDigest?.length) ||
+      Boolean(item.artifactRefs?.length) ||
+      Boolean(item.attachmentRefs?.length);
+    if (!hasContent) continue;
+    searchable.push({ item, kind: item.kind, index: searchable.length });
+  }
+
+  const kindSet = opts.kinds && opts.kinds.length > 0 ? new Set(opts.kinds) : null;
+  const senderFilter = opts.sender?.trim().toLowerCase() || '';
+  const rawQuery = opts.query?.trim() || '';
+  const normQuery = rawQuery.toLowerCase();
+  const queryTerms = Array.from(
+    new Set(
+      normQuery
+        .split(/[\s,，。、;；:：/\\|()（）[\]【】]+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 1)
+    )
+  );
+
+  const scored: Array<{
+    entry: (typeof searchable)[number];
+    score: number;
+  }> = [];
+
+  for (const entry of searchable) {
+    const { item, kind } = entry;
+    if (kindSet && !kindSet.has(kind)) continue;
+
+    if (senderFilter) {
+      const isUserMatch =
+        kind === 'user' &&
+        (senderFilter === 'user' || senderFilter === '用户' || senderFilter === 'me');
+      const senderIdMatch = (item.senderId ?? '').toLowerCase() === senderFilter;
+      const senderNameMatch = item.senderName.toLowerCase().includes(senderFilter);
+      if (!isUserMatch && !senderIdMatch && !senderNameMatch) continue;
+    }
+
+    if (!normQuery) {
+      // Browse mode: newest first
+      scored.push({ entry, score: entry.index + 1 });
+      continue;
+    }
+
+    const contentLower = item.content.toLowerCase();
+    const senderLower = item.senderName.toLowerCase();
+    const metaLower = [
+      ...(item.toolDigest ?? []),
+      ...(item.artifactRefs ?? []),
+      ...(item.attachmentRefs ?? [])
+    ]
+      .join(' ')
+      .toLowerCase();
+
+    let score = 0;
+    if (contentLower.includes(normQuery)) {
+      score += 12;
+    }
+    if (metaLower.includes(normQuery)) {
+      score += 10;
+    }
+    for (const term of queryTerms) {
+      if (contentLower.includes(term)) score += 4;
+      if (metaLower.includes(term)) score += 5;
+      if (senderLower.includes(term)) score += 2;
+    }
+
+    if (score > 0) {
+      scored.push({ entry, score });
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return b.entry.index - a.entry.index;
+  });
+
+  const paged = scored.slice(offset, offset + limit);
+  const hits: GroupHistorySearchHit[] = paged.map(({ entry, score }) => {
+    const { item, kind, index } = entry;
+    const extracted = extractAttachmentRefsFromText(item.content);
+    const mergedAttachments =
+      extracted.attachments.length > 0 || (item.attachmentRefs && item.attachmentRefs.length > 0)
+        ? Array.from(new Set([...(item.attachmentRefs ?? []), ...extracted.attachments]))
+        : undefined;
+
+    let neighbors: GroupHistorySearchHit['neighbors'];
+    if (neighborRadius > 0) {
+      neighbors = [];
+      for (let offsetIdx = -neighborRadius; offsetIdx <= neighborRadius; offsetIdx += 1) {
+        if (offsetIdx === 0) continue;
+        const nEntry = searchable[index + offsetIdx];
+        if (!nEntry) continue;
+        neighbors.push({
+          relation: offsetIdx < 0 ? 'before' : 'after',
+          senderName: nEntry.item.senderName,
+          content: collapseToSingleLine(
+            summarizeGroupMessageForContext(nEntry.item.content, 200),
+            160
+          )
+        });
+      }
+    }
+
+    return {
+      id: item.id,
+      index,
+      kind,
+      senderId: item.senderId ?? null,
+      senderName: item.senderName,
+      content: summarizeGroupMessageForContext(extracted.cleanText || item.content, maxContentChars),
+      ...(item.toolDigest?.length ? { toolDigest: [...item.toolDigest] } : {}),
+      ...(item.artifactRefs?.length ? { artifactRefs: [...item.artifactRefs] } : {}),
+      ...(mergedAttachments?.length ? { attachmentRefs: mergedAttachments } : {}),
+      score,
+      ...(neighbors && neighbors.length > 0 ? { neighbors } : {})
+    };
+  });
+
+  return {
+    totalTimelineItems: searchable.length,
+    totalMatches: scored.length,
+    offset,
+    limit,
+    hits
+  };
 }
