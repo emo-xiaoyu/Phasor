@@ -8367,7 +8367,10 @@ export class PhasorRuntime {
     });
   }
 
-  stopAgentGroupRound(taskId: string, opts?: { silent?: boolean }): { ok: boolean } {
+  stopAgentGroupRound(
+    taskId: string,
+    opts?: { silent?: boolean; reason?: string; preservePartialText?: boolean }
+  ): { ok: boolean } {
     const state = this.activeAgentGroupRounds.get(taskId);
     let stoppedAny = false;
     if (state && !state.cancelled) {
@@ -8380,9 +8383,55 @@ export class PhasorRuntime {
     if (!opts?.silent) {
       this.queuedAgentGroupInputs.delete(taskId);
     }
+    const cancelReason =
+      opts?.reason ??
+      (opts?.silent ? 'Superseded by user interjection.' : 'Group round stopped by user.');
     for (const r of this.store.listRuns(taskId)) {
       if (r.status === 'running' || r.status === 'queued') {
-        this.cancelRun(r.id);
+        const msgKey = `${r.id}:message`;
+        const thoughtKey = `${r.id}:thought`;
+        const inFlightMsg = this.inFlightNodes.get(msgKey);
+        if (inFlightMsg) {
+          this.flushPendingDelta(inFlightMsg.id);
+          this.inFlightNodes.delete(msgKey);
+          const { cleanText } = extractReactionDirectives(inFlightMsg.content);
+          if (opts?.preservePartialText !== false && cleanText.length >= 24) {
+            inFlightMsg.content = cleanText;
+            inFlightMsg.meta = {
+              ...(inFlightMsg.meta ?? {}),
+              streaming: false,
+              interruptedGracefully: true
+            };
+            this.trees.append(inFlightMsg);
+          }
+          this.broadcast({
+            event: 'node.delta',
+            payload: {
+              taskId,
+              runId: r.id,
+              nodeId: inFlightMsg.id,
+              delta: '',
+              done: true
+            }
+          });
+        }
+        const inFlightThought = this.inFlightNodes.get(thoughtKey);
+        if (inFlightThought) {
+          this.inFlightNodes.delete(thoughtKey);
+          this.broadcast({
+            event: 'node.delta',
+            payload: {
+              taskId,
+              runId: r.id,
+              nodeId: inFlightThought.id,
+              delta: '',
+              done: true
+            }
+          });
+        }
+        // Always cancel group runs silently so soft interjections and "Stop All"
+        // never clutter the group conversation with red "Run Cancelled" error boxes.
+        this.cancelRun(r.id, { silent: true, reason: cancelReason });
         stoppedAny = true;
       }
     }
@@ -8398,8 +8447,9 @@ export class PhasorRuntime {
     if (!task.groupConfig?.enabled || task.groupConfig.members.length === 0) {
       throw new Error('This session is not an Agent Group Chat');
     }
+    const customPrompt = prompt?.trim();
     return this.startRun(taskId, {
-      prompt: prompt?.trim() || '请各位继续深入讨论一轮，碰撞观点并收敛下一步行动建议。',
+      prompt: customPrompt || '继续聊一轮',
       continueGroupDiscussion: true,
       activeTurnBehavior: 'steer'
     });
@@ -9167,6 +9217,9 @@ export class PhasorRuntime {
       }
 
       if (node.type === 'prompt' && meta?.isGroupUserPrompt) {
+        if (meta?.isGroupContinueMarker) {
+          continue;
+        }
         const { attachments } = extractAttachmentRefsFromText(node.content);
         items.push({
           id: node.id,
@@ -9415,7 +9468,11 @@ export class PhasorRuntime {
     });
 
     const sections: string[] = [roleBlock, ...formatGroupContextWindowSections(contextWindow)];
-    if (opts.turnRole === 'banter' && !opts.isCrossTalk && opts.primaryTargetNames.length > 0) {
+    if (opts.continueDiscussion && opts.userPromptText.trim() === '继续聊一轮') {
+      sections.push(
+        `[触发指令]\n用户点击了「继续聊一轮」，请顺着群里刚刚停下的最新内容自然往下接茬（严禁重头复读或突然切换话题）。`
+      );
+    } else if (opts.turnRole === 'banter' && !opts.isCrossTalk && opts.primaryTargetNames.length > 0) {
       sections.push(
         `[用户发给 ${opts.primaryTargetNames.join('、')} 的消息（注意：不是发给你 ${opts.member.name} 的，请仅以第三方队友视角决定是否自然插话，严禁以被问者自居）]\n${opts.userPromptText.trim()}`
       );
@@ -9427,10 +9484,12 @@ export class PhasorRuntime {
 
   private startAgentGroupRound(task: Task, input: StartRunInput): Run {
     const groupCfg = task.groupConfig!;
-    const activeMembers = groupCfg.members.filter((m) => m.enabled !== false);
-    const members = activeMembers.length > 0 ? activeMembers : groupCfg.members;
+    const allMembers = groupCfg.members;
+    const activeMembers = allMembers.filter((m) => m.enabled !== false);
+    const members = activeMembers.length > 0 ? activeMembers : allMembers;
 
-    // Handle active round concurrency: 'queue' queues follow-up; 'steer'/'replace' stops current round immediately
+    // Handle active round concurrency: 'queue' queues follow-up; 'steer'/'replace' softly interjects
+    // (preserving any already-streamed partial message >= 24 chars and cancelling silently with zero error cards).
     if (this.hasActiveAgentGroupRound(task.id)) {
       const behavior = input.activeTurnBehavior ?? 'steer';
       if (behavior === 'queue') {
@@ -9443,11 +9502,24 @@ export class PhasorRuntime {
           this.store.listRuns(task.id).slice(-1)[0];
         if (curRun) return curRun;
       } else {
-        this.stopAgentGroupRound(task.id, { silent: true });
+        this.stopAgentGroupRound(task.id, {
+          silent: true,
+          reason: 'Superseded by user interjection.',
+          preservePartialText: true
+        });
       }
     }
 
     const rawText = input.prompt.trim();
+    const allParticipants: GroupParticipantSpec[] = allMembers.map((m) => ({
+      id: m.id,
+      name: m.name,
+      handle: m.handle,
+      agentId: m.agentId,
+      model: m.model,
+      roleSummary: m.roleSummary,
+      enabled: m.enabled
+    }));
     const participants: GroupParticipantSpec[] = members.map((m) => ({
       id: m.id,
       name: m.name,
@@ -9458,10 +9530,12 @@ export class PhasorRuntime {
       enabled: m.enabled
     }));
 
-    const { mentionedIds, everyone } = parseGroupMentions(rawText, participants);
+    // Parse @mentions and replyQuote against ALL members so explicitly @mentioning or quoting
+    // a muted/listening member cleanly wakes them for this turn.
+    const { mentionedIds, everyone } = parseGroupMentions(rawText, allParticipants);
     let quotedMemberId: string | null = null;
     if (input.replyQuote) {
-      const matched = members.find(
+      const matched = allMembers.find(
         (m) =>
           (input.replyQuote?.senderId && m.id === input.replyQuote.senderId) ||
           (input.replyQuote?.senderHandle &&
@@ -9471,8 +9545,13 @@ export class PhasorRuntime {
       quotedMemberId = matched?.id ?? null;
     }
 
+    const existingTimeline = this.extractGroupTimelineFromNodes(this.trees.list(task.id)).items;
+    const lastMemberItem = [...existingTimeline]
+      .reverse()
+      .find((item) => item.kind === 'member' && Boolean(item.senderId));
+
     const planned = planGroupTurnWaves({
-      members: participants,
+      members: allParticipants,
       userText: rawText,
       mentionedIds,
       everyone,
@@ -9481,7 +9560,8 @@ export class PhasorRuntime {
       roundMode: groupCfg.roundMode ?? 'parallel_burst',
       banterMode: groupCfg.banterMode ?? 'smart_pick',
       rotationCursor: groupCfg.rotationCursor ?? 0,
-      continueDiscussion: Boolean(input.continueGroupDiscussion)
+      continueDiscussion: Boolean(input.continueGroupDiscussion),
+      lastSpeakerId: lastMemberItem?.senderId ?? null
     });
 
     const roundId = `grp-round-${crypto.randomUUID().slice(0, 8)}`;
@@ -9489,12 +9569,12 @@ export class PhasorRuntime {
       if (input.continueGroupDiscussion) return null;
       const curTitle = task.title.trim();
       const autoMemberTitle =
-        members.length <= 3
-          ? members.map((m) => m.name).join(' · ')
-          : `${members
+        allMembers.length <= 3
+          ? allMembers.map((m) => m.name).join(' · ')
+          : `${allMembers
               .slice(0, 2)
               .map((m) => m.name)
-              .join(' · ')} +${members.length - 2}`;
+              .join(' · ')} +${allMembers.length - 2}`;
       const needsAutoTitle =
         groupCfg.autoTitlePending === true ||
         (groupCfg.autoTitlePending !== false &&
@@ -9519,6 +9599,7 @@ export class PhasorRuntime {
         ? input.parentNodeId
         : (this.trees.getLatestNode(task.id)?.id ?? null);
 
+    const isAutoContinueMarker = Boolean(input.continueGroupDiscussion) && rawText === '继续聊一轮';
     const userPromptNode = this.appendNode({
       taskId: task.id,
       runId: roundId,
@@ -9529,6 +9610,7 @@ export class PhasorRuntime {
       content: rawText,
       meta: {
         isGroupUserPrompt: true,
+        ...(isAutoContinueMarker ? { isGroupContinueMarker: true } : {}),
         groupRoundId: roundId,
         mentionedMemberIds: mentionedIds,
         everyone,
@@ -9538,7 +9620,7 @@ export class PhasorRuntime {
     });
 
     const primaryTargetNames = planned.primaryMemberIds
-      .map((id) => members.find((m) => m.id === id)?.name)
+      .map((id) => allMembers.find((m) => m.id === id)?.name)
       .filter((n): n is string => Boolean(n));
 
     if (planned.waves.length === 0) {
@@ -9795,7 +9877,7 @@ export class PhasorRuntime {
         }
         const freshRun = this.store.getRun(run.id) ?? run;
         const runCompleted = freshRun.status === 'completed';
-        const member = members.find((m) => m.id === slot.memberId);
+        const member = allMembers.find((m) => m.id === slot.memberId);
         const runNodes = allNodesAfter.filter((n) => n.runId === run.id);
         const report = collectDelegationRunReport(runNodes, 4000);
         const {

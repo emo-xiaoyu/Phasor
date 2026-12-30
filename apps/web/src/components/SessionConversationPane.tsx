@@ -38,7 +38,6 @@ import {
   StickyNote,
   Terminal,
   Undo2,
-  Users,
   Volume2,
   VolumeX,
   X
@@ -609,6 +608,7 @@ function AssistantTurnCard({
   onForkToSubTopic,
   onQuoteReply,
   onToggleReaction,
+  onTogglePinDecision,
   onSpawnGroupWorktree
 }: {
   turn: Extract<ChatDisplayItem, { kind: 'assistant_turn' }>;
@@ -621,6 +621,12 @@ function AssistantTurnCard({
   onForkToSubTopic?: (nodeId: string) => void;
   onQuoteReply?: (quote: GroupReplyQuote) => void;
   onToggleReaction?: (nodeId: string, emoji: string) => void;
+  onTogglePinDecision?: (payload: {
+    nodeId: string;
+    content: string;
+    authorName: string;
+    existingDecisionId?: string | null;
+  }) => void;
   onSpawnGroupWorktree?: (payload: {
     memberId?: string;
     agentId: AgentId;
@@ -1664,6 +1670,49 @@ function AssistantTurnCard({
                 <span>{t.botFleet.group.quoteReply}</span>
               </button>
             )}
+            {isAgentGroupTurn &&
+              primaryMsgNodeId &&
+              combinedCopyText &&
+              onTogglePinDecision &&
+              (() => {
+                const matchedPin = (task?.groupConfig?.pinnedDecisions ?? []).find(
+                  (d) => d.sourceNodeId === primaryMsgNodeId
+                );
+                const concisePinText = combinedCopyText
+                  .replace(/```[\s\S]*?```/g, ' ')
+                  .replace(/[#>*_`~]/g, ' ')
+                  .replace(/\s+/g, ' ')
+                  .trim()
+                  .slice(0, 180);
+                return (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onTogglePinDecision({
+                        nodeId: primaryMsgNodeId,
+                        content: concisePinText || combinedCopyText.slice(0, 180),
+                        authorName: agentDisplayName,
+                        existingDecisionId: matchedPin?.id ?? null
+                      })
+                    }
+                    title={
+                      matchedPin
+                        ? t.botFleet.group.unpinDecision
+                        : t.botFleet.group.pinDecision
+                    }
+                    className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-sans text-[10px] font-medium transition ${
+                      matchedPin
+                        ? 'bg-amber-50 text-amber-700 hover:bg-amber-100/80'
+                        : 'text-slate-600 hover:bg-amber-50 hover:text-amber-700'
+                    }`}
+                  >
+                    <Pin className="h-3 w-3" />
+                    <span>
+                      {matchedPin ? t.botFleet.group.pinnedDone : t.botFleet.group.pinDecision}
+                    </span>
+                  </button>
+                );
+              })()}
             {isAgentGroupTurn && combinedCopyText && onSpawnGroupWorktree && !isBanterTurn && (
               <button
                 type="button"
@@ -2649,6 +2698,24 @@ function EventCard({
       </div>
     );
 
+    const isContinueMarker =
+      Boolean(node.meta?.isGroupContinueMarker) ||
+      (Boolean(node.meta?.continueGroupDiscussion) &&
+        (node.content.trim() === '继续聊一轮' ||
+          node.content.trim() === '请各位继续深入讨论一轮，碰撞观点并收敛下一步行动建议。'));
+    if (isContinueMarker) {
+      return (
+        <div className="phasor-animate-in flex items-center justify-center gap-2.5 py-1.5 text-[10.5px] text-slate-400">
+          <span className="h-px flex-1 max-w-[96px] bg-slate-200/80" />
+          <span className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 bg-slate-50/90 px-2.5 py-0.5 font-medium text-slate-500">
+            <MessageCircle className="h-3 w-3 text-sky-500" />
+            <span>{t.botFleet.group.continueDivider}</span>
+          </span>
+          <span className="h-px flex-1 max-w-[96px] bg-slate-200/80" />
+        </div>
+      );
+    }
+
     if (chatBubbleStyle === 'editorial-strip') {
       return (
         <div className="phasor-animate-in group py-0.5">
@@ -2689,7 +2756,7 @@ function EventCard({
 
     return (
       <div className="phasor-animate-in group flex flex-col items-end gap-1 py-0.5">
-        {rawQuote && rawQuote.excerpt && (
+        {rawQuote?.excerpt && (
           <div className="max-w-[78%] rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-1.5 text-[11px] text-slate-600">
             <span className="font-semibold text-sky-700">
               {isZh ? '回复' : 'Reply'} {rawQuote.senderName}
@@ -4259,6 +4326,22 @@ export function SessionConversationPane({
                             }}
                             onToggleReaction={(nodeId, emoji) => {
                               void toggleTaskNodeReaction(task.id, nodeId, emoji);
+                            }}
+                            onTogglePinDecision={({
+                              nodeId,
+                              content,
+                              authorName,
+                              existingDecisionId
+                            }) => {
+                              if (existingDecisionId) {
+                                void api.unpinAgentGroupDecision(task.id, existingDecisionId);
+                              } else {
+                                void api.pinAgentGroupDecision(task.id, {
+                                  content,
+                                  sourceNodeId: nodeId,
+                                  authorName
+                                });
+                              }
                             }}
                             onSpawnGroupWorktree={(payload) => {
                               setGroupWorktreeDraft(payload);

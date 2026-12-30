@@ -200,10 +200,13 @@ export function planGroupTurnWaves(opts: {
   leadMemberId?: string | null;
   autoSynthesize?: boolean;
   continueDiscussion?: boolean;
+  /** ID of the member who spoke most recently, so +1 continuation starts with a fresh teammate */
+  lastSpeakerId?: string | null;
 }): PlannedGroupRound {
-  const activeMembers = opts.members.filter((m) => m.enabled !== false);
-  const members = activeMembers.length > 0 ? activeMembers : [...opts.members];
-  if (members.length === 0) {
+  const allMembers = [...opts.members];
+  const activeMembers = allMembers.filter((m) => m.enabled !== false);
+  const members = activeMembers.length > 0 ? activeMembers : allMembers;
+  if (allMembers.length === 0) {
     return {
       waves: [],
       primaryMemberIds: [],
@@ -220,13 +223,14 @@ export function planGroupTurnWaves(opts: {
   const lead =
     (opts.leadMemberId && members.find((m) => m.id === opts.leadMemberId)) || members[0];
 
-  // Resolve effective targeted members: explicit @mentions win; otherwise quote-reply targets quoted author
-  const validMentioned = opts.mentionedIds.filter((id) => members.some((m) => m.id === id));
+  // Resolve effective targeted members against ALL members (including muted/listening members,
+  // so explicitly @mentioning or quoting a listening member wakes them for that turn!).
+  const validMentioned = opts.mentionedIds.filter((id) => allMembers.some((m) => m.id === id));
   const quotedTarget =
     !opts.everyone &&
     validMentioned.length === 0 &&
     opts.quotedMemberId &&
-    members.some((m) => m.id === opts.quotedMemberId)
+    allMembers.some((m) => m.id === opts.quotedMemberId)
       ? [opts.quotedMemberId]
       : [];
   const targetIds = validMentioned.length > 0 ? validMentioned : quotedTarget;
@@ -330,7 +334,29 @@ export function planGroupTurnWaves(opts: {
     }
   }
 
-  // 3. Default Roundtable (unmentioned message, @everyone, or +1 continueDiscussion): EVERY member replies!
+  // 2b. Natural "+1 Continue" continuation: pick up seamlessly from where the room paused
+  // with 1~2 staggered teammates (preferring speakers other than the very last speaker)
+  // rather than blasting all members simultaneously from scratch.
+  if (opts.continueDiscussion) {
+    const rotated = rotateArray(members, cursor);
+    const prioritized = opts.lastSpeakerId
+      ? [
+          ...rotated.filter((m) => m.id !== opts.lastSpeakerId),
+          ...rotated.filter((m) => m.id === opts.lastSpeakerId)
+        ]
+      : rotated;
+    const starterCount = prioritized.length >= 3 ? 2 : 1;
+    const starters = prioritized.slice(0, starterCount);
+    return {
+      waves: starters.map((m) => [{ memberId: m.id, turnRole: 'roundtable' as const }]),
+      primaryMemberIds: starters.map((m) => m.id),
+      banterMemberIds: [],
+      nextRotationCursor: (cursor + starterCount) % members.length,
+      shouldSynthesizeWithLeadId: null
+    };
+  }
+
+  // 3. Default Roundtable (unmentioned message or @everyone): EVERY active member replies!
   const ordered = rotateArray(members, cursor);
   const effectiveRoundMode: GroupRoundMode =
     policy === 'parallel_broadcast' ? 'parallel_burst' : roundMode;
@@ -1112,7 +1138,7 @@ export function buildGroupTurnRoleInstructions(opts: {
   const roster = opts.members
     .map(
       (m) =>
-        `- @${m.handle} (${m.name}${m.roleSummary ? `，专长：${m.roleSummary}` : ''})`
+        `- @${m.handle} (${m.name}${m.roleSummary ? `，专长：${m.roleSummary}` : ''}${m.enabled === false ? '，当前旁听静音中' : ''})`
     )
     .join('\n');
 
@@ -1256,9 +1282,9 @@ export function buildGroupTurnRoleInstructions(opts: {
   } else if (opts.turnRole === 'roundtable') {
     if (opts.continueDiscussion) {
       lines.push(
-        `[本轮你的发言模式：自由圆桌推进 (+1 深入讨论)]`,
-        `- 用户点击了「继续聊一轮」，希望你们基于上一轮的发言真正互相碰撞、推进结论。`,
-        `- 请直接回应前面值得推进的具体观点（支持、质疑或提出折中落地方案），控制在精炼的 2~5 句话内，严禁复读，也不要机械把全群人都 @ 一遍。`
+        `[本轮你的发言模式：顺着继续聊 (+1 自然延续)]`,
+        `- 用户点击了「继续聊一轮」，希望你们顺着刚才停下的地方自然往下接——如果是解密/PK/游戏就继续交锋或开下一回合；如果是方案/讨论就进一步拆解、挑刺或收敛。`,
+        `- 直接紧接最新发言，控制在精炼的 **2~4 句自然短话** 内，严禁复读，也不要机械把全群人都 @ 一遍。`
       );
     } else if (prior.length > 0) {
       lines.push(

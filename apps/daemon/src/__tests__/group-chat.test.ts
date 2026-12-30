@@ -1420,4 +1420,133 @@ describe('Agent Group Chat & Refactored Bot Group Chat', () => {
       runtime.dispose();
     }
   }, 30_000);
+
+  it('Tier 1 Group Chat Polish: mute/listening wake on @mention, clean continue marker divider, and silent stop/interjection without red Run Cancelled errors', async () => {
+    const dataDir = createTempDir();
+    const repoDir = createTempDir();
+    const runtime = new PhasorRuntime(dataDir);
+
+    try {
+      const groupTask = runtime.createTask({
+        title: '第一梯队体验精修群',
+        description: '',
+        repoPath: repoDir,
+        useWorktree: false,
+        kind: 'session',
+        activeAgentId: 'simulator',
+        activeProfileId: null,
+        activeModel: 'sim-standard',
+        executionMode: 'full-auto',
+        reasoningEffort: 'medium',
+        previewUrl: null,
+        groupConfig: {
+          enabled: true,
+          roundMode: 'parallel_burst',
+          banterMode: 'off',
+          depthMode: 'concise',
+          systemPrompt: '',
+          rotationCursor: 0,
+          readCursors: {},
+          members: [
+            {
+              id: 'm-a',
+              agentId: 'simulator',
+              profileId: null,
+              model: 'sim-standard',
+              reasoningEffort: 'medium',
+              name: 'Alpha',
+              handle: 'alpha',
+              roleSummary: '主发言',
+              enabled: true
+            },
+            {
+              id: 'm-b',
+              agentId: 'simulator',
+              profileId: null,
+              model: 'sim-standard',
+              reasoningEffort: 'medium',
+              name: 'Beta',
+              handle: 'beta',
+              roleSummary: '旁听顾问',
+              enabled: false
+            },
+            {
+              id: 'm-c',
+              agentId: 'simulator',
+              profileId: null,
+              model: 'sim-standard',
+              reasoningEffort: 'medium',
+              name: 'Gamma',
+              handle: 'gamma',
+              roleSummary: '副发言',
+              enabled: true
+            }
+          ]
+        }
+      });
+
+      // 1. Unmentioned Round 1: muted Beta stays silent, only Alpha & Gamma speak
+      runtime.startRun(groupTask.id, { prompt: '先聊一下部署回滚方案' });
+      await waitForCondition(() => {
+        const runs = runtime.listRuns(groupTask.id);
+        return (
+          runs.length === 2 &&
+          runs.every((r) => r.status === 'completed') &&
+          runtime.getAgentGroupPresence(groupTask.id).phase === 'idle'
+        );
+      });
+      expect(
+        runtime
+          .listRuns(groupTask.id)
+          .map((r) => r.groupMemberId)
+          .sort()
+      ).toEqual(['m-a', 'm-c']);
+
+      // 2. Explicit @beta wakes muted Beta and delivers unread Round 1 context from Alpha & Gamma!
+      runtime.startRun(groupTask.id, { prompt: '@beta 旁听完了你怎么看？' });
+      await waitForCondition(() => {
+        const runs = runtime.listRuns(groupTask.id);
+        return (
+          runs.length === 3 &&
+          runs.every((r) => r.status === 'completed') &&
+          runtime.getAgentGroupPresence(groupTask.id).phase === 'idle'
+        );
+      });
+      const betaRun = runtime.listRuns(groupTask.id)[2];
+      expect(betaRun.groupMemberId).toBe('m-b');
+      expect(betaRun.prompt).toContain('先聊一下部署回滚方案');
+      expect(betaRun.prompt).toContain('[Alpha]:');
+      expect(betaRun.prompt).toContain('[Gamma]:');
+
+      // 3. Natural continueAgentGroupRound creates a clean isGroupContinueMarker node & staggered turn
+      runtime.continueAgentGroupRound(groupTask.id);
+      await waitForCondition(() => {
+        const runs = runtime.listRuns(groupTask.id);
+        return (
+          runs.length === 4 &&
+          runs.every((r) => r.status === 'completed') &&
+          runtime.getAgentGroupPresence(groupTask.id).phase === 'idle'
+        );
+      });
+      const continuePromptNode = runtime
+        .listTreeNodes(groupTask.id)
+        .find((n) => n.type === 'prompt' && n.meta?.isGroupContinueMarker === true);
+      expect(continuePromptNode).toBeDefined();
+      const continueRun = runtime.listRuns(groupTask.id)[3];
+      expect(continueRun.prompt).toContain('用户点击了「继续聊一轮」');
+      expect(continueRun.prompt).not.toContain('碰撞观点并收敛下一步行动建议');
+
+      // 4. Soft interjection / stopAgentGroupRound cancels silently with ZERO red "Run Cancelled" error nodes!
+      runtime.startRun(groupTask.id, { prompt: '准备讨论灰度发布' });
+      await new Promise((r) => setTimeout(r, 40));
+      runtime.stopAgentGroupRound(groupTask.id);
+      await waitForCondition(() => runtime.getAgentGroupPresence(groupTask.id).phase === 'idle');
+      const cancelledErrorNodes = runtime
+        .listTreeNodes(groupTask.id)
+        .filter((n) => n.type === 'error' && n.title === 'Run Cancelled');
+      expect(cancelledErrorNodes).toHaveLength(0);
+    } finally {
+      runtime.dispose();
+    }
+  }, 30_000);
 });

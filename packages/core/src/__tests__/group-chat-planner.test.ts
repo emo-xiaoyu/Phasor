@@ -1628,4 +1628,65 @@ describe('Group Chat P2 Active History Search, Quote Enrichment & Epoch Mileston
     expect(nextAfterDispute.continue).toBe(true);
     expect(nextAfterDispute.nextMemberId).toBe('m-agy'); // Host boosted (+6) to judge "这题有坑 / 不能判唯一"!
   });
+
+  it('supports muted/listening members (silent on unmentioned rounds, woken on explicit @mention) and staggered natural +1 continuation', () => {
+    const membersWithMuted: GroupParticipantSpec[] = [
+      { id: 'm-1', name: 'Alpha', handle: 'alpha', agentId: 'claude', enabled: true },
+      { id: 'm-2', name: 'Beta', handle: 'beta', agentId: 'codex', enabled: false },
+      { id: 'm-3', name: 'Gamma', handle: 'gamma', agentId: 'gemini', enabled: true },
+      { id: 'm-4', name: 'Delta', handle: 'delta', agentId: 'omp', enabled: false }
+    ];
+
+    // 1. Unmentioned message -> muted Beta & Delta stay silent
+    const openPlan = planGroupTurnWaves({
+      members: membersWithMuted,
+      userText: '聊聊缓存过期策略',
+      mentionedIds: [],
+      everyone: false,
+      roundMode: 'parallel_burst'
+    });
+    expect(openPlan.primaryMemberIds).toEqual(['m-1', 'm-3']);
+
+    // 2. Explicit @beta wakes muted Beta as Primary; Delta stays silent; active Alpha & Gamma may banter
+    const wakePlan = planGroupTurnWaves({
+      members: membersWithMuted,
+      userText: '@beta 旁听完了来点评一句',
+      mentionedIds: ['m-2'],
+      everyone: false,
+      banterMode: 'all_chime_in'
+    });
+    expect(wakePlan.primaryMemberIds).toEqual(['m-2']);
+    expect(wakePlan.banterMemberIds.sort()).toEqual(['m-1', 'm-3']);
+    expect(wakePlan.banterMemberIds).not.toContain('m-4');
+
+    // Roster prompt annotates listening members
+    const rosterPrompt = buildGroupTurnRoleInstructions({
+      self: membersWithMuted[0],
+      roomName: '测试群',
+      turnRole: 'roundtable',
+      members: membersWithMuted
+    });
+    expect(rosterPrompt).toContain('@beta (Beta，当前旁听静音中)');
+
+    // 3. Natural +1 continuation schedules 1~2 staggered teammates excluding lastSpeakerId
+    const fiveActive: GroupParticipantSpec[] = [
+      { id: 'm-1', name: 'A', handle: 'a', agentId: 'claude', enabled: true },
+      { id: 'm-2', name: 'B', handle: 'b', agentId: 'codex', enabled: true },
+      { id: 'm-3', name: 'C', handle: 'c', agentId: 'gemini', enabled: true },
+      { id: 'm-4', name: 'D', handle: 'd', agentId: 'omp', enabled: true }
+    ];
+    const contPlan = planGroupTurnWaves({
+      members: fiveActive,
+      userText: '继续聊一轮',
+      mentionedIds: [],
+      everyone: false,
+      roundMode: 'parallel_burst',
+      continueDiscussion: true,
+      lastSpeakerId: 'm-1',
+      rotationCursor: 0
+    });
+    expect(contPlan.waves).toHaveLength(2);
+    expect(contPlan.waves.every((w) => w.length === 1)).toBe(true);
+    expect(contPlan.primaryMemberIds).not.toContain('m-1');
+  });
 });
