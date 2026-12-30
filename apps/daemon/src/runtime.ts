@@ -8455,6 +8455,68 @@ export class PhasorRuntime {
     });
   }
 
+  startNewGroupTopic(
+    taskId: string,
+    input?: { topicTitle?: string | null }
+  ): { task: Task; node: EventNode } | null {
+    const task = this.store.getTask(taskId);
+    if (!task?.groupConfig?.enabled) return null;
+
+    if (this.hasActiveAgentGroupRound(taskId)) {
+      this.stopAgentGroupRound(taskId, {
+        silent: true,
+        reason: 'Started a new group topic.',
+        preservePartialText: true
+      });
+    }
+
+    const nextSessionIds: Record<string, string> = {};
+    for (const [k, v] of Object.entries(task.sessionIds ?? {})) {
+      if (!k.startsWith('member:') && k !== task.activeAgentId) {
+        nextSessionIds[k] = v;
+      }
+    }
+    disposeAcpSessionPool(`${taskId}:`);
+
+    const liveWorktreeClaims = (task.groupConfig.claims ?? []).filter(
+      (c) => Boolean(c.workerTaskId) && (c.status === 'running' || c.status === 'claimed')
+    );
+    const topicTitle = input?.topicTitle?.trim() || null;
+
+    const updated =
+      this.updateTask(taskId, {
+        ...(topicTitle ? { title: topicTitle } : {}),
+        status: 'review',
+        sessionIds: nextSessionIds,
+        groupConfig: {
+          ...task.groupConfig,
+          readCursors: {},
+          pinnedDecisions: [],
+          claims: liveWorktreeClaims,
+          ...(topicTitle ? { autoTitlePending: false } : {})
+        }
+      } as UpdateTaskInput) ?? task;
+
+    const node = this.appendNode({
+      taskId,
+      runId: `group-new-topic-${crypto.randomUUID().slice(0, 8)}`,
+      parentId: this.trees.getLatestNode(taskId)?.id ?? null,
+      type: 'status',
+      agentId: task.activeAgentId,
+      title: topicTitle ? `新话题：${topicTitle}` : '开启新话题',
+      content: topicTitle
+        ? `开启新话题「${topicTitle}」，已清空上一话题上下文与状态板`
+        : '开启新话题，已清空上一话题上下文与状态板',
+      meta: {
+        kind: 'group_new_topic',
+        sessionCleared: true,
+        topicTitle
+      }
+    });
+
+    return { task: updated, node };
+  }
+
   toggleTaskNodeReaction(
     taskId: string,
     nodeId: string,
@@ -9057,11 +9119,19 @@ export class PhasorRuntime {
     const task = this.store.getTask(taskId);
     if (!task?.groupConfig?.enabled) return null;
     const allNodes = this.trees.list(taskId);
-    const artifacts = this.store.listArtifacts(taskId);
+    const artifacts = this.scopeArtifactsAfterLatestClear(allNodes, this.store.listArtifacts(taskId));
     const { items, workerOutcomes, resolveLegacyCursorId } = this.extractGroupTimelineFromNodes(
       allNodes,
       artifacts
     );
+    let lastClearItemIdx = -1;
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      if (items[i].kind === 'boundary_clear') {
+        lastClearItemIdx = i;
+        break;
+      }
+    }
+    const activeTopicItems = lastClearItemIdx >= 0 ? items.slice(lastClearItemIdx + 1) : items;
     return {
       taskId: task.id,
       title: task.title,
@@ -9085,10 +9155,35 @@ export class PhasorRuntime {
         createdAt: a.createdAt
       })),
       workerOutcomes,
-      totalTimelineItems: items.filter(
+      totalTimelineItems: activeTopicItems.filter(
         (i) => i.kind !== 'boundary_clear' && i.kind !== 'boundary_compact'
       ).length
     };
+  }
+
+  private scopeArtifactsAfterLatestClear(
+    allNodes: ReadonlyArray<EventNode>,
+    artifacts: ReadonlyArray<Artifact>
+  ): Artifact[] {
+    let latestClearIdx = -1;
+    for (let i = allNodes.length - 1; i >= 0; i -= 1) {
+      const meta = allNodes[i].meta as Record<string, unknown> | undefined;
+      if (meta?.sessionCleared) {
+        latestClearIdx = i;
+        break;
+      }
+    }
+    if (latestClearIdx < 0) return [...artifacts];
+    const clearNode = allNodes[latestClearIdx];
+    const postClearNodeIds = new Set(allNodes.slice(latestClearIdx + 1).map((n) => n.id));
+    return artifacts.filter((art) => {
+      if (art.sourceNodeId && postClearNodeIds.has(art.sourceNodeId)) return true;
+      if (art.sourceNodeId && !postClearNodeIds.has(art.sourceNodeId)) {
+        const existsBefore = allNodes.slice(0, latestClearIdx + 1).some((n) => n.id === art.sourceNodeId);
+        if (existsBefore) return false;
+      }
+      return art.createdAt > clearNode.createdAt;
+    });
   }
 
   private extractGroupTimelineFromNodes(
@@ -9103,6 +9198,16 @@ export class PhasorRuntime {
     workerOutcomes: Array<{ title: string; status: string; changedFiles: string[] }>;
     resolveLegacyCursorId: (rawCursorId?: string | null) => string | null;
   } {
+    // Track latest /clear or new-topic boundary so old workerOutcomes never leak into a new topic's board
+    let latestClearIdx = -1;
+    for (let i = allNodes.length - 1; i >= 0; i -= 1) {
+      const meta = allNodes[i].meta as Record<string, unknown> | undefined;
+      if (meta?.sessionCleared) {
+        latestClearIdx = i;
+        break;
+      }
+    }
+
     // Pre-pass: aggregate factual tool execution counts, artifact paths, and last message per runId
     const toolCountsByRunId = new Map<string, Map<string, number>>();
     const artifactSetsByRunId = new Map<string, Set<string>>();
@@ -9269,7 +9374,9 @@ export class PhasorRuntime {
         const changedFiles = Array.isArray(meta.changedFiles)
           ? meta.changedFiles.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
           : [];
-        workerOutcomes.push({ title: workerTitle, status: workerStatus, changedFiles });
+        if (i > latestClearIdx) {
+          workerOutcomes.push({ title: workerTitle, status: workerStatus, changedFiles });
+        }
         items.push({
           id: node.id,
           kind: 'worker_report',
@@ -9372,7 +9479,10 @@ export class PhasorRuntime {
   }): string {
     const groupCfg = opts.task.groupConfig!;
     const allNodes = this.trees.list(opts.task.id);
-    const taskArtifacts = this.store.listArtifacts(opts.task.id);
+    const taskArtifacts = this.scopeArtifactsAfterLatestClear(
+      allNodes,
+      this.store.listArtifacts(opts.task.id)
+    );
     const {
       items: timelineItems,
       workerOutcomes,

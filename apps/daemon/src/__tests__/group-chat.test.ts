@@ -1549,4 +1549,171 @@ describe('Agent Group Chat & Refactored Bot Group Chat', () => {
       runtime.dispose();
     }
   }, 30_000);
+
+  it('Tier 2 New Topic Boundary: preserves members while clearing sessions, read cursors, pinned decisions, artifacts, and worker reports across topics', async () => {
+    const dataDir = createTempDir();
+    const repoDir = createTempDir();
+    const runtime = new PhasorRuntime(dataDir);
+
+    try {
+      const groupTask = runtime.createTask({
+        title: '第二梯队新话题测试群',
+        description: '',
+        repoPath: repoDir,
+        useWorktree: false,
+        kind: 'session',
+        activeAgentId: 'simulator',
+        activeProfileId: null,
+        activeModel: 'sim-standard',
+        executionMode: 'full-auto',
+        reasoningEffort: 'medium',
+        previewUrl: null,
+        groupConfig: {
+          enabled: true,
+          roundMode: 'parallel_burst',
+          banterMode: 'off',
+          depthMode: 'concise',
+          systemPrompt: '',
+          rotationCursor: 0,
+          readCursors: {},
+          members: [
+            {
+              id: 'm-a',
+              agentId: 'simulator',
+              profileId: null,
+              model: 'sim-standard',
+              reasoningEffort: 'medium',
+              name: 'Alpha',
+              handle: 'alpha',
+              roleSummary: '架构主攻 · 提主方案与核心权衡',
+              enabled: true
+            },
+            {
+              id: 'm-b',
+              agentId: 'simulator',
+              profileId: null,
+              model: 'sim-standard',
+              reasoningEffort: 'medium',
+              name: 'Beta',
+              handle: 'beta',
+              roleSummary: '红队挑刺 · 专找边界漏洞与反例',
+              enabled: true
+            }
+          ]
+        }
+      });
+
+      const internal = runtime as unknown as {
+        trees: { append: (node: import('@phasor/protocol').EventNode) => void };
+        recordArtifact: (input: {
+          taskId: string;
+          runId: string;
+          sourceNodeId: string;
+          filePath: string;
+          changeType: 'created' | 'modified' | 'deleted' | 'report';
+          summary: string;
+        }) => void;
+      };
+
+      // 1. Run Topic 1 and populate pinned decision, artifact, and worker report
+      runtime.startRun(groupTask.id, { prompt: '旧话题：支付网关幂等锁用哪套方案？' });
+      await waitForCondition(() => {
+        const runs = runtime.listRuns(groupTask.id);
+        return (
+          runs.length === 2 &&
+          runs.every((r) => r.status === 'completed') &&
+          runtime.getAgentGroupPresence(groupTask.id).phase === 'idle'
+        );
+      });
+
+      runtime.pinGroupDecision(groupTask.id, {
+        content: '旧话题共识：支付回调统一用 Redis SETNX + TTL 60s',
+        authorName: '用户'
+      });
+      const oldRun = runtime.listRuns(groupTask.id)[0];
+      const oldMsgNode = runtime
+        .listTreeNodes(groupTask.id)
+        .find((n) => n.runId === oldRun.id && n.type === 'message');
+      internal.recordArtifact({
+        taskId: groupTask.id,
+        runId: oldRun.id,
+        sourceNodeId: oldMsgNode?.id ?? 'old-node',
+        filePath: 'src/old-topic/payment-lock.ts',
+        changeType: 'created',
+        summary: 'Old topic payment lock'
+      });
+      internal.trees.append({
+        id: 'old-worker-report',
+        taskId: groupTask.id,
+        runId: 'worker-report:old-1',
+        parentId: oldMsgNode?.id ?? null,
+        type: 'handover',
+        agentId: 'simulator',
+        title: 'Update from worker 旧话题压测脚本',
+        content: '旧话题子任务交付完毕',
+        meta: {
+          workerUpdate: true,
+          workerTitle: '旧话题压测脚本',
+          workerStatus: 'completed',
+          changedFiles: ['scripts/old-bench.ts']
+        },
+        createdAt: new Date().toISOString()
+      });
+
+      const stateBefore = runtime.getGroupStateSnapshot(groupTask.id);
+      expect(stateBefore?.pinnedDecisions).toHaveLength(1);
+      expect(stateBefore?.recentArtifacts.map((a) => a.filePath)).toContain(
+        'src/old-topic/payment-lock.ts'
+      );
+      expect(stateBefore?.workerOutcomes).toHaveLength(1);
+
+      // 2. Trigger one-click "New Topic" boundary divider
+      const result = runtime.startNewGroupTopic(groupTask.id, {
+        topicTitle: '新话题：前端虚拟列表优化'
+      });
+      expect(result).not.toBeNull();
+      if (!result) throw new Error('Expected startNewGroupTopic result');
+      expect(result.task.groupConfig?.members).toHaveLength(2);
+      expect(result.task.groupConfig?.pinnedDecisions ?? []).toHaveLength(0);
+      expect(Object.keys(result.task.groupConfig?.readCursors ?? {})).toHaveLength(0);
+      expect(
+        Object.keys(result.task.sessionIds ?? {}).filter((k) => k.startsWith('member:'))
+      ).toHaveLength(0);
+      expect(result.node.type).toBe('status');
+      expect(result.node.meta?.kind).toBe('group_new_topic');
+      expect(result.node.meta?.sessionCleared).toBe(true);
+
+      // State Board is completely clean after the divider
+      const stateAfter = runtime.getGroupStateSnapshot(groupTask.id);
+      expect(stateAfter?.pinnedDecisions).toHaveLength(0);
+      expect(stateAfter?.recentArtifacts).toHaveLength(0);
+      expect(stateAfter?.workerOutcomes).toHaveLength(0);
+      expect(stateAfter?.totalTimelineItems).toBe(0);
+
+      // 3. Start a new round in Topic 2 -> ZERO bleed from Topic 1 messages, decisions, artifacts, or worker reports
+      runtime.startRun(groupTask.id, { prompt: '长列表渲染卡顿怎么优化？' });
+      await waitForCondition(() => {
+        const runs = runtime.listRuns(groupTask.id);
+        return (
+          runs.length === 4 &&
+          runs.every((r) => r.status === 'completed') &&
+          runtime.getAgentGroupPresence(groupTask.id).phase === 'idle'
+        );
+      });
+
+      const topic2Runs = runtime.listRuns(groupTask.id).slice(2);
+      expect(topic2Runs).toHaveLength(2);
+      for (const run of topic2Runs) {
+        expect(run.prompt).toContain('长列表渲染卡顿怎么优化？');
+        expect(run.prompt).toContain('[你的群内角色与观点张力]');
+        expect(run.prompt).toContain('[IM 群聊短消息节奏铁律]');
+        expect(run.prompt).not.toContain('支付网关幂等锁');
+        expect(run.prompt).not.toContain('Redis SETNX');
+        expect(run.prompt).not.toContain('src/old-topic/payment-lock.ts');
+        expect(run.prompt).not.toContain('旧话题压测脚本');
+      }
+    } finally {
+      runtime.dispose();
+    }
+  }, 30_000);
 });

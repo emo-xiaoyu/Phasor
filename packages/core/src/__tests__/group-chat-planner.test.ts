@@ -1689,4 +1689,41 @@ describe('Group Chat P2 Active History Search, Quote Enrichment & Epoch Mileston
     expect(contPlan.waves.every((w) => w.length === 1)).toBe(true);
     expect(contPlan.primaryMemberIds).not.toContain('m-1');
   });
+
+  it('injects persona tension directive for assigned roleSummary and enforces IM short-message rhythm rules', () => {
+    const withPersona = buildGroupTurnRoleInstructions({
+      self: {
+        id: 'm-critic',
+        name: 'Codex CLI',
+        handle: 'codex',
+        agentId: 'codex',
+        roleSummary: '红队挑刺 · 专找边界漏洞与反例'
+      },
+      roomName: '技术评审局',
+      turnRole: 'banter',
+      members: SAMPLE_MEMBERS,
+      isCrossTalk: true,
+      relayStep: { current: 2, max: 6 }
+    });
+    expect(withPersona).toContain('[你的群内角色与观点张力]');
+    expect(withPersona).toContain('红队挑刺 · 专找边界漏洞与反例');
+    expect(withPersona).toContain('[IM 群聊短消息节奏铁律]');
+    expect(withPersona).toContain('≤ 200 字');
+    expect(withPersona).toContain('≤ 120 字');
+    expect(withPersona).toContain('仅当');
+
+    const withoutPersona = buildGroupTurnRoleInstructions({
+      self: {
+        id: 'm-plain',
+        name: 'Plain',
+        handle: 'plain',
+        agentId: 'gemini'
+      },
+      roomName: '自由同事群',
+      turnRole: 'roundtable',
+      members: SAMPLE_MEMBERS
+    });
+    expect(withoutPersona).not.toContain('[你的群内角色与观点张力]');
+    expect(withoutPersona).toContain('[IM 群聊短消息节奏铁律]');
+  });
 });
