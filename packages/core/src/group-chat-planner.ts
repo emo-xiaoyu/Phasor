@@ -1004,3 +1004,411 @@ export function deriveSmartConversationTitle(rawText: string, maxLen = 28): stri
   if (trimmed.length <= limit) return trimmed;
   return `${trimmed.slice(0, limit - 1).trimEnd()}…`;
 }
+
+// ---------------------------------------------------------------------------
+// Group Chat Context Continuity & Watermark Cursor Engine (P0)
+// ---------------------------------------------------------------------------
+
+export interface GroupContextTimelineItem {
+  id: string;
+  kind: 'user' | 'member' | 'claim' | 'boundary_clear' | 'boundary_compact';
+  senderId?: string | null;
+  senderName: string;
+  content: string;
+  /** Optional summary payload when kind === 'boundary_compact' */
+  compactedSummary?: string | null;
+  /** True when the compact boundary was handled natively inside the active session */
+  nativeCompacted?: boolean;
+}
+
+export interface BuildGroupContextWindowOptions {
+  /** Chronologically ordered group timeline items */
+  items: ReadonlyArray<GroupContextTimelineItem>;
+  /** Current speaking member ID */
+  selfId: string;
+  /** Current speaking member display name (used to label own turns during cold-start recovery) */
+  selfName: string;
+  /** Persisted read cursor ID for this member, if any */
+  readCursorId?: string | null;
+  /**
+   * True only when the member actually holds an active native CLI session to resume.
+   * When false (new member joined mid-chat, session expired/cleared, or stateless adapter),
+   * full cold-start hydration is triggered so the member receives structured early context
+   * plus the recent verbatim window (including its own prior turns).
+   */
+  hasActiveNativeSession: boolean;
+  /** Force full cold-start window regardless of readCursorId (e.g. synthesis turn) */
+  forceFullWindow?: boolean;
+  /** Exact ID of the current round's user prompt item to exclude from history */
+  currentUserPromptId?: string | null;
+  /** Exact item IDs already included in [本轮已有群友发言] for exact deduplication */
+  priorRoundItemIds?: ReadonlySet<string> | ReadonlyArray<string>;
+  /** Fallback text matches used only when priorRoundItemIds is empty */
+  priorRoundFallbackMatches?: ReadonlyArray<{ senderName: string; content: string }>;
+  /** Max verbatim lines in Warm Resume incremental mode (default: 14) */
+  incrementalLimit?: number;
+  /** Max verbatim lines in Cold-Start Hydration mode (default: 12) */
+  coldStartRecentLimit?: number;
+  /** Max character budget for deterministic earlier recap (default: 1400) */
+  earlierRecapMaxChars?: number;
+  /** Max characters per verbatim member message line (default: 700) */
+  perMemberItemMaxChars?: number;
+  /** Max characters per verbatim user message line (default: 600) */
+  perUserItemMaxChars?: number;
+}
+
+export interface GroupContextWindowResult {
+  mode: 'incremental' | 'cold_start_hydrated' | 'empty';
+  /** Non-native /compact checkpoint summary (populated only on cold-start / post-compact entry) */
+  checkpointText: string | null;
+  /** Deterministic structured recap of turns earlier than the verbatim window */
+  earlierRecapLines: string[];
+  /** Formatted verbatim transcript lines in chronological order */
+  transcriptLines: string[];
+  /** Count of eligible history items after boundary and deduplication filters */
+  eligibleItemCount: number;
+  /** Count of earlier items condensed into earlierRecapLines */
+  condensedItemCount: number;
+}
+
+function collapseToSingleLine(text: string, maxChars: number): string {
+  const compact = text.replace(/\s+/g, ' ').trim();
+  if (compact.length <= maxChars) return compact;
+  return `${compact.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
+}
+
+function formatTimelineLabel(
+  item: GroupContextTimelineItem,
+  selfId: string,
+  selfName: string,
+  isWarmResume: boolean
+): string {
+  if (item.kind === 'user') return '用户';
+  if (item.kind === 'claim') return '任务认领';
+  if (!isWarmResume && item.senderId && item.senderId === selfId) {
+    return `你此前发言 (${selfName})`;
+  }
+  return item.senderName || '成员';
+}
+
+function buildDeterministicEarlierRecap(
+  earlierItems: ReadonlyArray<GroupContextTimelineItem>,
+  selfId: string,
+  selfName: string,
+  isWarmResume: boolean,
+  maxChars: number
+): string[] {
+  if (earlierItems.length === 0 || maxChars <= 0) return [];
+
+  const headerLines: string[] = [];
+  const usedIds = new Set<string>();
+  let usedChars = 0;
+
+  const tryPushHeader = (line: string, itemId?: string): boolean => {
+    const cost = line.length + (headerLines.length > 0 ? 1 : 0);
+    if (usedChars + cost > maxChars && headerLines.length > 0) return false;
+    headerLines.push(line);
+    usedChars += cost;
+    if (itemId) usedIds.add(itemId);
+    return true;
+  };
+
+  // 1. Anchor with the opening user topic so late joiners understand the room's original goal
+  const firstUser = earlierItems.find((item) => item.kind === 'user');
+  if (firstUser) {
+    tryPushHeader(
+      `- [开场话题]: ${collapseToSingleLine(firstUser.content, 160)}`,
+      firstUser.id
+    );
+  }
+
+  // 2. Preserve up to 4 most recent task claim records so nobody duplicates claimed work
+  const claimItems = earlierItems.filter((item) => item.kind === 'claim').slice(-4);
+  for (const claim of claimItems) {
+    if (usedIds.has(claim.id)) continue;
+    tryPushHeader(`- [已认领任务]: ${collapseToSingleLine(claim.content, 120)}`, claim.id);
+  }
+
+  // 3. Fill remaining budget with recency-biased 1-line turn digests right before the verbatim window
+  const remainingPool = earlierItems.filter((item) => !usedIds.has(item.id));
+  const tailDigests: string[] = [];
+  const omissionReserve = 36;
+  let tailChars = 0;
+
+  for (let i = remainingPool.length - 1; i >= 0; i -= 1) {
+    const item = remainingPool[i];
+    const label = formatTimelineLabel(item, selfId, selfName, isWarmResume);
+    const line = `- [${label}]: ${collapseToSingleLine(item.content, 88)}`;
+    const cost = line.length + 1;
+    const needsOmissionMarker = i > 0;
+    const effectiveLimit = maxChars - (needsOmissionMarker ? omissionReserve : 0);
+    if (usedChars + tailChars + cost > effectiveLimit) {
+      break;
+    }
+    tailDigests.unshift(line);
+    tailChars += cost;
+  }
+
+  const omittedCount = remainingPool.length - tailDigests.length;
+  const result = [...headerLines];
+  if (omittedCount > 0) {
+    result.push(`- …（此前共省略 ${omittedCount} 条更早讨论）…`);
+  }
+  result.push(...tailDigests);
+  return result;
+}
+
+/**
+ * Builds the deterministic context window for a group member's upcoming turn.
+ *
+ * - Warm Resume (`hasActiveNativeSession && cursor found in active boundary scope`):
+ *   delivers strictly incremental unread peer/user messages after `readCursorId`,
+ *   skipping the member's own turns and exact `priorRoundItemIds`, with overflow condensation
+ *   if unread backlog exceeds `incrementalLimit`.
+ * - Cold Start Hydration (new member joining mid-chat, reset/expired native session,
+ *   post-`/compact` boundary, or `forceFullWindow`):
+ *   delivers any `/compact` checkpoint + a deterministic zero-LLM-cost earlier recap +
+ *   the latest `coldStartRecentLimit` messages verbatim, explicitly preserving the member's
+ *   own prior messages as `[你此前发言 (...)]` so reset sessions recall their commitments.
+ */
+export function buildGroupContextWindow(
+  opts: BuildGroupContextWindowOptions
+): GroupContextWindowResult {
+  const incrementalLimit = Math.max(1, opts.incrementalLimit ?? 14);
+  const coldStartRecentLimit = Math.max(1, opts.coldStartRecentLimit ?? 12);
+  const earlierRecapMaxChars = Math.max(200, opts.earlierRecapMaxChars ?? 1400);
+  const perMemberItemMaxChars = Math.max(120, opts.perMemberItemMaxChars ?? 700);
+  const perUserItemMaxChars = Math.max(120, opts.perUserItemMaxChars ?? 600);
+
+  // 1. Respect explicit /clear and /compact boundaries
+  let latestBoundaryIdx = -1;
+  for (let i = opts.items.length - 1; i >= 0; i -= 1) {
+    const kind = opts.items[i].kind;
+    if (kind === 'boundary_clear' || kind === 'boundary_compact') {
+      latestBoundaryIdx = i;
+      break;
+    }
+  }
+
+  let scopedItems: ReadonlyArray<GroupContextTimelineItem> = opts.items;
+  let boundaryCheckpoint: string | null = null;
+  if (latestBoundaryIdx >= 0) {
+    const boundary = opts.items[latestBoundaryIdx];
+    scopedItems = opts.items.slice(latestBoundaryIdx + 1);
+    if (boundary.kind === 'boundary_compact' && !boundary.nativeCompacted) {
+      const rawSummary = (boundary.compactedSummary ?? boundary.content ?? '').trim();
+      if (rawSummary) {
+        boundaryCheckpoint = rawSummary;
+      }
+    }
+  }
+
+  // 2. Determine Warm Resume vs Cold-Start Hydration
+  const cursorIdx =
+    !opts.forceFullWindow && opts.readCursorId
+      ? scopedItems.findIndex((item) => item.id === opts.readCursorId)
+      : -1;
+  const isWarmResume =
+    !opts.forceFullWindow && Boolean(opts.hasActiveNativeSession) && cursorIdx >= 0;
+
+  const candidateItems = isWarmResume ? scopedItems.slice(cursorIdx + 1) : scopedItems;
+
+  const priorIdSet =
+    opts.priorRoundItemIds instanceof Set
+      ? opts.priorRoundItemIds
+      : new Set(opts.priorRoundItemIds ?? []);
+  const fallbackMatches =
+    priorIdSet.size === 0 ? (opts.priorRoundFallbackMatches ?? []) : [];
+
+  // 3. Filter current prompt, exact prior-round replies, and (in Warm Resume) self messages
+  const eligible: GroupContextTimelineItem[] = [];
+  for (const item of candidateItems) {
+    if (item.kind === 'boundary_clear' || item.kind === 'boundary_compact') continue;
+    const trimmed = item.content.trim();
+    if (!trimmed) continue;
+
+    if (opts.currentUserPromptId && item.id === opts.currentUserPromptId) {
+      continue;
+    }
+    if (priorIdSet.has(item.id)) {
+      continue;
+    }
+    if (isWarmResume && item.senderId && item.senderId === opts.selfId) {
+      continue;
+    }
+    if (
+      item.kind === 'member' &&
+      fallbackMatches.length > 0 &&
+      fallbackMatches.some((r) => {
+        if (r.senderName !== item.senderName) return false;
+        const rTrim = r.content.trim();
+        if (!rTrim) return false;
+        if (trimmed === rTrim) return true;
+        const prefix = rTrim.slice(0, 60);
+        return prefix.length >= 24 && trimmed.includes(prefix);
+      })
+    ) {
+      continue;
+    }
+
+    eligible.push(item);
+  }
+
+  const windowLimit = isWarmResume ? incrementalLimit : coldStartRecentLimit;
+  const earlierItems = eligible.length > windowLimit ? eligible.slice(0, eligible.length - windowLimit) : [];
+  const recentItems = eligible.length > windowLimit ? eligible.slice(-windowLimit) : eligible;
+
+  const earlierRecapLines = buildDeterministicEarlierRecap(
+    earlierItems,
+    opts.selfId,
+    opts.selfName,
+    isWarmResume,
+    earlierRecapMaxChars
+  );
+
+  const transcriptLines = recentItems.map((item) => {
+    const label = formatTimelineLabel(item, opts.selfId, opts.selfName, isWarmResume);
+    const maxChars = item.kind === 'user' ? perUserItemMaxChars : perMemberItemMaxChars;
+    const body = item.content.trim();
+    const clipped = body.length > maxChars ? `${body.slice(0, maxChars).trimEnd()}…` : body;
+    return `[${label}]: ${clipped}`;
+  });
+
+  const checkpointText = !isWarmResume ? boundaryCheckpoint : null;
+  const hasContent =
+    Boolean(checkpointText) || earlierRecapLines.length > 0 || transcriptLines.length > 0;
+
+  return {
+    mode: !hasContent
+      ? 'empty'
+      : isWarmResume
+        ? 'incremental'
+        : 'cold_start_hydrated',
+    checkpointText,
+    earlierRecapLines,
+    transcriptLines,
+    eligibleItemCount: eligible.length,
+    condensedItemCount: earlierItems.length
+  };
+}
+
+/**
+ * Formats a `GroupContextWindowResult` into clean, consistent prompt sections
+ * shared by both Agent Group Chat and Bot Group Chat.
+ */
+export function formatGroupContextWindowSections(result: GroupContextWindowResult): string[] {
+  const sections: string[] = [];
+  if (result.checkpointText) {
+    sections.push(`[已压缩历史摘要]\n${result.checkpointText}`);
+  }
+  if (result.earlierRecapLines.length > 0) {
+    const heading =
+      result.mode === 'incremental'
+        ? '[更早未读对话摘要]'
+        : '[群聊早期背景与核心脉络]';
+    sections.push(`${heading}\n${result.earlierRecapLines.join('\n')}`);
+  }
+  if (result.transcriptLines.length > 0) {
+    const heading =
+      result.mode === 'incremental'
+        ? '[群内近期未读对话上下文]'
+        : '[群内近期对话上下文（冷启动补水）]';
+    sections.push(`${heading}\n${result.transcriptLines.join('\n')}`);
+  }
+  return sections;
+}
+
+export interface ResolveNextGroupReadCursorOptions {
+  /** Chronologically ordered canonical timeline item IDs AFTER the wave settled */
+  orderedItemIds: ReadonlyArray<string>;
+  /** Map or record of itemId -> senderId (member/bot ID); user/system items map to null/undefined */
+  itemSenderById: ReadonlyMap<string, string | null> | Record<string, string | null | undefined>;
+  /** Member's persisted read cursor ID before this wave */
+  previousCursorId?: string | null;
+  /**
+   * Highest canonical timeline item ID that existed RIGHT BEFORE this wave launched.
+   * For concurrent waves, every completed speaker advances monotonically only up to this watermark
+   * so concurrent siblings' replies emitted after this point remain unread for the next round.
+   */
+  wavePreLaunchLastId?: string | null;
+  /** Current member ID */
+  memberId: string;
+  /** True ONLY when this member's run completed cleanly (not failed/cancelled/preempted) */
+  completed: boolean;
+  /** True when 2+ members executed concurrently in this wave */
+  isConcurrentWave: boolean;
+  /** Canonical timeline item IDs emitted by this member during this wave */
+  ownEmittedItemIds?: ReadonlyArray<string>;
+}
+
+/**
+ * Computes the strictly monotonic next read cursor for a group member after a wave finishes.
+ *
+ * Invariants:
+ * 1. Failed, cancelled, rate-limited, or preempted turns NEVER advance the cursor.
+ * 2. Multi-speaker concurrent waves advance only to `wavePreLaunchLastId` (never past siblings'
+ *    concurrent messages), eliminating cross-round amnesia between parallel speakers.
+ * 3. Single-speaker waves advance over contiguous own outputs after `wavePreLaunchLastId`,
+ *    stopping immediately before any interleaved foreign item (user message, worker report, etc.).
+ * 4. Cursors never move backwards within the same timeline.
+ */
+export function resolveNextGroupReadCursor(
+  opts: ResolveNextGroupReadCursorOptions
+): string | null {
+  const prev = opts.previousCursorId ?? null;
+  if (!opts.completed || opts.orderedItemIds.length === 0) {
+    return prev;
+  }
+
+  const indexById = new Map<string, number>();
+  for (let i = 0; i < opts.orderedItemIds.length; i += 1) {
+    indexById.set(opts.orderedItemIds[i], i);
+  }
+
+  const getSender = (id: string): string | null => {
+    if (opts.itemSenderById instanceof Map) {
+      return opts.itemSenderById.get(id) ?? null;
+    }
+    return (opts.itemSenderById as Record<string, string | null | undefined>)[id] ?? null;
+  };
+
+  const prevIdx = prev ? (indexById.get(prev) ?? -1) : -1;
+  const preLaunchIdx = opts.wavePreLaunchLastId
+    ? (indexById.get(opts.wavePreLaunchLastId) ?? -1)
+    : -1;
+
+  let candidateIdx = preLaunchIdx;
+
+  if (!opts.isConcurrentWave) {
+    const ownIds = opts.ownEmittedItemIds ?? [];
+    if (ownIds.length > 0) {
+      const ownSet = new Set(ownIds);
+      let maxOwnIdx = -1;
+      for (const id of ownIds) {
+        const idx = indexById.get(id);
+        if (idx !== undefined && idx > maxOwnIdx) {
+          maxOwnIdx = idx;
+        }
+      }
+      if (maxOwnIdx > preLaunchIdx) {
+        let lastSafeIdx = preLaunchIdx;
+        const startIdx = Math.max(0, preLaunchIdx + 1);
+        for (let i = startIdx; i <= maxOwnIdx; i += 1) {
+          const itemId = opts.orderedItemIds[i];
+          if (ownSet.has(itemId) || getSender(itemId) === opts.memberId) {
+            lastSafeIdx = i;
+          } else {
+            break;
+          }
+        }
+        candidateIdx = lastSafeIdx;
+      }
+    }
+  }
+
+  const finalIdx = Math.max(prevIdx, candidateIdx);
+  if (finalIdx >= 0) {
+    return opts.orderedItemIds[finalIdx];
+  }
+  return prev;
+}
