@@ -1,12 +1,16 @@
 import {
+  AlertCircle,
   Archive,
   ArchiveRestore,
   ArrowLeft,
   ArrowRightLeft,
   ArrowUpRight,
+  CheckCircle2,
+  ChevronDown,
   ChevronRight,
   ClipboardList,
   Columns2,
+  Compass,
   CornerDownLeft,
   FileText,
   GitBranch,
@@ -18,6 +22,7 @@ import {
   Merge,
   MessageSquarePlus,
   MoreHorizontal,
+  Pause,
   Pencil,
   Pin,
   Play,
@@ -119,6 +124,8 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
   const [editingRoleMemberId, setEditingRoleMemberId] = useState<string | null>(null);
   const [roleDraft, setRoleDraft] = useState('');
   const [retryingMemberId, setRetryingMemberId] = useState<string | null>(null);
+  const [supervisorBoardOpen, setSupervisorBoardOpen] = useState(false);
+  const [updatingSupervisor, setUpdatingSupervisor] = useState(false);
 
   const task = tasks.find((item) => item.id === selectedTaskId);
   const parentTask = task?.parentTaskId
@@ -134,6 +141,7 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
     setDecisionDraft('');
     setEditingRoleMemberId(null);
     setRoleDraft('');
+    setSupervisorBoardOpen(false);
   }, [selectedTaskId]);
 
   useEffect(() => {
@@ -678,6 +686,36 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
             <>
               <button
                 type="button"
+                disabled={updatingSupervisor}
+                onClick={async () => {
+                  setUpdatingSupervisor(true);
+                  try {
+                    const nextEnabled = !task.supervisorState?.enabled;
+                    await api.configureSupervisor(task.id, { enabled: nextEnabled });
+                    if (nextEnabled) setSupervisorBoardOpen(true);
+                  } finally {
+                    setUpdatingSupervisor(false);
+                  }
+                }}
+                title={t.chat.supervisor.toggleTip}
+                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[11.5px] font-medium transition disabled:opacity-50 ${
+                  task.supervisorState?.enabled
+                    ? 'border-sky-200/90 bg-sky-50/90 text-sky-800 shadow-2xs hover:bg-sky-100/80'
+                    : 'border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <Compass
+                  className={`h-3.5 w-3.5 ${
+                    task.supervisorState?.enabled ? 'text-sky-600' : 'text-slate-400'
+                  }`}
+                />
+                <span className="hidden sm:inline">{t.chat.supervisor.toggleBtn}</span>
+                {task.supervisorState?.enabled && task.supervisorState.status === 'running' && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-sky-500 phasor-orb-pulse" />
+                )}
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   setForkFromNodeId(null);
                   setSubTopicModalOpen(true);
@@ -820,6 +858,251 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
           <div className="pointer-events-none absolute right-0 bottom-0 left-0 h-[1.5px] phasor-header-laser" />
         )}
       </div>
+
+      {/* Autonomous Supervisor Live Progress Strip & Expandable Task DAG */}
+      {!isAgentGroup &&
+        !parentTask &&
+        task.supervisorState &&
+        (task.supervisorState.enabled || task.supervisorState.items.length > 0) &&
+        (() => {
+          const sup = task.supervisorState;
+          const items = sup.items ?? [];
+          const doneCount = items.filter(
+            (i) => i.status === 'merged' || i.status === 'completed' || i.status === 'skipped'
+          ).length;
+          const activeCount = items.filter(
+            (i) => i.status === 'dispatched' || i.status === 'revising'
+          ).length;
+          const reviewingCount = items.filter((i) => i.status === 'reviewing').length;
+          const revisingCount = items.filter((i) => i.status === 'revising').length;
+          const statusLabel =
+            sup.status === 'running'
+              ? t.chat.supervisor.statusRunning
+              : sup.status === 'paused'
+                ? t.chat.supervisor.statusPaused
+                : sup.status === 'completed'
+                  ? t.chat.supervisor.statusCompleted
+                  : sup.status === 'halted'
+                    ? t.chat.supervisor.statusHalted
+                    : t.chat.supervisor.statusIdle;
+          const statusDotClass =
+            sup.status === 'running'
+              ? 'bg-sky-500 phasor-orb-pulse'
+              : sup.status === 'completed'
+                ? 'bg-emerald-500'
+                : sup.status === 'paused'
+                  ? 'bg-amber-500'
+                  : sup.status === 'halted'
+                    ? 'bg-rose-500'
+                    : 'bg-slate-400';
+
+          return (
+            <div className="border-b border-slate-200/75 bg-gradient-to-r from-sky-50/55 via-white/90 to-slate-50/65 px-3.5 py-1.5 text-[11px]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-200/80 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-slate-800 shadow-2xs">
+                    <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
+                    <span>{statusLabel}</span>
+                  </span>
+                  {items.length > 0 && (
+                    <span className="font-medium text-slate-600">
+                      {t.chat.supervisor.progressDone}{' '}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {doneCount}/{items.length}
+                      </span>
+                    </span>
+                  )}
+                  {activeCount > 0 && (
+                    <span className="rounded-full bg-sky-100/80 px-1.5 py-0 text-[10px] font-semibold text-sky-800">
+                      {t.chat.supervisor.progressActive} {activeCount}
+                    </span>
+                  )}
+                  {reviewingCount > 0 && (
+                    <span className="rounded-full bg-indigo-100/80 px-1.5 py-0 text-[10px] font-semibold text-indigo-800">
+                      {t.chat.supervisor.progressReviewing} {reviewingCount}
+                    </span>
+                  )}
+                  {revisingCount > 0 && (
+                    <span className="rounded-full bg-amber-100/85 px-1.5 py-0 text-[10px] font-semibold text-amber-800">
+                      {t.chat.supervisor.progressRevising} {revisingCount}
+                    </span>
+                  )}
+                  <span className="font-mono text-[10px] text-slate-400">
+                    {t.chat.supervisor.cycleBadge} {sup.cycleCount}/{sup.maxCycles}
+                  </span>
+                  {sup.haltReason && (
+                    <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-rose-600">
+                      <AlertCircle className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{sup.haltReason}</span>
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={updatingSupervisor}
+                    onClick={async () => {
+                      setUpdatingSupervisor(true);
+                      try {
+                        await api.configureSupervisor(task.id, {
+                          wakeMode: sup.wakeMode === 'batch' ? 'each_worker' : 'batch'
+                        });
+                      } finally {
+                        setUpdatingSupervisor(false);
+                      }
+                    }}
+                    title={t.chat.supervisor.wakeModeTip}
+                    className="rounded-md border border-slate-200/85 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 transition hover:border-sky-300 hover:text-slate-900 disabled:opacity-50"
+                  >
+                    {sup.wakeMode === 'each_worker'
+                      ? t.chat.supervisor.wakeEach
+                      : t.chat.supervisor.wakeBatch}
+                  </button>
+
+                  {sup.enabled && (
+                    <button
+                      type="button"
+                      disabled={updatingSupervisor}
+                      onClick={async () => {
+                        setUpdatingSupervisor(true);
+                        try {
+                          if (sup.status === 'halted') {
+                            await api.configureSupervisor(task.id, {
+                              status: 'running',
+                              resetCycleCount: true
+                            });
+                          } else {
+                            await api.configureSupervisor(task.id, {
+                              status: sup.status === 'paused' ? 'running' : 'paused'
+                            });
+                          }
+                        } finally {
+                          setUpdatingSupervisor(false);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold transition disabled:opacity-50 ${
+                        sup.status === 'paused' || sup.status === 'halted'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80'
+                          : 'border-amber-200 bg-white text-amber-700 hover:bg-amber-50'
+                      }`}
+                    >
+                      {sup.status === 'paused' || sup.status === 'halted' ? (
+                        <>
+                          <Play className="h-2.5 w-2.5 fill-current" />
+                          <span>
+                            {sup.status === 'halted'
+                              ? t.chat.supervisor.resetResumeBtn
+                              : t.chat.supervisor.resumeBtn}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Pause className="h-2.5 w-2.5" />
+                          <span>{t.chat.supervisor.pauseBtn}</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setSupervisorBoardOpen((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200/85 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 transition hover:border-sky-300 hover:bg-sky-50/40"
+                  >
+                    <span>
+                      {t.chat.supervisor.boardBtn}
+                      {items.length > 0 ? ` (${items.length})` : ''}
+                    </span>
+                    <ChevronDown
+                      className={`h-3 w-3 text-slate-400 transition-transform ${
+                        supervisorBoardOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {supervisorBoardOpen && (
+                <div className="mt-2 rounded-xl border border-slate-200/85 bg-white/95 p-2.5 shadow-2xs">
+                  {items.length === 0 ? (
+                    <p className="text-[11px] leading-relaxed text-slate-500">
+                      {t.chat.supervisor.emptyHint}
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {items.map((item) => {
+                        const badgeClass =
+                          item.status === 'merged' || item.status === 'completed'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                            : item.status === 'dispatched'
+                              ? 'bg-sky-50 text-sky-700 border-sky-200/80'
+                              : item.status === 'reviewing'
+                                ? 'bg-indigo-50 text-indigo-700 border-indigo-200/80'
+                                : item.status === 'revising'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200/85'
+                                  : item.status === 'failed'
+                                    ? 'bg-rose-50 text-rose-700 border-rose-200/80'
+                                    : 'bg-slate-50 text-slate-600 border-slate-200/80';
+                        return (
+                          <div
+                            key={item.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50/50 px-2.5 py-1.5"
+                          >
+                            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0 text-[9.5px] font-semibold ${badgeClass}`}
+                              >
+                                {(item.status === 'merged' || item.status === 'completed') && (
+                                  <CheckCircle2 className="h-2.5 w-2.5" />
+                                )}
+                                <span>{t.chat.supervisor.itemStatus[item.status]}</span>
+                              </span>
+                              <span className="font-mono text-[10px] text-slate-400">
+                                {item.id}
+                              </span>
+                              <span className="truncate font-semibold text-slate-800">
+                                {item.title}
+                              </span>
+                              {item.dependsOn.length > 0 && (
+                                <span className="rounded bg-slate-100 px-1 py-0 font-mono text-[9.5px] text-slate-500">
+                                  {t.chat.supervisor.dependsOn}: {item.dependsOn.join(', ')}
+                                </span>
+                              )}
+                              {item.revisionCount > 0 && (
+                                <span className="rounded bg-amber-100/80 px-1 py-0 font-mono text-[9.5px] font-semibold text-amber-800">
+                                  {t.chat.supervisor.revisionBadge} {item.revisionCount}/
+                                  {item.maxRevisions}
+                                </span>
+                              )}
+                            </div>
+
+                            {item.workerTaskId && (
+                              <button
+                                type="button"
+                                onClick={() => selectTask(item.workerTaskId!)}
+                                className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-slate-200/80 bg-white px-2 py-0.5 text-[10px] font-medium text-sky-700 transition hover:border-sky-300 hover:bg-sky-50"
+                              >
+                                <span>{t.chat.supervisor.openWorker}</span>
+                                <ArrowUpRight className="h-2.5 w-2.5" />
+                              </button>
+                            )}
+
+                            {item.lastReviewNote && (
+                              <div className="w-full truncate pl-1 text-[10px] text-slate-500">
+                                {item.lastReviewNote}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
       {/* Archived Banner with One-Click Restore */}
       {task.archived && (

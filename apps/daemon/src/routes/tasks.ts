@@ -735,6 +735,128 @@ export function registerTaskRoutes(
     }
   });
 
+  app.get('/api/tasks/:id/supervisor', (c) => {
+    const snap = runtime.getSupervisorSnapshot(c.req.param('id'));
+    if (!snap) return c.json({ error: 'Task not found' }, 404);
+    return c.json(snap);
+  });
+
+  app.patch('/api/tasks/:id/supervisor', async (c) => {
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    try {
+      const result = runtime.configureSupervisor(c.req.param('id'), {
+        ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
+        ...(typeof body.status === 'string'
+          ? { status: body.status as 'idle' | 'running' | 'paused' | 'completed' | 'halted' }
+          : {}),
+        ...(typeof body.goal === 'string' ? { goal: body.goal } : {}),
+        ...(typeof body.maxCycles === 'number' ? { maxCycles: body.maxCycles } : {}),
+        ...(typeof body.maxRevisionsPerItem === 'number'
+          ? { maxRevisionsPerItem: body.maxRevisionsPerItem }
+          : {}),
+        ...(body.wakeMode === 'batch' || body.wakeMode === 'each_worker'
+          ? { wakeMode: body.wakeMode }
+          : {}),
+        ...(typeof body.resetCycleCount === 'boolean'
+          ? { resetCycleCount: body.resetCycleCount }
+          : {})
+      });
+      return c.json(result);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post('/api/tasks/:id/supervisor/plan', async (c) => {
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    try {
+      const result = runtime.updateSupervisorPlan(c.req.param('id'), {
+        ...(typeof body.goal === 'string' ? { goal: body.goal } : {}),
+        ...(Array.isArray(body.items)
+          ? {
+              items: body.items as Array<{
+                id: string;
+                title: string;
+                description?: string;
+                agentId?: string | null;
+                worktreeMode?: 'isolated' | 'shared_parent';
+                dependsOn?: string[];
+                status?:
+                  | 'pending'
+                  | 'dispatched'
+                  | 'reviewing'
+                  | 'revising'
+                  | 'merged'
+                  | 'completed'
+                  | 'failed'
+                  | 'skipped';
+                maxRevisions?: number;
+                lastReviewNote?: string | null;
+              }>
+            }
+          : {}),
+        replaceAll: body.replaceAll === true,
+        ...(typeof body.maxCycles === 'number' ? { maxCycles: body.maxCycles } : {}),
+        ...(typeof body.maxRevisionsPerItem === 'number'
+          ? { maxRevisionsPerItem: body.maxRevisionsPerItem }
+          : {}),
+        ...(body.wakeMode === 'batch' || body.wakeMode === 'each_worker'
+          ? { wakeMode: body.wakeMode }
+          : {}),
+        ...(typeof body.autoEnable === 'boolean' ? { autoEnable: body.autoEnable } : {})
+      });
+      return c.json(result);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.get('/api/tasks/:id/worker-diff', (c) => {
+    const maxDiffCharsRaw = Number(c.req.query('maxDiffChars') ?? '24000');
+    try {
+      return c.json(
+        runtime.getWorkerDiffReport(c.req.param('id'), {
+          ...(Number.isFinite(maxDiffCharsRaw) ? { maxDiffChars: maxDiffCharsRaw } : {})
+        })
+      );
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+    }
+  });
+
+  app.post('/api/tasks/:id/revise', async (c) => {
+    let body: { feedback?: unknown; planItemId?: unknown; autoWakeParent?: unknown } = {};
+    try {
+      body = (await c.req.json()) as typeof body;
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const feedback = typeof body.feedback === 'string' ? body.feedback.trim() : '';
+    if (!feedback) return c.json({ error: 'Missing required field: feedback' }, 400);
+    try {
+      const result = runtime.reviseWorkerSubTopic(c.req.param('id'), {
+        feedback,
+        ...(typeof body.planItemId === 'string' && body.planItemId.trim()
+          ? { planItemId: body.planItemId.trim() }
+          : {}),
+        autoWakeParent: body.autoWakeParent !== false
+      });
+      return c.json(result, result.revised ? 201 : 409);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
   app.post('/api/tasks/:id/nodes/:nodeId/react', async (c) => {
     let body: unknown = {};
     try {

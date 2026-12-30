@@ -641,6 +641,41 @@ export const api = {
         body: JSON.stringify(input ?? {})
       }
     ),
+  configureSupervisor: (
+    taskId: string,
+    patch: {
+      enabled?: boolean;
+      status?: 'idle' | 'running' | 'paused' | 'completed' | 'halted';
+      goal?: string;
+      maxCycles?: number;
+      maxRevisionsPerItem?: number;
+      wakeMode?: 'batch' | 'each_worker';
+      resetCycleCount?: boolean;
+    }
+  ) =>
+    request<{ task: Task; state: NonNullable<Task['supervisorState']> }>(
+      `/api/tasks/${encodeURIComponent(taskId)}/supervisor`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch)
+      }
+    ),
+  reviseWorkerSubTopic: (
+    workerTaskId: string,
+    input: { feedback: string; planItemId?: string; autoWakeParent?: boolean }
+  ) =>
+    request<{
+      revised: boolean;
+      limitReached?: boolean;
+      reason?: string;
+      workerTaskId: string;
+      runId: string | null;
+      revisionCount: number;
+      maxRevisions: number;
+    }>(`/api/tasks/${encodeURIComponent(workerTaskId)}/revise`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
   pinAgentGroupDecision: (
     taskId: string,
     input: { content: string; sourceNodeId?: string | null; authorName?: string | null }

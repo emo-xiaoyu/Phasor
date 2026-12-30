@@ -1011,6 +1011,62 @@ export const ToggleTaskNodeReactionInputSchema = z.object({
 });
 export type ToggleTaskNodeReactionInput = z.infer<typeof ToggleTaskNodeReactionInputSchema>;
 
+export const SupervisorItemStatusSchema = z.enum([
+  'pending',
+  'dispatched',
+  'reviewing',
+  'revising',
+  'merged',
+  'completed',
+  'failed',
+  'skipped'
+]);
+export type SupervisorItemStatus = z.infer<typeof SupervisorItemStatusSchema>;
+
+export const SupervisorPlanItemSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  description: z.string().default(''),
+  agentId: AgentIdSchema.nullable().optional(),
+  worktreeMode: WorktreeModeSchema.default('isolated'),
+  dependsOn: z.array(z.string()).default([]),
+  status: SupervisorItemStatusSchema.default('pending'),
+  workerTaskId: z.string().nullable().default(null),
+  revisionCount: z.number().int().min(0).default(0),
+  maxRevisions: z.number().int().min(0).max(10).default(3),
+  lastReviewNote: z.string().nullable().default(null),
+  updatedAt: z.string()
+});
+export type SupervisorPlanItem = z.infer<typeof SupervisorPlanItemSchema>;
+
+export const SupervisorStatusSchema = z.enum([
+  'idle',
+  'running',
+  'paused',
+  'completed',
+  'halted'
+]);
+export type SupervisorStatus = z.infer<typeof SupervisorStatusSchema>;
+
+export const SupervisorWakeModeSchema = z.enum(['batch', 'each_worker']);
+export type SupervisorWakeMode = z.infer<typeof SupervisorWakeModeSchema>;
+
+export const SupervisorStateSchema = z.object({
+  enabled: z.boolean().default(false),
+  status: SupervisorStatusSchema.default('idle'),
+  goal: z.string().default(''),
+  cycleCount: z.number().int().min(0).default(0),
+  maxCycles: z.number().int().min(1).max(50).default(12),
+  maxRevisionsPerItem: z.number().int().min(0).max(10).default(3),
+  wakeMode: SupervisorWakeModeSchema.default('batch'),
+  trackedWorkerIds: z.array(z.string()).default([]),
+  pendingReportWorkerIds: z.array(z.string()).default([]),
+  haltReason: z.string().nullable().default(null),
+  items: z.array(SupervisorPlanItemSchema).default([]),
+  updatedAt: z.string()
+});
+export type SupervisorState = z.infer<typeof SupervisorStateSchema>;
+
 export const TaskSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -1037,6 +1093,7 @@ export const TaskSchema = z.object({
   tags: z.array(z.string()).default([]),
   checklist: z.array(TaskChecklistItemSchema).default([]),
   groupConfig: AgentGroupConfigSchema.nullable().optional(),
+  supervisorState: SupervisorStateSchema.nullable().optional(),
   nodeReactions: z.record(z.string(), z.array(GroupMessageReactionSchema)).optional(),
   archived: z.boolean().default(false),
   pinned: z.boolean().default(false),
@@ -1067,7 +1124,8 @@ export const CreateTaskInputSchema = z.object({
   priority: TaskPrioritySchema.optional(),
   tags: z.array(z.string()).optional(),
   checklist: z.array(TaskChecklistItemSchema).optional(),
-  groupConfig: AgentGroupConfigSchema.nullable().optional()
+  groupConfig: AgentGroupConfigSchema.nullable().optional(),
+  supervisorState: SupervisorStateSchema.nullable().optional()
 });
 export type CreateTaskInput = z.infer<typeof CreateTaskInputSchema>;
 
@@ -1092,6 +1150,7 @@ export const UpdateTaskInputSchema = z.object({
   checklist: z.array(TaskChecklistItemSchema).optional(),
   sessionIds: z.record(z.string(), z.string()).optional(),
   groupConfig: AgentGroupConfigSchema.nullable().optional(),
+  supervisorState: SupervisorStateSchema.nullable().optional(),
   nodeReactions: z.record(z.string(), z.array(GroupMessageReactionSchema)).optional(),
   archived: z.boolean().optional(),
   pinned: z.boolean().optional()

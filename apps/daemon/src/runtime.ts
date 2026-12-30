@@ -45,10 +45,14 @@ import {
   buildGroupContextWindow,
   buildGroupTurnRoleInstructions,
   buildHandoverPrompt,
+  buildSupervisorCoordinatorHint,
+  buildSupervisorIncrementalWakePrompt,
   captureGitDiff,
+  captureWorktreeComparisonDiff,
   collectAgentSwitchContextNodes,
   commitWorktreeChanges,
   commitWorktreeChangesAsync,
+  createDefaultSupervisorState,
   decideNextGroupFloorSpeaker,
   deriveSmartConversationTitle,
   EventTreeStore,
@@ -56,6 +60,8 @@ import {
   extractReactionDirectives,
   formatGroupContextWindowSections,
   getGroupDepthMaxFollowUps,
+  getReadySupervisorItems,
+  getSupervisorProgress,
   type GitHunkAction,
   type GroupContextTimelineItem,
   type GroupFloorDirective,
@@ -66,6 +72,7 @@ import {
   listGitChangedFiles,
   listRepoGitBranches,
   mergeWorktreeIntoBranch,
+  normalizeSupervisorItemId,
   PhasorStore,
   parseGroupMentions,
   planGroupTurnWaves,
@@ -76,8 +83,12 @@ import {
   resolveNextGroupReadCursor,
   searchGroupTimelineHistory,
   type SearchGroupTimelineHistoryOptions,
-  wantsEveryoneIndependentOutput,
-  toggleMessageReaction
+  type SupervisorProgressSummary,
+  type SupervisorWorkerWakeDigest,
+  toggleMessageReaction,
+  upsertSupervisorPlanItems,
+  type UpsertSupervisorPlanItemInput,
+  wantsEveryoneIndependentOutput
 } from '@phasor/core';
 import type {
   AccountBalanceInfo,
@@ -133,6 +144,10 @@ import type {
   EventNode,
   ExecutionMode,
   ForkNodeInput,
+  SupervisorPlanItem,
+  SupervisorState,
+  SupervisorStatus,
+  SupervisorWakeMode,
   GitOverview,
   GroupTurnRole,
   HandoverInput,
@@ -4218,6 +4233,477 @@ export class PhasorRuntime {
       });
   }
 
+  getSupervisorSnapshot(taskId: string): {
+    taskId: string;
+    state: SupervisorState;
+    progress: SupervisorProgressSummary;
+    readyItemIds: string[];
+  } | null {
+    const task = this.store.getTask(taskId);
+    if (!task) return null;
+    const state =
+      task.supervisorState ?? createDefaultSupervisorState({ enabled: false, goal: task.title });
+    return {
+      taskId: task.id,
+      state,
+      progress: getSupervisorProgress(state),
+      readyItemIds: getReadySupervisorItems(state).map((i) => i.id)
+    };
+  }
+
+  configureSupervisor(
+    taskId: string,
+    patch: {
+      enabled?: boolean;
+      status?: SupervisorStatus;
+      goal?: string;
+      maxCycles?: number;
+      maxRevisionsPerItem?: number;
+      wakeMode?: SupervisorWakeMode;
+      resetCycleCount?: boolean;
+    }
+  ): { task: Task; state: SupervisorState; progress: SupervisorProgressSummary } {
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+    if (task.groupConfig?.enabled) {
+      throw new Error('Autonomous Supervisor mode is not used inside Agent Group Chats');
+    }
+    const now = new Date().toISOString();
+    const base =
+      task.supervisorState ??
+      createDefaultSupervisorState({
+        enabled: patch.enabled ?? true,
+        goal: patch.goal ?? task.title,
+        maxCycles: patch.maxCycles,
+        maxRevisionsPerItem: patch.maxRevisionsPerItem,
+        wakeMode: patch.wakeMode,
+        now
+      });
+    const enabled = patch.enabled !== undefined ? patch.enabled : base.enabled;
+    let nextStatus = patch.status ?? base.status;
+    if (patch.enabled === true && (nextStatus === 'idle' || nextStatus === 'paused' || nextStatus === 'halted')) {
+      nextStatus = 'running';
+    } else if (patch.enabled === false) {
+      nextStatus = 'idle';
+    }
+    const nextState: SupervisorState = {
+      ...base,
+      enabled,
+      status: nextStatus,
+      goal: patch.goal !== undefined ? patch.goal.trim() : base.goal,
+      maxCycles:
+        patch.maxCycles !== undefined
+          ? Math.max(1, Math.min(50, Math.floor(patch.maxCycles)))
+          : base.maxCycles,
+      maxRevisionsPerItem:
+        patch.maxRevisionsPerItem !== undefined
+          ? Math.max(0, Math.min(10, Math.floor(patch.maxRevisionsPerItem)))
+          : base.maxRevisionsPerItem,
+      wakeMode: patch.wakeMode ?? base.wakeMode,
+      cycleCount: patch.resetCycleCount ? 0 : base.cycleCount,
+      haltReason: nextStatus === 'running' ? null : base.haltReason,
+      updatedAt: now
+    };
+    const updated = this.updateTask(task.id, { supervisorState: nextState }) ?? task;
+
+    // If resuming while completed worker reports are queued, immediately trigger supervisor inspection
+    if (
+      nextState.enabled &&
+      nextState.status === 'running' &&
+      nextState.pendingReportWorkerIds.length > 0
+    ) {
+      this.pendingWorkerSynthesisParents.add(task.id);
+      this.tryWakeParentAfterWorkers(task.id);
+    }
+
+    return {
+      task: updated,
+      state: nextState,
+      progress: getSupervisorProgress(nextState)
+    };
+  }
+
+  updateSupervisorPlan(
+    taskId: string,
+    input: {
+      goal?: string;
+      items?: UpsertSupervisorPlanItemInput[];
+      replaceAll?: boolean;
+      maxCycles?: number;
+      maxRevisionsPerItem?: number;
+      wakeMode?: SupervisorWakeMode;
+      autoEnable?: boolean;
+    }
+  ): {
+    task: Task;
+    state: SupervisorState;
+    progress: SupervisorProgressSummary;
+    readyItems: SupervisorPlanItem[];
+  } {
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+    if (task.groupConfig?.enabled) {
+      throw new Error('Autonomous Supervisor mode is not used inside Agent Group Chats');
+    }
+    const now = new Date().toISOString();
+    const existing =
+      task.supervisorState ??
+      createDefaultSupervisorState({
+        enabled: input.autoEnable !== false,
+        goal: input.goal ?? task.title,
+        maxCycles: input.maxCycles,
+        maxRevisionsPerItem: input.maxRevisionsPerItem,
+        wakeMode: input.wakeMode,
+        now
+      });
+    let nextState: SupervisorState = {
+      ...existing,
+      enabled: input.autoEnable === false ? existing.enabled : true,
+      status:
+        existing.status === 'paused'
+          ? 'paused'
+          : input.autoEnable === false
+            ? existing.status
+            : 'running',
+      goal: input.goal !== undefined ? input.goal.trim() : existing.goal,
+      maxCycles:
+        input.maxCycles !== undefined
+          ? Math.max(1, Math.min(50, Math.floor(input.maxCycles)))
+          : existing.maxCycles,
+      maxRevisionsPerItem:
+        input.maxRevisionsPerItem !== undefined
+          ? Math.max(0, Math.min(10, Math.floor(input.maxRevisionsPerItem)))
+          : existing.maxRevisionsPerItem,
+      wakeMode: input.wakeMode ?? existing.wakeMode,
+      updatedAt: now
+    };
+    if (Array.isArray(input.items) && input.items.length > 0) {
+      nextState = upsertSupervisorPlanItems(nextState, input.items, {
+        replaceAll: Boolean(input.replaceAll),
+        now
+      });
+    }
+
+    const syncedChecklist = nextState.items.map((item) => ({
+      id: `sup-${item.id}`,
+      text: item.title,
+      done: item.status === 'merged' || item.status === 'completed' || item.status === 'skipped'
+    }));
+    const updated =
+      this.updateTask(task.id, {
+        supervisorState: nextState,
+        ...(syncedChecklist.length > 0 ? { checklist: syncedChecklist } : {})
+      }) ?? task;
+
+    return {
+      task: updated,
+      state: nextState,
+      progress: getSupervisorProgress(nextState),
+      readyItems: getReadySupervisorItems(nextState)
+    };
+  }
+
+  getWorkerDiffReport(
+    workerTaskId: string,
+    opts?: { maxDiffChars?: number }
+  ): {
+    workerTaskId: string;
+    parentTaskId: string | null;
+    title: string;
+    agentId: AgentId;
+    status: string;
+    worktreeMode: Task['worktreeMode'];
+    worktreePath: string;
+    branchName: string;
+    parentBranch: string | null;
+    changedFiles: string[];
+    diffStat: string;
+    diffPatch: string;
+    diffTruncated: boolean;
+    latestReport: string;
+    planItemId: string | null;
+    revisionCount: number;
+    maxRevisions: number;
+  } {
+    const worker = this.store.getTask(workerTaskId);
+    if (!worker) {
+      throw new Error(`Worker task not found: ${workerTaskId}`);
+    }
+    const parent = worker.parentTaskId ? this.store.getTask(worker.parentTaskId) : null;
+    const baseBranch =
+      worker.worktreeMode === 'isolated' &&
+      parent?.branchName &&
+      parent.branchName !== worker.branchName
+        ? parent.branchName
+        : null;
+    const diffSnap = fs.existsSync(worker.worktreePath)
+      ? captureWorktreeComparisonDiff(worker.worktreePath, baseBranch)
+      : { stat: 'Worktree path missing', diff: '', changedFiles: [] };
+
+    const maxDiffChars = Math.max(2000, Math.min(80_000, opts?.maxDiffChars ?? 24_000));
+    const diffTruncated = diffSnap.diff.length > maxDiffChars;
+    const diffPatch = diffTruncated
+      ? `${diffSnap.diff.slice(0, maxDiffChars)}\n\n... [diff truncated at ${maxDiffChars} chars; total ${diffSnap.diff.length} chars]`
+      : diffSnap.diff;
+
+    const workerRuns = this.store.listRuns(worker.id);
+    const latestRun = workerRuns[workerRuns.length - 1];
+    const workerNodes = this.listTreeNodes(worker.id);
+    const latestReport = collectDelegationRunReport(workerNodes, 16_000);
+    const linkedItem = parent?.supervisorState?.items.find((i) => i.workerTaskId === worker.id);
+
+    return {
+      workerTaskId: worker.id,
+      parentTaskId: worker.parentTaskId ?? null,
+      title: worker.title,
+      agentId: worker.activeAgentId,
+      status: latestRun?.status ?? worker.status,
+      worktreeMode: worker.worktreeMode,
+      worktreePath: worker.worktreePath,
+      branchName: worker.branchName,
+      parentBranch: parent?.branchName ?? null,
+      changedFiles: diffSnap.changedFiles,
+      diffStat: diffSnap.stat,
+      diffPatch,
+      diffTruncated,
+      latestReport,
+      planItemId: linkedItem?.id ?? null,
+      revisionCount: linkedItem?.revisionCount ?? 0,
+      maxRevisions: linkedItem?.maxRevisions ?? parent?.supervisorState?.maxRevisionsPerItem ?? 3
+    };
+  }
+
+  reviseWorkerSubTopic(
+    workerTaskId: string,
+    input: {
+      feedback: string;
+      planItemId?: string;
+      autoWakeParent?: boolean;
+    }
+  ): {
+    revised: boolean;
+    limitReached?: boolean;
+    reason?: string;
+    workerTaskId: string;
+    runId: string | null;
+    revisionCount: number;
+    maxRevisions: number;
+    planItemId: string | null;
+  } {
+    const worker = this.store.getTask(workerTaskId);
+    if (!worker?.parentTaskId) {
+      throw new Error(`Worker sub-topic not found: ${workerTaskId}`);
+    }
+    const parent = this.store.getTask(worker.parentTaskId);
+    if (!parent) {
+      throw new Error(`Parent coordinator task not found: ${worker.parentTaskId}`);
+    }
+    const feedback = input.feedback.trim();
+    if (!feedback) {
+      throw new Error('Revision feedback is required');
+    }
+
+    const now = new Date().toISOString();
+    const sup = parent.supervisorState;
+    const matchedItem = sup?.items.find(
+      (i) =>
+        i.workerTaskId === worker.id ||
+        (input.planItemId ? i.id === normalizeSupervisorItemId(input.planItemId) : false)
+    );
+    const currentRev = matchedItem?.revisionCount ?? 0;
+    const maxRev = matchedItem?.maxRevisions ?? sup?.maxRevisionsPerItem ?? 3;
+
+    if (currentRev >= maxRev) {
+      return {
+        revised: false,
+        limitReached: true,
+        reason: `Worker "${worker.title}" reached max revisions (${currentRev}/${maxRev}). Inspect manually, reassign to another agent, or ask the user via phasor_ask_user.`,
+        workerTaskId: worker.id,
+        runId: null,
+        revisionCount: currentRev,
+        maxRevisions: maxRev,
+        planItemId: matchedItem?.id ?? null
+      };
+    }
+
+    const nextRev = currentRev + 1;
+    if (sup) {
+      const nextItems = sup.items.map((item) =>
+        item.id === matchedItem?.id
+          ? {
+              ...item,
+              workerTaskId: worker.id,
+              status: 'revising' as const,
+              revisionCount: nextRev,
+              lastReviewNote: feedback.slice(0, 1000),
+              updatedAt: now
+            }
+          : item
+      );
+      const tracked = Array.from(new Set([...sup.trackedWorkerIds, worker.id]));
+      const pending = sup.pendingReportWorkerIds.filter((id) => id !== worker.id);
+      this.updateTask(parent.id, {
+        supervisorState: {
+          ...sup,
+          status: sup.status === 'paused' ? 'paused' : 'running',
+          items: nextItems,
+          trackedWorkerIds: tracked,
+          pendingReportWorkerIds: pending,
+          updatedAt: now
+        }
+      });
+    }
+
+    const existingArchiveTimer = this.autoArchiveTimers.get(worker.id);
+    if (existingArchiveTimer) {
+      clearTimeout(existingArchiveTimer);
+      this.autoArchiveTimers.delete(worker.id);
+    }
+    if (worker.archived) {
+      this.updateTask(worker.id, { archived: false });
+    }
+
+    // Re-hook auto-reporting & parent wake so the coordinator is guaranteed to be woken after rework!
+    this.autoReportWorkers.set(worker.id, {
+      wakeParent: input.autoWakeParent !== false
+    });
+
+    const revisionPrompt = `[Supervisor Review Feedback — Revision ${nextRev}/${maxRev}]
+The parent coordinator reviewed your previous work and requested the following changes before merging:
+
+${feedback}
+
+Please fix every issue raised above in this sub-topic workspace, verify your changes (run relevant tests/checks), and report back concisely with what was fixed.`;
+
+    const run = this.startRun(worker.id, {
+      prompt: revisionPrompt,
+      executionMode: 'full-auto'
+    });
+
+    this.appendNode({
+      taskId: parent.id,
+      runId: `worker-revise:${worker.id}:r${nextRev}`,
+      parentId: this.trees.getLatestNode(parent.id)?.id ?? null,
+      type: 'status',
+      agentId: worker.activeAgentId,
+      title: `Supervisor requested Revision ${nextRev}/${maxRev} on ${worker.title}`,
+      content: feedback.slice(0, 2000),
+      meta: {
+        supervisorRevision: true,
+        workerTaskId: worker.id,
+        workerTitle: worker.title,
+        planItemId: matchedItem?.id ?? null,
+        revisionCount: nextRev,
+        maxRevisions: maxRev
+      }
+    });
+
+    return {
+      revised: true,
+      workerTaskId: worker.id,
+      runId: run.id,
+      revisionCount: nextRev,
+      maxRevisions: maxRev,
+      planItemId: matchedItem?.id ?? null
+    };
+  }
+
+  mergeWorkerSubTopic(
+    workerTaskId: string,
+    input?: {
+      note?: string;
+      mergeGitBranch?: boolean;
+      cleanupWorktree?: boolean;
+      archiveWorker?: boolean;
+      planItemId?: string;
+    }
+  ): {
+    merged: boolean;
+    workerTaskId: string;
+    parentTask: Task;
+    handoverNode: EventNode;
+    planItemId: string | null;
+    progress: SupervisorProgressSummary | null;
+  } {
+    const worker = this.store.getTask(workerTaskId);
+    if (!worker?.parentTaskId) {
+      throw new Error(`Worker sub-topic not found: ${workerTaskId}`);
+    }
+    const parentId = worker.parentTaskId;
+    const isIsolated = worker.worktreeMode === 'isolated' && Boolean(worker.useWorktree);
+
+    const { handoverNode } = this.mergeSubTopicToParent(workerTaskId, {
+      note: input?.note,
+      autoContinueParent: false,
+      mergeGitBranch: input?.mergeGitBranch !== false,
+      cleanupWorktree: input?.cleanupWorktree ?? true
+    });
+
+    if (input?.archiveWorker !== false) {
+      this.updateTask(workerTaskId, { status: 'done', archived: true });
+    } else {
+      this.updateTask(workerTaskId, { status: 'done' });
+    }
+
+    const freshParent = this.store.getTask(parentId);
+    let planItemId: string | null = null;
+    let progress: SupervisorProgressSummary | null = null;
+    if (freshParent?.supervisorState) {
+      const now = new Date().toISOString();
+      const sup = freshParent.supervisorState;
+      const matched = sup.items.find(
+        (i) =>
+          i.workerTaskId === workerTaskId ||
+          (input?.planItemId ? i.id === normalizeSupervisorItemId(input.planItemId) : false)
+      );
+      planItemId = matched?.id ?? null;
+      const nextItems = sup.items.map((item) =>
+        item.id === matched?.id
+          ? {
+              ...item,
+              workerTaskId,
+              status: isIsolated ? ('merged' as const) : ('completed' as const),
+              lastReviewNote: input?.note?.trim() || item.lastReviewNote,
+              updatedAt: now
+            }
+          : item
+      );
+      const nextSup: SupervisorState = {
+        ...sup,
+        items: nextItems,
+        trackedWorkerIds: sup.trackedWorkerIds.filter((id) => id !== workerTaskId),
+        pendingReportWorkerIds: sup.pendingReportWorkerIds.filter((id) => id !== workerTaskId),
+        updatedAt: now
+      };
+      progress = getSupervisorProgress(nextSup);
+      if (progress.allDone && nextSup.status === 'running') {
+        nextSup.status = 'completed';
+      }
+      const syncedChecklist = nextSup.items.map((item) => ({
+        id: `sup-${item.id}`,
+        text: item.title,
+        done: item.status === 'merged' || item.status === 'completed' || item.status === 'skipped'
+      }));
+      this.updateTask(parentId, {
+        supervisorState: nextSup,
+        ...(syncedChecklist.length > 0 ? { checklist: syncedChecklist } : {})
+      });
+    }
+
+    return {
+      merged: true,
+      workerTaskId,
+      parentTask: this.store.getTask(parentId) ?? freshParent!,
+      handoverNode,
+      planItemId,
+      progress
+    };
+  }
+
   spawnWorkerSubTopic(
     parentTaskId: string,
     input: {
@@ -4226,6 +4712,7 @@ export class PhasorRuntime {
       prompt: string;
       worktreeMode?: 'shared_parent' | 'isolated';
       model?: string;
+      planItemId?: string;
       autoReportToParent?: boolean;
       autoWakeParent?: boolean;
     }
@@ -4246,10 +4733,14 @@ export class PhasorRuntime {
       ? (this.store.getTask(parent.parentTaskId) ?? parent)
       : parent;
 
+    const supervised = Boolean(rootParent.supervisorState?.enabled);
+    const effectiveWorktreeMode =
+      input.worktreeMode ?? (supervised ? 'isolated' : 'shared_parent');
+
     const worker = this.createSubTopic(rootParent.id, {
       title: input.title.trim(),
       subTopicKind: 'delegate',
-      worktreeMode: input.worktreeMode ?? 'shared_parent',
+      worktreeMode: effectiveWorktreeMode,
       activeAgentId: input.agentId,
       ...(input.model ? { activeModel: input.model } : {}),
       executionMode: 'full-auto',
@@ -4269,6 +4760,51 @@ export class PhasorRuntime {
       });
     }
 
+    const latestRootParent = this.store.getTask(rootParent.id);
+    if (latestRootParent?.supervisorState?.enabled) {
+      const now = new Date().toISOString();
+      const sup = latestRootParent.supervisorState;
+      const normalizedPlanId = input.planItemId
+        ? normalizeSupervisorItemId(input.planItemId)
+        : normalizeSupervisorItemId(input.title);
+      const existsIdx = sup.items.findIndex((i) => i.id === normalizedPlanId);
+      const nextItems: SupervisorPlanItem[] = [...sup.items];
+      if (existsIdx >= 0) {
+        nextItems[existsIdx] = {
+          ...nextItems[existsIdx],
+          agentId: input.agentId,
+          worktreeMode: worker.worktreeMode,
+          status: 'dispatched',
+          workerTaskId: worker.id,
+          updatedAt: now
+        };
+      } else {
+        nextItems.push({
+          id: normalizedPlanId,
+          title: input.title.trim(),
+          description: input.prompt.trim().slice(0, 300),
+          agentId: input.agentId,
+          worktreeMode: worker.worktreeMode,
+          dependsOn: [],
+          status: 'dispatched',
+          workerTaskId: worker.id,
+          revisionCount: 0,
+          maxRevisions: sup.maxRevisionsPerItem,
+          lastReviewNote: null,
+          updatedAt: now
+        });
+      }
+      const nextSup: SupervisorState = {
+        ...sup,
+        status: sup.status === 'paused' ? 'paused' : 'running',
+        items: nextItems,
+        trackedWorkerIds: Array.from(new Set([...sup.trackedWorkerIds, worker.id])),
+        pendingReportWorkerIds: sup.pendingReportWorkerIds.filter((id) => id !== worker.id),
+        updatedAt: now
+      };
+      this.updateTask(rootParent.id, { supervisorState: nextSup });
+    }
+
     this.appendNode({
       taskId: rootParent.id,
       runId: `worker-spawn:${worker.id}`,
@@ -4283,7 +4819,8 @@ export class PhasorRuntime {
         workerTitle: worker.title,
         workerAgentId: worker.activeAgentId,
         workerModel: worker.activeModel ?? null,
-        worktreeMode: worker.worktreeMode
+        worktreeMode: worker.worktreeMode,
+        ...(input.planItemId ? { planItemId: normalizeSupervisorItemId(input.planItemId) } : {})
       }
     });
 
@@ -4292,15 +4829,128 @@ export class PhasorRuntime {
   }
 
   private tryWakeParentAfterWorkers(parentTaskId: string): void {
-    if (!this.pendingWorkerSynthesisParents.has(parentTaskId)) return;
     const parent = this.store.getTask(parentTaskId);
     if (!parent) {
       this.pendingWorkerSynthesisParents.delete(parentTaskId);
       return;
     }
+
+    const sup = parent.supervisorState;
+    const hasPendingSupervisedReports = Boolean(
+      sup?.enabled && sup.pendingReportWorkerIds.length > 0
+    );
+    if (!this.pendingWorkerSynthesisParents.has(parentTaskId) && !hasPendingSupervisedReports) {
+      return;
+    }
+
     const parentStillRunning = this.store.listRuns(parent.id).some((r) => r.status === 'running');
     if (parentStillRunning) return;
 
+    // ── Autonomous Supervisor Incremental Wake Path ──
+    if (sup?.enabled) {
+      if (sup.status === 'paused' || sup.status === 'halted') {
+        this.pendingWorkerSynthesisParents.delete(parentTaskId);
+        return;
+      }
+
+      const activeTrackedIds = sup.trackedWorkerIds.filter((wid) => {
+        const wTask = this.store.getTask(wid);
+        if (!wTask || wTask.archived) return false;
+        return (
+          this.autoReportWorkers.has(wid) ||
+          this.store.listRuns(wid).some((r) => r.status === 'running')
+        );
+      });
+      if (sup.wakeMode !== 'each_worker' && activeTrackedIds.length > 0) {
+        return;
+      }
+
+      const pendingIds = sup.pendingReportWorkerIds.filter((wid) => Boolean(this.store.getTask(wid)));
+      this.pendingWorkerSynthesisParents.delete(parentTaskId);
+      if (pendingIds.length === 0) return;
+
+      const justFinishedWorkers: SupervisorWorkerWakeDigest[] = pendingIds
+        .map((wid): SupervisorWorkerWakeDigest | null => {
+          const w = this.store.getTask(wid);
+          if (!w) return null;
+          const wNodes = this.listTreeNodes(w.id);
+          const wRuns = this.store.listRuns(w.id);
+          const wLastRun = wRuns[wRuns.length - 1];
+          const wStatus = wLastRun?.status ?? w.status;
+          const wFullReport = collectDelegationRunReport(wNodes, 12_000);
+          const wBody =
+            wStatus === 'completed'
+              ? wFullReport || `Worker "${w.title}" completed.`
+              : `Worker "${w.title}" (${wStatus}${wLastRun?.errorMessage ? `: ${wLastRun.errorMessage}` : ''}).${wFullReport ? `\n\n${wFullReport}` : ''}`;
+          const baseBranch =
+            w.worktreeMode === 'isolated' && parent.branchName !== w.branchName
+              ? parent.branchName
+              : null;
+          const diffSnap = fs.existsSync(w.worktreePath)
+            ? captureWorktreeComparisonDiff(w.worktreePath, baseBranch)
+            : { stat: '', diff: '', changedFiles: [] };
+          const linkedItem = sup.items.find((item) => item.workerTaskId === w.id);
+          return {
+            workerTaskId: w.id,
+            planItemId: linkedItem?.id ?? null,
+            title: w.title,
+            agentId: w.activeAgentId,
+            status: String(wStatus),
+            worktreeMode: w.worktreeMode,
+            branchName: w.branchName,
+            parentBranch: parent.branchName,
+            changedFiles: diffSnap.changedFiles,
+            revisionCount: linkedItem?.revisionCount ?? 0,
+            maxRevisions: linkedItem?.maxRevisions ?? sup.maxRevisionsPerItem,
+            report: wBody
+          };
+        })
+        .filter((x): x is SupervisorWorkerWakeDigest => x !== null);
+
+      const now = new Date().toISOString();
+      const nextCycleCount = sup.cycleCount + 1;
+      const haltedByBudget = nextCycleCount > sup.maxCycles;
+      const nextSup: SupervisorState = {
+        ...sup,
+        cycleCount: haltedByBudget ? sup.maxCycles : nextCycleCount,
+        status: haltedByBudget ? 'halted' : sup.status,
+        haltReason: haltedByBudget
+          ? `Reached configured max autonomous supervisor cycles (${sup.maxCycles}).`
+          : sup.haltReason,
+        trackedWorkerIds: activeTrackedIds,
+        pendingReportWorkerIds: [],
+        updatedAt: now
+      };
+      this.updateTask(parent.id, { supervisorState: nextSup });
+
+      const wakePrompt = buildSupervisorIncrementalWakePrompt({
+        parentTitle: parent.title,
+        state: nextSup,
+        justFinishedWorkers,
+        haltedByBudget
+      });
+
+      setTimeout(() => {
+        try {
+          this.startRun(
+            parent.id,
+            {
+              prompt: wakePrompt,
+              executionMode: 'full-auto'
+            },
+            {
+              skipActiveRunConflict: true,
+              isDelegationSynthesis: true
+            }
+          );
+        } catch {
+          // Ignore if parent task was deleted
+        }
+      }, 80).unref?.();
+      return;
+    }
+
+    // ── Standard Non-Supervised Sub-Topic Synthesis Wake Path ──
     const stillRunningSibling = this.store.listTasks().some((t) => {
       if (t.parentTaskId !== parent.id || t.archived) return false;
       return (
@@ -4365,15 +5015,25 @@ export class PhasorRuntime {
     finalStatus: 'completed' | 'failed' | 'rate_limited' | 'cancelled',
     errorMessage?: string | null
   ): void {
-    const reportCfg = this.autoReportWorkers.get(workerTaskId);
-    if (!reportCfg) return;
-    // One-shot guard so a worker finish event can never trigger a loop
-    this.autoReportWorkers.delete(workerTaskId);
-
     const worker = this.store.getTask(workerTaskId);
-    if (!worker?.parentTaskId) return;
+    if (!worker?.parentTaskId) {
+      this.autoReportWorkers.delete(workerTaskId);
+      return;
+    }
     const parent = this.store.getTask(worker.parentTaskId);
-    if (!parent) return;
+    if (!parent) {
+      this.autoReportWorkers.delete(workerTaskId);
+      return;
+    }
+
+    const reportCfg = this.autoReportWorkers.get(workerTaskId);
+    const isPersistedSupervisedWorker = Boolean(
+      parent.supervisorState?.enabled &&
+        parent.supervisorState.trackedWorkerIds.includes(workerTaskId)
+    );
+    if (!reportCfg && !isPersistedSupervisedWorker) return;
+    // One-shot guard so a worker finish event can never trigger an infinite loop
+    this.autoReportWorkers.delete(workerTaskId);
 
     const workerNodes = this.listTreeNodes(worker.id);
     const workerRuns = this.store.listRuns(worker.id);
@@ -4394,7 +5054,11 @@ export class PhasorRuntime {
 
     let workerChangedFiles: string[] = [];
     try {
-      workerChangedFiles = listGitChangedFiles(worker.worktreePath);
+      const baseBranch =
+        worker.worktreeMode === 'isolated' && parent.branchName !== worker.branchName
+          ? parent.branchName
+          : null;
+      workerChangedFiles = captureWorktreeComparisonDiff(worker.worktreePath, baseBranch).changedFiles;
     } catch {
       // Non-git workspace
     }
@@ -4424,13 +5088,37 @@ export class PhasorRuntime {
       }
     });
 
+    // Persist incremental report queue & item reviewing/failed state when supervised
+    const freshParent = this.store.getTask(parent.id);
+    if (freshParent?.supervisorState?.enabled) {
+      const now = new Date().toISOString();
+      const sup = freshParent.supervisorState;
+      const nextItems = sup.items.map((item) =>
+        item.workerTaskId === worker.id
+          ? {
+              ...item,
+              status: finalStatus === 'completed' ? ('reviewing' as const) : ('failed' as const),
+              updatedAt: now
+            }
+          : item
+      );
+      const nextSup: SupervisorState = {
+        ...sup,
+        items: nextItems,
+        trackedWorkerIds: sup.trackedWorkerIds.filter((id) => id !== worker.id),
+        pendingReportWorkerIds: Array.from(new Set([...sup.pendingReportWorkerIds, worker.id])),
+        updatedAt: now
+      };
+      this.updateTask(parent.id, { supervisorState: nextSup });
+    }
+
     const existingTimer = this.autoArchiveTimers.get(workerTaskId);
     if (existingTimer) {
       clearTimeout(existingTimer);
       this.autoArchiveTimers.delete(workerTaskId);
     }
     const autoArchiveMin = this.store.getSettings().orchestration?.autoArchiveCompletedMinutes ?? 0;
-    if (autoArchiveMin > 0 && finalStatus === 'completed') {
+    if (autoArchiveMin > 0 && finalStatus === 'completed' && !freshParent?.supervisorState?.enabled) {
       const timer = setTimeout(() => {
         this.autoArchiveTimers.delete(workerTaskId);
         const curWorker = this.store.getTask(workerTaskId);
@@ -4443,7 +5131,8 @@ export class PhasorRuntime {
       this.autoArchiveTimers.set(workerTaskId, timer);
     }
 
-    if (!reportCfg.wakeParent) return;
+    const shouldWake = reportCfg ? reportCfg.wakeParent : true;
+    if (!shouldWake) return;
 
     this.pendingWorkerSynthesisParents.add(parent.id);
     this.tryWakeParentAfterWorkers(parent.id);
@@ -7618,6 +8307,23 @@ export class PhasorRuntime {
       adapterPrompt = `${PHASOR_INLINE_PREVIEW_HINT}\n\n${adapterPrompt}`;
     }
 
+    // Inject Autonomous Supervisor Coordinator prompt when enabled on root tasks
+    if (
+      !isDelegation &&
+      !internalOpts?.isGroupMemberTurn &&
+      !internalOpts?.isDelegationFollowUp &&
+      !internalOpts?.isHandover &&
+      !internalOpts?.isFork &&
+      !internalOpts?.isNativeSlashCommand &&
+      !task.parentTaskId &&
+      !task.groupConfig?.enabled &&
+      task.supervisorState?.enabled &&
+      task.supervisorState.status !== 'paused' &&
+      !adapterPrompt.includes('[Phasor Autonomous Supervisor Mode]')
+    ) {
+      adapterPrompt = `${buildSupervisorCoordinatorHint(task.supervisorState)}\n\n${adapterPrompt}`;
+    }
+
     // Inject crisp cross-engine delegation vs native subagent routing boundary hint
     if (
       !isDelegation &&
@@ -7628,6 +8334,7 @@ export class PhasorRuntime {
       !internalOpts?.isDelegationSynthesis &&
       !internalOpts?.isNativeSlashCommand &&
       !task.parentTaskId &&
+      !task.supervisorState?.enabled &&
       !adapterPrompt.includes('[Phasor Routing Rule')
     ) {
       const routingHint = buildDelegationRoutingHint(input.prompt, agentId);
@@ -9116,7 +9823,7 @@ export class PhasorRuntime {
         }
         // Distinct scoped parallel worktree subtasks never conflict with each other;
         // generic single-owner keys ("main"/"default"/"task") remain mutually exclusive per round.
-        if (isParallelWorktreeClaim && Boolean(existing.workerTaskId) && !isGenericClaimKey(existingKey)) {
+        if (isParallelWorktreeClaim && existing.workerTaskId && !isGenericClaimKey(existingKey)) {
           return false;
         }
         if (isGenericClaimKey(existingKey) || isGenericClaimKey(claimKey)) {

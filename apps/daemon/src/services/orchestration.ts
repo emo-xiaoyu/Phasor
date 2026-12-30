@@ -10,7 +10,7 @@ import type {
 } from '@phasor/protocol';
 
 export const ORCHESTRATION_SKILL_NAME = 'phasor-orchestration';
-export const ORCHESTRATION_SKILL_VERSION = 'phasor-orchestration-v3';
+export const ORCHESTRATION_SKILL_VERSION = 'phasor-orchestration-v4';
 const VERSION_MARKER = `<!-- ${ORCHESTRATION_SKILL_VERSION} -->`;
 
 const SKILL_TARGET_SPECS = AGENT_SKILL_TARGET_SPECS.map((spec) => ({
@@ -58,8 +58,10 @@ Before spawning workers or handing off tasks, load the live orchestration guide 
 ## Quick Command Summary
 - **Inline Agent Delegation — MANDATORY DEFAULT & SINGLE-CALL RULE** (MCP \`phasor_delegate_agents\`):
   ALWAYS use this by default for every natural-language or \`@agent\` delegation, and **ALWAYS dispatch ALL stages/agents in ONE single call** — NEVER split multi-step serial (\`mode: "pipeline"\`), parallel-then-serial / serial-then-parallel (\`mode: "dag"\` with \`id\` + \`dependsOn\`), or implement<->review (\`mode: "loop"\`) workflows across multiple turns! Supports \`capability: "readOnly" | "write"\`, renders inline delegation cards & collapsible result cards, and automatically wakes you once the entire graph finishes.
-- **Collaborating Sub-Topic Worker — EXPLICIT REQUEST ONLY** (MCP \`phasor_spawn_worker\` or \`POST $PHASOR_DAEMON_URL/api/tasks/$PHASOR_TASK_ID/workers\`):
-  ONLY call this when the user EXPLICITLY asks to create/open a sub-topic (e.g., "创建子主题", "新建子主题", "开子主题", "分屏子主题", "create sub-topic"). Never call \`phasor_spawn_worker\` unprompted.
+- **Collaborating Sub-Topic Worker** (MCP \`phasor_spawn_worker\` or \`POST $PHASOR_DAEMON_URL/api/tasks/$PHASOR_TASK_ID/workers\`):
+  Use when **Autonomous Supervisor Mode** is active OR when the user explicitly asks to create/open a sub-topic (e.g., "创建子主题", "新建子主题", "开子主题", "分屏子主题", "create sub-topic").
+- **Autonomous Supervisor Loop** (MCP \`phasor_supervisor_plan\`, \`phasor_get_worker_diff\`, \`phasor_revise_worker\`, \`phasor_merge_worker\`):
+  For multi-wave goals with real diff inspection, rework loops, and branch merging until all tasks complete: register the DAG via \`phasor_supervisor_plan\`, dispatch READY waves via \`phasor_spawn_worker({ planItemId, worktreeMode: "isolated", ... })\`, end turn, then on wake inspect with \`phasor_get_worker_diff\` -> \`phasor_revise_worker\` (if issues remain) or \`phasor_merge_worker\` (if clean) -> dispatch next wave until every item is done.
 - **Inspect sub-topic workers** (MCP \`phasor_list_workers\`).
 - **Hand off current task to another agent** (MCP \`phasor_handover_task\`).
 `;
@@ -113,7 +115,16 @@ ${readyList || '- `simulator` (Phasor Simulator)'}
    - **End your turn immediately**: After calling \`phasor_spawn_worker\` for all requested sub-topics, briefly tell the user which sub-topics were created and **end your turn immediately** — do NOT poll \`phasor_list_workers\`, inspect status, or sleep in shell commands. Phasor automatically collects each sub-topic's full reply and wakes you once all workers finish.
    - **Keep worker prompts self-contained**: Address each worker's prompt only to that agent's own task; do NOT instruct a worker to message or delegate to another sibling agent directly.
    - **Merging isolated worker branches**: Once an isolated worker finishes, review its changes and merge its branch back via \`POST ${params.daemonUrl}/api/tasks/<workerTaskId>/merge-to-parent\` or \`git merge --no-ff <workerBranch>\`.
-5. **Automatic reporting & final synthesis**:
+5. **Autonomous Supervisor Loop (Multi-Wave Dispatch -> Diff Inspection -> Rework or Merge -> Continue Until All Done)**:
+   When Autonomous Supervisor Mode is enabled on the task (or when you register a persistent multi-wave task DAG via \`phasor_supervisor_plan\`):
+   - Register subtasks & dependencies: \`phasor_supervisor_plan({ goal: "...", items: [{ id: "api", title: "Implement API", worktreeMode: "isolated" }, { id: "ui", title: "Build UI", dependsOn: ["api"], worktreeMode: "isolated" }] })\`.
+   - Dispatch all currently \`READY\` items via \`phasor_spawn_worker({ parentTaskId: "$PHASOR_TASK_ID", planItemId: "api", title: "Implement API", agentId: "codex", worktreeMode: "isolated", prompt: "..." })\` and **end your turn immediately**.
+   - When woken up with the incremental batch digest:
+     1. Inspect the actual Git diff (committed + uncommitted) using \`phasor_get_worker_diff({ workerTaskId })\`.
+     2. If defects or missing requirements remain, call \`phasor_revise_worker({ workerTaskId, feedback: "..." })\` (Phasor automatically re-hooks completion reporting & wakes you again, enforcing \`maxRevisions\`).
+     3. If verified clean, call \`phasor_merge_worker({ workerTaskId, archiveWorker: true })\` to merge the isolated branch into the parent branch and mark the item \`merged\`.
+     4. Dispatch newly unblocked \`READY\` items and end your turn until every item is terminal.
+6. **Automatic reporting & final synthesis**:
    Phasor automatically collects every worker's complete multi-message output and wakes you once the batch completes so you can cross-check findings and deliver a unified final report to the user.
 
 ## Dispatched Worker Obligations
