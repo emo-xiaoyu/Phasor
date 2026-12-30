@@ -18,6 +18,7 @@ import {
   type GroupContextTimelineItem,
   type GroupParticipantSpec,
   isSimpleGroupGreeting,
+  looksLikeNaturalUserHandoff,
   parseGroupMentions,
   planGroupCrossTalkWaves,
   planGroupTurnWaves,
@@ -1479,5 +1480,106 @@ describe('Group Chat P2 Active History Search, Quote Enrichment & Epoch Mileston
     const stageMilestones = win.earlierRecapLines.filter((l) => l.includes('[阶段议题]'));
     expect(stageMilestones.length).toBeGreaterThanOrEqual(2);
     expect(win.transcriptLines).toHaveLength(12);
+  });
+
+  it('triggers a graceful closing beat on abrupt peer-to-peer concessions, flags final budget slots, and stops immediately when already handed off to user', () => {
+    expect(looksLikeNaturalUserHandoff('这个回合 OMP 抓得准，我扣分。')).toBe(false);
+    expect(looksLikeNaturalUserHandoff('这局 12 枚硬币过关了，老板直接出下一题？')).toBe(true);
+
+    // 1. Abrupt peer-to-peer concession mid-round -> schedules 1 graceful closing beat with a fresh host
+    const abruptEnd = decideNextGroupFloorSpeaker({
+      members: SAMPLE_MEMBERS,
+      latestReplies: [
+        {
+          memberId: 'm-codex',
+          senderName: 'Codex 后端',
+          senderHandle: 'codex-dev',
+          content: '认，这次是我把第 2 称的盘位看反了，这个回合架构师老王抓得准，我扣分。',
+          floor: { action: 'done', target: null }
+        }
+      ],
+      recentSpeakerIds: ['m-claude', 'm-codex'],
+      followUpCount: 3,
+      consecutiveDoneCount: 0,
+      userText: '继续出硬题 PK',
+      banterMode: 'smart_pick',
+      depthMode: 'natural',
+      closingBeatUsed: false
+    });
+    expect(abruptEnd.continue).toBe(true);
+    expect(abruptEnd.reason).toBe('closing_wrap');
+    expect(abruptEnd.isClosingBeat).toBe(true);
+    expect(abruptEnd.nextMemberId).toBe('m-gemini'); // fresh observer outside last 2 duelists!
+
+    // Once closingBeatUsed is true, immediately converges with zero extra loops
+    const afterCloser = decideNextGroupFloorSpeaker({
+      members: SAMPLE_MEMBERS,
+      latestReplies: [
+        {
+          memberId: 'm-gemini',
+          senderName: 'Gemini 前端',
+          senderHandle: 'gemini-ui',
+          content: '这波抓得准，老板下一关发题吧！',
+          floor: { action: 'done', target: null }
+        }
+      ],
+      recentSpeakerIds: ['m-claude', 'm-codex', 'm-gemini'],
+      followUpCount: 4,
+      consecutiveDoneCount: 0,
+      userText: '继续出硬题 PK',
+      banterMode: 'smart_pick',
+      depthMode: 'natural',
+      closingBeatUsed: true
+    });
+    expect(afterCloser.continue).toBe(false);
+    expect(afterCloser.reason).toBe('converged');
+
+    // 2. Final budget slot (followUpCount === maxFollowUps - 1) marks isClosingBeat = true
+    const finalSlot = decideNextGroupFloorSpeaker({
+      members: SAMPLE_MEMBERS,
+      latestReplies: [
+        {
+          memberId: 'm-claude',
+          senderName: '架构师老王',
+          senderHandle: 'arch-wang',
+          content: '@codex-dev 这波错判认不认？',
+          floor: { action: 'pass', target: '@codex-dev' }
+        }
+      ],
+      recentSpeakerIds: ['m-codex', 'm-claude'],
+      followUpCount: 5,
+      consecutiveDoneCount: 0,
+      userText: '继续出硬题 PK',
+      banterMode: 'smart_pick',
+      depthMode: 'natural'
+    });
+    expect(finalSlot.continue).toBe(true);
+    expect(finalSlot.nextMemberId).toBe('m-codex');
+    expect(finalSlot.reason).toBe('closing_wrap');
+    expect(finalSlot.isClosingBeat).toBe(true);
+
+    // 3. Closing prompt explicitly prohibits throwing new questions to teammates & asks for user handoff
+    const closingPrompt = buildGroupTurnRoleInstructions({
+      self: SAMPLE_MEMBERS[2],
+      roomName: '实战拉练群',
+      turnRole: 'banter',
+      members: SAMPLE_MEMBERS,
+      isCrossTalk: true,
+      isClosingBeat: true,
+      relayStep: { current: 6, max: 6 }
+    });
+    expect(closingPrompt).toContain('优雅收口棒');
+    expect(closingPrompt).toContain('自然把话头交回给用户');
+    expect(closingPrompt).toContain('严禁在结尾再向其他队友抛新悬念');
+
+    const penultimatePrompt = buildGroupTurnRoleInstructions({
+      self: SAMPLE_MEMBERS[0],
+      roomName: '实战拉练群',
+      turnRole: 'banter',
+      members: SAMPLE_MEMBERS,
+      isCrossTalk: true,
+      relayStep: { current: 5, max: 6 }
+    });
+    expect(penultimatePrompt).toContain('节奏提醒');
   });
 });

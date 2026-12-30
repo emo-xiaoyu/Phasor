@@ -462,17 +462,35 @@ export interface GroupFloorDecision {
   continue: boolean;
   nextMemberId: string | null;
   nextConsecutiveDone: number;
-  reason: 'pass' | 'open_debate' | 'challenge' | 'converged' | 'budget_reached' | 'idle';
+  reason: 'pass' | 'open_debate' | 'challenge' | 'closing_wrap' | 'converged' | 'budget_reached' | 'idle';
   reasonHint?: string;
+  /** True when the selected next turn should gracefully wrap up the round and hand the floor back to the user */
+  isClosingBeat?: boolean;
 }
 
 const ACTIVE_CHALLENGE_RE =
   /[？?]|谁能|挑出漏洞|接招|反驳|怎么看|同意吗|下一局|下一题|第一局|第二局|第三局|出题|不服|挑战|PK|质疑|轮到|该你/i;
 
+const NATURAL_USER_HANDOFF_RE =
+  /(?:老板|裁判|楼主|群主|主持人|你(?:看|来|定|选|发|出|拍板|验收|觉得|说呢)|您(?:看|来|定|拍板)|交给你|交给您|下一题|下一关|下一轮|等(?:你|您|揭晓|发题|拍板)|请(?:出题|发题|拍板|验收|定夺)|算定案|就按这个|先这样|总结一下|收工|完结|落幕|over\s+to\s+you|your\s+call|what\s+do\s+you\s+think)/i;
+
+const PEER_CONCESSION_OR_EXCHANGE_RE =
+  /(?:我认|认了|认栽|认罚|我扣分|扣分|服了|我服|抓得准|抓得稳|说得对|看反了|验错了|算你赢|确实成立|完全成立|没毛病)/i;
+
+/**
+ * Returns true when a group reply already reads like a natural handoff/wrap-up back to the user
+ * rather than stopping abruptly mid-exchange between two peers.
+ */
+export function looksLikeNaturalUserHandoff(rawText: string): boolean {
+  const cleaned = rawText.trim();
+  if (!cleaned) return false;
+  return NATURAL_USER_HANDOFF_RE.test(cleaned);
+}
+
 /**
  * Autonomous multi-turn floor controller: after every completed wave or relay turn,
  * dynamically decides whether the group conversation still has momentum (pass/open/challenge/mention)
- * and picks the most natural next speaker — or cleanly winds down once members converge.
+ * and picks the most natural next speaker — or triggers a graceful closing beat before winding down.
  */
 export function decideNextGroupFloorSpeaker(opts: {
   members: ReadonlyArray<GroupParticipantSpec>;
@@ -492,6 +510,8 @@ export function decideNextGroupFloorSpeaker(opts: {
   banterMode?: GroupBanterMode;
   depthMode?: GroupDepthMode;
   rotationCursor?: number;
+  /** True once a dedicated closing wrap beat has already executed in this round */
+  closingBeatUsed?: boolean;
 }): GroupFloorDecision {
   const banterMode: GroupBanterMode = opts.banterMode ?? 'smart_pick';
   if (banterMode === 'off') {
@@ -515,6 +535,16 @@ export function decideNextGroupFloorSpeaker(opts: {
       reason: 'budget_reached'
     };
   }
+  if (opts.closingBeatUsed) {
+    return {
+      continue: false,
+      nextMemberId: null,
+      nextConsecutiveDone: opts.consecutiveDoneCount + 1,
+      reason: 'converged'
+    };
+  }
+
+  const isFinalBudgetSlot = opts.followUpCount === maxFollowUps - 1;
 
   const nonSilentReplies = opts.latestReplies.filter((r) => !r.silent && r.content.trim().length > 0);
   if (nonSilentReplies.length === 0) {
@@ -548,6 +578,59 @@ export function decideNextGroupFloorSpeaker(opts: {
     );
   };
 
+  // Pick a natural closer when a lively peer exchange stops abruptly without handing the floor back to the user
+  const maybePickGracefulCloser = (
+    triggerContent: string,
+    triggerSenderName: string
+  ): GroupFloorDecision | null => {
+    if (opts.closingBeatUsed || opts.followUpCount < 2 || opts.followUpCount >= maxFollowUps) {
+      return null;
+    }
+    if (looksLikeNaturalUserHandoff(triggerContent)) {
+      return null;
+    }
+    const lowerTrigger = triggerContent.toLowerCase();
+    const mentionsPeerByName = candidates.some(
+      (c) =>
+        lowerTrigger.includes(c.name.toLowerCase()) ||
+        lowerTrigger.includes(c.handle.toLowerCase()) ||
+        lowerTrigger.includes(c.agentId.toLowerCase())
+    );
+    const isAbruptPeerExchange =
+      PEER_CONCESSION_OR_EXCHANGE_RE.test(triggerContent) || mentionsPeerByName;
+    if (!isAbruptPeerExchange) {
+      return null;
+    }
+
+    const cursor = Math.max(0, opts.rotationCursor ?? 0);
+    const rotated = rotateArray(candidates, cursor + opts.followUpCount);
+    const recentTail = opts.recentSpeakerIds.slice(-2);
+    const ranked = rotated
+      .map((member, rotIdx) => {
+        let score = 0;
+        if (!recentTail.includes(member.id)) score += 6;
+        if (
+          lowerTrigger.includes(member.name.toLowerCase()) ||
+          lowerTrigger.includes(member.handle.toLowerCase())
+        ) {
+          score += 3;
+        }
+        return { member, score, rotIdx };
+      })
+      .sort((a, b) => b.score - a.score || a.rotIdx - b.rotIdx);
+
+    const closer = ranked[0]?.member;
+    if (!closer) return null;
+    return {
+      continue: true,
+      nextMemberId: closer.id,
+      nextConsecutiveDone: 0,
+      reason: 'closing_wrap',
+      isClosingBeat: true,
+      reasonHint: `刚才 ${triggerSenderName} 刚把这回合聊完收住，请由你顺势用 1~2 句轻松自然的话做个收口总结（可顺手给精彩队友点赞），并把话头自然交回给用户！`
+    };
+  };
+
   // 1. Explicit `<phasor-floor action="pass" to="..."/>` wins immediately
   for (let i = nonSilentReplies.length - 1; i >= 0; i -= 1) {
     const rep = nonSilentReplies[i];
@@ -558,8 +641,11 @@ export function decideNextGroupFloorSpeaker(opts: {
           continue: true,
           nextMemberId: target.id,
           nextConsecutiveDone: 0,
-          reason: 'pass',
-          reasonHint: `${rep.senderName} 刚刚直接把话头抛给了你，请正面接招或回应！`
+          reason: isFinalBudgetSlot ? 'closing_wrap' : 'pass',
+          isClosingBeat: isFinalBudgetSlot,
+          reasonHint: isFinalBudgetSlot
+            ? `${rep.senderName} 刚刚把最后一棒抛给了你，请正面接住并用半句话自然收口，把话头交回给用户！`
+            : `${rep.senderName} 刚刚直接把话头抛给了你，请正面接招或回应！`
         };
       }
     }
@@ -582,6 +668,13 @@ export function decideNextGroupFloorSpeaker(opts: {
       nextDone >= 2 ||
       (opts.followUpCount >= 1 && !hasExplicitPeerMention)
     ) {
+      if (nonSilentReplies.length === 1) {
+        const gracefulCloser = maybePickGracefulCloser(
+          nonSilentReplies[0].content,
+          nonSilentReplies[0].senderName
+        );
+        if (gracefulCloser) return gracefulCloser;
+      }
       return {
         continue: false,
         nextMemberId: null,
@@ -636,6 +729,13 @@ export function decideNextGroupFloorSpeaker(opts: {
     explicitOpen || anyPeerMention || anyChallenge || hasOpeningMultiReplies || needsParallelBackAndForth;
 
   if (!hasNaturalMomentum) {
+    if (nonSilentReplies.length === 1) {
+      const gracefulCloser = maybePickGracefulCloser(
+        nonSilentReplies[0].content,
+        nonSilentReplies[0].senderName
+      );
+      if (gracefulCloser) return gracefulCloser;
+    }
     return {
       continue: false,
       nextMemberId: null,
@@ -665,10 +765,19 @@ export function decideNextGroupFloorSpeaker(opts: {
     continue: true,
     nextMemberId: winner.id,
     nextConsecutiveDone: allSignaledDone ? opts.consecutiveDoneCount + 1 : 0,
-    reason: anyPeerMention ? 'pass' : explicitOpen ? 'open_debate' : 'challenge',
-    reasonHint: anyPeerMention
-      ? '刚才群里有队友提到了你或抛出了新论点，请自然接招推进！'
-      : '群里讨论正热，请顺着上面最新的交锋继续推进或提出你的裁决/反击！'
+    reason: isFinalBudgetSlot
+      ? 'closing_wrap'
+      : anyPeerMention
+        ? 'pass'
+        : explicitOpen
+          ? 'open_debate'
+          : 'challenge',
+    isClosingBeat: isFinalBudgetSlot,
+    reasonHint: isFinalBudgetSlot
+      ? '这是本轮自动接力的最后一棒，请顺势接住刚才的精彩观点并自然收口，把话头交回给用户！'
+      : anyPeerMention
+        ? '刚才群里有队友提到了你或抛出了新论点，请自然接招推进！'
+        : '群里讨论正热，请顺着上面最新的交锋继续推进或提出你的裁决/反击！'
   };
 }
 
@@ -948,6 +1057,7 @@ export function buildGroupTurnRoleInstructions(opts: {
   isCrossTalk?: boolean;
   isClaimedTaskOwner?: boolean;
   isPostClaimBanter?: boolean;
+  isClosingBeat?: boolean;
   floorPromptHint?: string;
   relayStep?: { current: number; max: number };
   pipelineStage?: { index: number; total: number };
@@ -1042,17 +1152,40 @@ export function buildGroupTurnRoleInstructions(opts: {
   }
 
   if (opts.turnRole === 'banter' && opts.isCrossTalk) {
+    const isFinalBeat =
+      Boolean(opts.isClosingBeat) ||
+      Boolean(opts.relayStep && opts.relayStep.current >= opts.relayStep.max);
+    const isPenultimateBeat =
+      !isFinalBeat &&
+      Boolean(opts.relayStep && opts.relayStep.max >= 3 && opts.relayStep.current === opts.relayStep.max - 1);
     const relayMeta = opts.relayStep
-      ? `（当前自动接力第 ${opts.relayStep.current}/${opts.relayStep.max} 棒）`
-      : '';
-    lines.push(
-      `[本轮你的发言模式：多轮自然接力讨论 / 群友碰撞 (Cross-Talk)${relayMeta}]`,
-      `- ${opts.floorPromptHint || '上面队友刚刚推进了讨论或抛出了新观点，请顺着最新发言自然接招、反击、补充或收敛结论。'}`,
-      `- **自然接话、克制 @**：聚焦回应上面最值得推进的 1 个交锋点（确需指代时只提那 1 位队友，不要把群里其他人都 @ 一遍），严禁复读自己或别人已经说过的话。`,
-      `- **自然精炼**：严格控制在 **2~4 句自然口语化短话**（不写长篇大论），把讨论、PK 或方案真正往前推进一步！`,
-      `- **流控与收口**：还想让某位队友接招就在末尾附 \`<phasor-floor action="pass" to="@handle"/>\`，想继续保持热度附 \`<phasor-floor action="open"/>\`，觉得已经分出胜负/聊透/该等用户拍板就附 \`<phasor-floor action="done"/>\`；不想插话可只回 \`<phasor-react emoji="👍"/> <phasor-silent/>\`。`,
-      `- 轻量讨论接力环节严禁修改或删除工作区文件。`
-    );
+      ? `（当前自动接力第 ${opts.relayStep.current}/${opts.relayStep.max} 棒${isFinalBeat ? ' · 收口棒' : ''}）`
+      : isFinalBeat
+        ? '（收口棒）'
+        : '';
+
+    if (isFinalBeat) {
+      lines.push(
+        `[本轮你的发言模式：优雅收口棒 (Graceful Closing Beat)${relayMeta}]`,
+        `- ${opts.floorPromptHint || '这是本轮自动接力的最后一条发言（后面不再自动点名队友）。请由你顺势做个干脆漂亮的自然收尾！'}`,
+        `- **自然接住 + 漂亮收尾**：用 **1~3 句鲜活口语化短话** 先接住刚才这一回合的亮点/胜负/共识（可顺手附 \`<phasor-react emoji="👏"/>\` / \`🔥\` / \`😂\` 给上一位高光队友点赞），再用半句话自然把话头交回给用户（例如「这局算定案了，老板直接发下一关？」或「大方向齐了，你看先从哪一步落地？」）。`,
+        `- **收口铁律**：严禁在结尾再向其他队友抛新悬念、出新题或点名接招，不要出现「xxx 你怎么看？」；末尾固定附 \`<phasor-floor action="done"/>\`，且严禁修改工作区文件。`
+      );
+    } else {
+      lines.push(
+        `[本轮你的发言模式：多轮自然接力讨论 / 群友碰撞 (Cross-Talk)${relayMeta}]`,
+        `- ${opts.floorPromptHint || '上面队友刚刚推进了讨论或抛出了新观点，请顺着最新发言自然接招、反击、补充或收敛结论。'}`,
+        `- **自然接话、克制 @**：聚焦回应上面最值得推进的 1 个交锋点（确需指代时只提那 1 位队友，不要把群里其他人都 @ 一遍），严禁复读自己或别人已经说过的话。`,
+        `- **自然精炼**：严格控制在 **2~4 句自然口语化短话**（不写长篇大论），把讨论、PK 或方案真正往前推进一步！`,
+        ...(isPenultimateBeat
+          ? [
+              `- **节奏提醒**：本轮即将收口（之后最多再接 1 棒），请尽量推动本回合出结果/定结论，不要再开启全新支线。`
+            ]
+          : []),
+        `- **流控与自然收口**：还想让某位队友接招就在末尾附 \`<phasor-floor action="pass" to="@handle"/>\`，想继续保持热度附 \`<phasor-floor action="open"/>\`；如果觉得已经分出胜负/聊透/认输，附 \`<phasor-floor action="done"/>\` 时请顺手用半句话自然总结并把话头交回给用户（如「这局算过关了，老板下一题？」），避免说完半截突然冷场；不想插话可只回 \`<phasor-react emoji="👍"/> <phasor-silent/>\`。`,
+        `- 轻量讨论接力环节严禁修改或删除工作区文件。`
+      );
+    }
   } else if (opts.turnRole === 'banter' && opts.isPostClaimBanter) {
     const ownerLabel =
       opts.primaryTargetNames && opts.primaryTargetNames.length > 0
