@@ -31,7 +31,7 @@ export interface AppUpdateDownloadState {
   updatedAt: string;
 }
 
-const FALLBACK_APP_VERSION = '5.0.0';
+const FALLBACK_APP_VERSION = '5.1.0';
 const OFFICIAL_REPO_DOWNLOAD_PREFIX = '/emo-xiaoyu/Phasor/releases/download/';
 const knownAssetSha256ByUrl = new Map<string, string>();
 

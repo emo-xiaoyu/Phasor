@@ -17,6 +17,15 @@
       "category": "developer",
       "versions": [
         {
+          "version": "5.1.0",
+          "buildVersion": "13",
+          "date": "2026-12-30",
+          "localizedDescription": "Phasor v5.1.0: Autonomous Supervisor Loop (persistent DAG planning, real Git diff inspection, rework revisions with auto re-wake, isolated branch merge & porcelain supervisor strip); Deep Group Chat Context & UX overhaul (concurrent-wave continuity, cold-start hydration, Shared State Board & MCP history recall, scene presets & persona editor, IM brevity rhythm, New Topic divider, mute/listening wake, soft interjection, single-member retry & parallel worktree dispatch); plus automated Homebrew Tap & WinGet one-line installs.",
+          "downloadURL": "https://github.com/emo-xiaoyu/Phasor/releases/download/v5.1.0/Phasor-5.1.0-ios-unsigned.ipa",
+          "size": 5280000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "5.0.0",
           "buildVersion": "12",
           "date": "2026-12-30",
