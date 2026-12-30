@@ -16,6 +16,7 @@ import {
   LayoutGrid,
   Loader2,
   Merge,
+  MessageSquarePlus,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -39,6 +40,7 @@ import {
   taskSwitchVariants
 } from '../lib/motion';
 import { usePhasorStore } from '../store';
+import { GROUP_QUICK_ROLE_TAGS } from '../lib/group-scenes';
 import { AgentBrandIcon, ModelBrandIcon } from './AgentBrandIcon';
 import { AgentGroupAvatar } from './AgentGroupAvatar';
 import { MergeWorktreeModal } from './MergeWorktreeModal';
@@ -50,6 +52,7 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
   const {
     tasks,
     selectedTaskId,
+    nodesByTask,
     runsByTask,
     diffByTask,
     artifactsByTask,
@@ -76,6 +79,7 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
     useShallow((s) => ({
       tasks: s.tasks,
       selectedTaskId: s.selectedTaskId,
+      nodesByTask: s.nodesByTask,
       runsByTask: s.runsByTask,
       diffByTask: s.diffByTask,
       artifactsByTask: s.artifactsByTask,
@@ -108,6 +112,9 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
   const [stateBoardOpen, setStateBoardOpen] = useState(false);
   const [decisionDraft, setDecisionDraft] = useState('');
   const [pinningDecision, setPinningDecision] = useState(false);
+  const [startingNewTopic, setStartingNewTopic] = useState(false);
+  const [editingRoleMemberId, setEditingRoleMemberId] = useState<string | null>(null);
+  const [roleDraft, setRoleDraft] = useState('');
 
   const task = tasks.find((item) => item.id === selectedTaskId);
   const parentTask = task?.parentTaskId
@@ -121,6 +128,8 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
   useEffect(() => {
     setStateBoardOpen(false);
     setDecisionDraft('');
+    setEditingRoleMemberId(null);
+    setRoleDraft('');
   }, [selectedTaskId]);
 
   useEffect(() => {
@@ -853,10 +862,21 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
                 (x) => x.enabled !== false
               ).length;
               const canMute = isMuted || activeCount > 1;
+              const shortRole = m.roleSummary?.trim() ? m.roleSummary.split('·')[0].trim() : '';
+              const isEditingRole = editingRoleMemberId === m.id;
+              const saveMemberRole = (nextRole: string) => {
+                const nextMembers = task.groupConfig!.members.map((x) =>
+                  x.id === m.id ? { ...x, roleSummary: nextRole.trim() } : x
+                );
+                void api.updateTask(task.id, {
+                  groupConfig: { ...task.groupConfig!, members: nextMembers }
+                });
+                setEditingRoleMemberId(null);
+              };
               return (
                 <span
                   key={m.id}
-                  className={`group/mbr inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium shadow-2xs transition ${
+                  className={`group/mbr relative inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium shadow-2xs transition ${
                     isMuted
                       ? 'border-dashed border-slate-200/90 bg-slate-100/75 text-slate-400 hover:border-sky-300'
                       : 'border-slate-200/90 bg-white text-slate-700 hover:border-sky-300'
@@ -871,8 +891,8 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
                           ? `${m.name} 当前旁听静音中，点击可 @${m.handle} 唤醒定向回复`
                           : `${m.name} is listening (muted); click to @${m.handle} to wake`
                         : locale === 'zh'
-                          ? `点击 @${m.handle}（${m.name}）定向提问，其余成员自由抢麦接话`
-                          : `Click to @${m.handle} (${m.name}); others chime in freely`
+                          ? `点击 @${m.handle}（${m.name}${m.roleSummary ? ` · ${m.roleSummary}` : ''}）定向提问，其余成员自由抢麦接话`
+                          : `Click to @${m.handle} (${m.name}${m.roleSummary ? ` · ${m.roleSummary}` : ''}); others chime in freely`
                     }
                     className="inline-flex items-center gap-1.5"
                   >
@@ -886,11 +906,31 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
                     >
                       {m.name}
                     </span>
+                    {shortRole && !isMuted && (
+                      <span className="max-w-[72px] truncate rounded bg-slate-100 px-1 py-0 text-[9.5px] font-medium text-slate-500">
+                        {shortRole}
+                      </span>
+                    )}
                     {isMuted && (
                       <span className="rounded bg-slate-200/80 px-1 py-0 text-[9px] font-semibold text-slate-500">
                         {t.botFleet.group.memberListeningBadge}
                       </span>
                     )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isEditingRole) {
+                        setEditingRoleMemberId(null);
+                      } else {
+                        setEditingRoleMemberId(m.id);
+                        setRoleDraft(m.roleSummary ?? '');
+                      }
+                    }}
+                    title={t.botFleet.group.editRoleBtn}
+                    className="hidden rounded-full p-0.5 text-slate-400 transition group-hover/mbr:inline-flex hover:bg-sky-50 hover:text-sky-700"
+                  >
+                    <Pencil className="h-2.5 w-2.5" />
                   </button>
                   {canMute && (
                     <button
@@ -935,6 +975,83 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
                     >
                       <X className="h-2.5 w-2.5" />
                     </button>
+                  )}
+
+                  {isEditingRole && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label="Close role editor"
+                        onClick={() => setEditingRoleMemberId(null)}
+                        className="fixed inset-0 z-30 cursor-default"
+                      />
+                      <div className="absolute left-0 top-full z-40 mt-1.5 w-[280px] rounded-2xl border border-slate-200/90 bg-white/98 p-3 text-left shadow-xl backdrop-blur-md">
+                        <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-700">
+                          <span className="truncate">
+                            {m.name} · {t.botFleet.group.rolePopoverTitle}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setEditingRoleMemberId(null)}
+                            className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                        <div className="mb-2 flex flex-wrap gap-1">
+                          {GROUP_QUICK_ROLE_TAGS.map((tag) => {
+                            const val = locale === 'zh' ? tag.zh : tag.en;
+                            const label = val.split('·')[0].trim();
+                            const selected = roleDraft.trim() === val;
+                            return (
+                              <button
+                                key={val}
+                                type="button"
+                                onClick={() => saveMemberRole(val)}
+                                className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
+                                  selected
+                                    ? 'border-sky-300 bg-sky-50 text-sky-800'
+                                    : 'border-slate-200 bg-slate-50/80 text-slate-600 hover:border-sky-300 hover:bg-white'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={roleDraft}
+                            onChange={(e) => setRoleDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                saveMemberRole(roleDraft);
+                              }
+                            }}
+                            placeholder={t.botFleet.group.rolePopoverPlaceholder}
+                            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50/80 px-2 py-1 text-[11px] text-slate-700 outline-none focus:border-sky-400 focus:bg-white"
+                          />
+                          {roleDraft.trim() && (
+                            <button
+                              type="button"
+                              onClick={() => saveMemberRole('')}
+                              className="rounded-lg border border-slate-200 px-1.5 py-1 text-[10px] font-medium text-slate-500 hover:bg-slate-100"
+                            >
+                              {t.botFleet.group.rolePopoverClear}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => saveMemberRole(roleDraft)}
+                            className="rounded-lg bg-slate-900 px-2 py-1 text-[10px] font-semibold text-white hover:bg-slate-800"
+                          >
+                            {t.botFleet.group.rolePopoverSave}
+                          </button>
+                        </div>
+                      </div>
+                    </>
                   )}
                 </span>
               );
@@ -1079,7 +1196,27 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
               const activeClaimsCount = claims.filter(
                 (c) => c.status === 'claimed' || c.status === 'running'
               ).length;
-              const rawArtifacts = artifactsByTask[task.id] ?? [];
+              const taskNodesList = nodesByTask[task.id] ?? [];
+              let latestClearNodeTime = '';
+              const preClearNodeIds = new Set<string>();
+              let latestClearIdx = -1;
+              for (let i = taskNodesList.length - 1; i >= 0; i -= 1) {
+                if (taskNodesList[i].meta?.sessionCleared) {
+                  latestClearIdx = i;
+                  latestClearNodeTime = taskNodesList[i].createdAt;
+                  break;
+                }
+              }
+              if (latestClearIdx >= 0) {
+                for (let i = 0; i <= latestClearIdx; i += 1) {
+                  preClearNodeIds.add(taskNodesList[i].id);
+                }
+              }
+              const rawArtifacts = (artifactsByTask[task.id] ?? []).filter((art) => {
+                if (latestClearIdx < 0) return true;
+                if (art.sourceNodeId && preClearNodeIds.has(art.sourceNodeId)) return false;
+                return !latestClearNodeTime || art.createdAt > latestClearNodeTime;
+              });
               const uniqueArtifacts: Array<{ filePath: string; changeType: string }> = [];
               const seenArtPaths = new Set<string>();
               for (const art of [...rawArtifacts].reverse()) {
@@ -1104,7 +1241,26 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
               };
 
               return (
-                <div className="relative">
+                <>
+                  <button
+                    type="button"
+                    disabled={startingNewTopic}
+                    onClick={async () => {
+                      if (startingNewTopic) return;
+                      setStartingNewTopic(true);
+                      try {
+                        await api.startNewAgentGroupTopic(task.id);
+                      } finally {
+                        setStartingNewTopic(false);
+                      }
+                    }}
+                    title={t.botFleet.group.newTopicTip}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-slate-600 shadow-2xs transition hover:border-emerald-300 hover:bg-emerald-50/40 hover:text-emerald-700 disabled:opacity-50"
+                  >
+                    <MessageSquarePlus className="h-3 w-3 text-emerald-600" />
+                    <span>{t.botFleet.group.newTopicBtn}</span>
+                  </button>
+                  <div className="relative">
                   <button
                     type="button"
                     onClick={() => setStateBoardOpen((v) => !v)}
@@ -1286,6 +1442,7 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
                     </>
                   )}
                 </div>
+                </>
               );
             })()}
 

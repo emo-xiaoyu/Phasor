@@ -3204,6 +3204,32 @@ function EventCard({
     );
   }
 
+  if (node.type === 'status' && node.meta?.kind === 'group_new_topic') {
+    const topicTitle =
+      typeof node.meta?.topicTitle === 'string' && node.meta.topicTitle.trim()
+        ? node.meta.topicTitle.trim()
+        : null;
+    return (
+      <div className="phasor-animate-in flex items-center gap-3 py-2.5">
+        <div className="h-px flex-1 bg-gradient-to-r from-transparent via-emerald-200/90 to-emerald-200/90" />
+        <div className="inline-flex max-w-[90%] items-center gap-1.5 rounded-full border border-emerald-200/90 bg-emerald-50/80 px-3 py-1 text-[11px] font-medium text-emerald-800 shadow-2xs">
+          <MessageSquarePlus className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+          <span className="truncate">
+            {topicTitle
+              ? locale === 'zh'
+                ? `新话题：${topicTitle}`
+                : `New Topic: ${topicTitle}`
+              : t.botFleet.group.newTopicDivider}
+          </span>
+          <span className="shrink-0 font-mono text-[10px] text-emerald-600/70">
+            {formatShortTime(node.createdAt)}
+          </span>
+        </div>
+        <div className="h-px flex-1 bg-gradient-to-l from-transparent via-emerald-200/90 to-emerald-200/90" />
+      </div>
+    );
+  }
+
   if (node.type === 'status' && node.meta?.sessionCleared) {
     const isZh = locale === 'zh';
     return (

@@ -28,6 +28,11 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { resolveAgentSelectionDefaults } from '../lib/agent-defaults';
 import { usePhasorStore } from '../store';
+import {
+  applyGroupSceneRoles,
+  GROUP_SCENE_PRESETS,
+  type GroupScenePresetId
+} from '../lib/group-scenes';
 import { AgentBrandIcon } from './AgentBrandIcon';
 import { FolderPickerModal } from './FolderPickerModal';
 
@@ -255,6 +260,7 @@ export function AgentGroupLobbyView() {
   const [groupTitle, setGroupTitle] = useState('');
   const [roundMode, setRoundMode] = useState<GroupRoundMode>('parallel_burst');
   const [banterMode, setBanterMode] = useState<GroupBanterMode>('smart_pick');
+  const [scenePreset, setScenePreset] = useState<GroupScenePresetId>('free_chat');
   const [systemPrompt, setSystemPrompt] = useState('');
   const [members, setMembers] = useState<DraftMember[]>([]);
   const [initialPrompt, setInitialPrompt] = useState('');
@@ -333,7 +339,7 @@ export function AgentGroupLobbyView() {
       const effectiveProfileId = elig?.viaProviderId
         ? `provider:${elig.viaProviderId}`
         : defaults.profileId;
-      return [
+      const next = [
         ...prev,
         {
           id: `mbr-${agentId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
@@ -345,6 +351,9 @@ export function AgentGroupLobbyView() {
           model: defaults.model
         }
       ];
+      return scenePreset === 'free_chat'
+        ? next
+        : applyGroupSceneRoles(scenePreset, next, isZh ? 'zh' : 'en', false);
     });
   };
 
@@ -385,6 +394,15 @@ export function AgentGroupLobbyView() {
       // Fallback to web folder picker modal
     }
     setShowFolderPicker(true);
+  };
+
+  const handleSelectScenePreset = (presetId: GroupScenePresetId) => {
+    setScenePreset(presetId);
+    const preset = GROUP_SCENE_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setRoundMode(preset.recommendedRoundMode);
+    setSystemPrompt(isZh ? preset.systemPromptZh : preset.systemPromptEn);
+    setMembers((prev) => applyGroupSceneRoles(presetId, prev, isZh ? 'zh' : 'en', false));
   };
 
   const handleStartGroup = async (e?: React.FormEvent) => {
@@ -703,6 +721,11 @@ export function AgentGroupLobbyView() {
                     >
                       <AgentBrandIcon agentId={m.agentId} size={12} />
                       <span>{m.name}</span>
+                      {m.roleSummary.trim() && (
+                        <span className="max-w-[84px] truncate rounded bg-white/80 px-1 text-[9.5px] font-medium text-sky-700">
+                          {m.roleSummary.split('·')[0].trim()}
+                        </span>
+                      )}
                       <span className="font-mono text-[10px] text-sky-600/80">@{m.handle}</span>
                       <button
                         type="button"
@@ -724,6 +747,31 @@ export function AgentGroupLobbyView() {
                     {showAdvancedRoster ? agText.lobbyHideRoster : agText.lobbyCustomizeRoster}
                   </span>
                 </button>
+              </div>
+
+              {/* 1-Click Group Scene Presets (auto-assigns complementary persona tension) */}
+              <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2">
+                <span className="text-[10.5px] font-semibold text-slate-400">
+                  {gText.scenePresetLabel}:
+                </span>
+                {GROUP_SCENE_PRESETS.map((preset) => {
+                  const active = scenePreset === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleSelectScenePreset(preset.id)}
+                      title={isZh ? preset.descZh : preset.descEn}
+                      className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold transition ${
+                        active
+                          ? 'border-sky-300 bg-sky-50 text-sky-800 shadow-2xs'
+                          : 'border-slate-200/80 bg-slate-50/70 text-slate-600 hover:border-slate-300 hover:bg-white'
+                      }`}
+                    >
+                      {isZh ? preset.labelZh : preset.labelEn}
+                    </button>
+                  );
+                })}
               </div>
 
               {showAdvancedRoster && (

@@ -673,6 +673,21 @@ export function registerTaskRoutes(
     }
   });
 
+  app.post('/api/tasks/:id/group/new-topic', async (c) => {
+    let topicTitle: string | undefined;
+    try {
+      const body = (await c.req.json()) as { topicTitle?: unknown };
+      if (typeof body?.topicTitle === 'string' && body.topicTitle.trim()) {
+        topicTitle = body.topicTitle.trim();
+      }
+    } catch {
+      // Optional JSON body
+    }
+    const result = runtime.startNewGroupTopic(c.req.param('id'), { topicTitle });
+    if (!result) return c.json({ error: 'Group task not found' }, 404);
+    return c.json(result, 201);
+  });
+
   app.post('/api/tasks/:id/group/spawn-worktree', async (c) => {
     let body: unknown = {};
     try {

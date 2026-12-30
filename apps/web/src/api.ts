@@ -621,6 +621,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(prompt ? { prompt } : {})
     }),
+  startNewAgentGroupTopic: (taskId: string, topicTitle?: string) =>
+    request<{ task: Task; node: EventNode }>(
+      `/api/tasks/${encodeURIComponent(taskId)}/group/new-topic`,
+      {
+        method: 'POST',
+        body: JSON.stringify(topicTitle ? { topicTitle } : {})
+      }
+    ),
   pinAgentGroupDecision: (
     taskId: string,
     input: { content: string; sourceNodeId?: string | null; authorName?: string | null }
