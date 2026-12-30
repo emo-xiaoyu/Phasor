@@ -4,7 +4,7 @@
 
 # Phasor
 
-**Local-First Cross-Platform Multi-Agent Orchestration Workbench & Desktop Floating Agent Hub**
+**Local-First Multi-Agent Group Chat, Orchestration Workbench & Desktop Floating Agent Hub**
 
 <p>
   <strong>English</strong> · <a href="./README.zh-CN.md"><strong>简体中文</strong></a>
@@ -12,6 +12,7 @@
 
 <p>
   <a href="https://github.com/emo-xiaoyu/Phasor/releases"><img src="https://img.shields.io/github/v/release/emo-xiaoyu/Phasor?include_prereleases&style=flat-square&color=10B981&label=Release" alt="GitHub Release" /></a>
+  <a href="#-native-multi-agent-group-chat"><img src="https://img.shields.io/badge/Agent_Group_Chat-Autonomous_Multi--Turn-D97706?style=flat-square" alt="Native Multi-Agent Group Chat" /></a>
   <a href="#-desktop-floating-agent-hub-mini-hud"><img src="https://img.shields.io/badge/Desktop_Agent_Hub-8_Forms_%C2%B7_13_Bots-F59E0B?style=flat-square" alt="Desktop Floating Agent Hub" /></a>
   <a href="https://appimage.github.io/Phasor/"><img src="https://img.shields.io/badge/AppImageHub-Listed-2C974B?style=flat-square&logo=linux&logoColor=white" alt="Listed on AppImageHub" /></a>
   <a href="https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json"><img src="https://img.shields.io/badge/iOS-AltStore_Source-007AFF?style=flat-square&logo=apple&logoColor=white" alt="iOS AltStore Source" /></a>
@@ -25,6 +26,7 @@
 </p>
 
 <p>
+  <a href="#-native-multi-agent-group-chat"><strong>💬 Agent Group Chat</strong></a> ·
   <a href="#-desktop-floating-agent-hub-mini-hud"><strong>🫧 Desktop Agent Hub</strong></a> ·
   <a href="#-live-walkthroughs">Walkthroughs</a> ·
   <a href="#-multi-platform-downloads">Downloads &amp; Mobile Apps</a> ·
@@ -37,12 +39,34 @@
 
 <br />
 
-<img src="./docs/assets/phasor-hero-desktop-mobile.png" alt="Phasor — Desktop and Mobile Local-First Multi-Agent Orchestration Workbench" width="100%" />
+<img src="./docs/assets/phasor-hero-desktop-mobile.png" alt="Phasor v5.0 — Native Multi-Agent Group Chat, Orchestration Workbench and Mobile Companion" width="100%" />
 
 </div>
 
 > [!TIP]
-> **✨ New Spotlight · Desktop Floating Agent Hub (Mini HUD)** — Keep **13 AI coding agents** right on your desktop with **Desk Pet Strip** (borderless living bots perched above your taskbar) and **Edge Capsule** (whisper-slim side pill with quota rings & in-place approvals). Drag &amp; drop text or files onto any floating agent to dispatch runs, approve permissions without switching windows, and switch across 8 curated edge forms! **[Explore Desktop Agent Hub ↓](#-desktop-floating-agent-hub-mini-hud)**
+> **✨ v5.0 Flagship Spotlight · Native Multi-Agent Group Chat (`Agent Group Chat`)** — Bring **Antigravity, Claude Code, Codex CLI, WorkBuddy, Qwen Code, Gemini, OMP**, and more into a single autonomous room! Send one message for concurrent opening bursts followed by natural **multi-turn `<phasor-floor/>` peer debates**, capability-aware **exclusive task auto-claim** with browser/desktop resource locks, **12 Porcelain 3D animated reactions**, and live inline HTML/SVG/image previews! **[Explore Agent Group Chat ↓](#-native-multi-agent-group-chat)**
+
+---
+
+## 💬 Native Multi-Agent Group Chat
+
+> Put multiple AI coding engines in one shared room so they read each other's replies, debate architectures across autonomous turns, claim open tasks exclusively without collisions, and render interactive previews directly in the thread (**Top Bar → Agent Group Chat**).
+
+<div align="center">
+  <img src="./docs/assets/screenshot-agent-group-chat-showcase-en.png" alt="Phasor Native Multi-Agent Group Chat — Autonomous Multi-Turn Floor, Quota-Gated Creation, 3D Reactions & Exclusive Resource Locks" width="100%" />
+</div>
+
+- **🗣️ Parallel Opening + Autonomous Multi-Turn Floor (`<phasor-floor/>`)**: Every member replies to unmentioned prompts concurrently, then naturally hands off the floor across turns (**Concise / Natural / Deep** depth modes) so agents critique, complement, and converge without manual nudging; `@mention` a member for a targeted primary answer followed by ambient peer banter.
+- **🎯 Capability-Aware Exclusive Auto-Claim & Per-Round Resource Locks**: Open tasks automatically go to the first capable agent with silent peer preemption and post-claim bystander reactions, backed by exclusive per-round locks on `phasor_browser_*` and `phasor_computer_*` MCP tools plus automatic Browser Inspector expansion on origin approvals.
+- **⚡ Quota-Gated Instant Setup & Porcelain 3D Reactions**: Pick members from an official brand icon grid with live authentication and remaining-quota verification (blocking exhausted or unauthenticated engines before entry), enjoy **12 GPU-composited Porcelain 3D animated SVG reactions**, composite multi-agent avatars, frameless inline `@agent` icons, smart automatic titling, a minimal single-row composer, and refactored **Bot Groups** with shared `GROUP_MEMORY.md` & isolated Worktree dispatch.
+
+<details>
+<summary><strong>View live Phasor v5.0 Agent Group Chat desktop screenshot (with inline interactive preview &amp; telemetry HUD)</strong></summary>
+<br />
+<div align="center">
+  <img src="./docs/assets/screenshot-agent-group-chat.png" alt="Phasor v5.0 Live Agent Group Chat Workbench Screenshot" width="100%" />
+</div>
+</details>
 
 ---
 
@@ -123,9 +147,9 @@ Download ready-to-run desktop installers (bundled with the standalone local back
 
 ## ✨ Key Features & Screenshots
 
-### 1. Multi-Agent Orchestration 2.0, AI Agent Arena & Automated PR/CI Loop
+### 1. Multi-Agent Orchestration 2.0, Segmented Subagent Mission Console & AI Agent Arena
 
-- **Four Orchestration Topologies**: Run agents in **Parallel (`parallel`)**, **Sequential Pipeline (`pipeline`)**, **Staged Fan-Out/Fan-In DAG (`dag`)**, or **Bounded Critic Revision Loops (`loop`)** via manual `@claude @codex @omp` mentions or autonomous `phasor_delegate_agents` calls.
+- **Four Orchestration Topologies & Segmented Subagent Console**: Run agents in **Parallel (`parallel`)**, **Sequential Pipeline (`pipeline`)**, **Staged Fan-Out/Fan-In DAG (`dag`)**, or **Bounded Critic Revision Loops (`loop`)** via manual `@claude @codex @omp` mentions or autonomous `phasor_delegate_agents` calls, with a redesigned **Segmented Mission Console** tracking live internal subagent steps.
 - **AI Agent Arena (`ArenaModal`)**: Dispatch the same requirement to 2–3 engines concurrently in isolated Git Worktrees with automated test verification, compare unified diffs, test pass badges, wall-clock duration, and token cost side by side, and adopt the winning implementation into `main` while cleaning up remaining worktrees in one click.
 - **Isolated Collaborative Sub-Topics & One-Click PR + Live CI Auto-Fix**: Spawn parallel code-editing workers in isolated Git Worktrees (`phasor/sub-*` branches), draft & open GitHub/GitLab Pull Requests directly from the workbench, monitor live CI checks, and automatically feed failing CI logs back to your active agent for fix-and-push recovery.
 
@@ -147,9 +171,9 @@ Download ready-to-run desktop installers (bundled with the standalone local back
 
 ---
 
-### 3. Universal Inline Previews, Browser Subagent HUD & Lossless Undo
+### 3. Universal Inline Previews, Diffusion Latent Decode Loader & Browser Subagent HUD
 
-- **Rich Interactive Rendering Across All Engines**: Regardless of the active agent (**Antigravity, Claude Code, Codex CLI, Qwen Code, Grok, WorkBuddy, CodeBuddy, OMP, OpenCode, Pi, DeepSeek Harness**, or custom ACP agents), chat streams natively render interactive `html-preview` / `html` / `jsx` / `mermaid` / `svg` / Three.js 3D cards, **Excel / Word / PowerPoint / PDF** previews, and local audio/video.
+- **Rich Interactive Rendering Across All Engines**: Regardless of the active agent (**Antigravity, Claude Code, Codex CLI, Qwen Code, Grok, WorkBuddy, CodeBuddy, OMP, OpenCode, Pi, DeepSeek Harness**, or custom ACP agents), chat streams natively render interactive `html-preview` / `html` / `jsx` / `mermaid` / `svg` / Three.js 3D cards, **Excel / Word / PowerPoint / PDF** previews, and generated images — unified with a **Diffusion Latent Matrix Decode Loader** and diagonal shutter reveal transition.
 - **Live Browser Activity HUD & Reusable Recipes**: Built-in CDP browser workbench with live action HUD, Set-of-Mark (SoM) visual grounding, Origin Guard approvals, timeline drawer, and one-click recording of browser timelines into replayable `phasor_browser_recipes`.
 - **Effortless Long-Session Navigation**: Global **`Ctrl+K` Command Palette & Cross-Session Full-Text Search**, floating **Turn Navigator**, one-click **Lossless Undo back to Composer**, and zero-reflow 5-in-1 right Inspector (`Files / Git / Process Tree / Browser / Terminal`) with 120fps `rAF` splitter dragging.
 
@@ -180,9 +204,9 @@ An infinite 2D canvas powered by `@xyflow/react` where you can arrange live sess
 
 ---
 
-### 6. Warm Alabaster UI, Porcelain Silk Motion, Theme Packs & Local Plugin Studio
+### 6. Warm Alabaster UI, Porcelain Telemetry HUD, Theme Packs & Local Plugin Studio
 
-- **Warm Alabaster & Porcelain Silk Motion System**: Unified `#F6F4EF` Warm Alabaster porcelain surface system paired with high-damping, zero-wobble spring physics (`150ms–260ms`), zero-reflow spatial panel rails, shared-layout sliding pills, and full exit lifecycles across every modal, drawer, popover, and context menu.
+- **Warm Alabaster, Porcelain Silk Motion & Telemetry Instrument HUD**: Unified `#F6F4EF` Warm Alabaster porcelain surface system paired with high-damping, zero-wobble spring physics (`150ms–260ms`), a warm **Tactile Porcelain Telemetry Instrument HUD** (3×3 optical LED matrix, `RUN`/`GATE` monospace badge, and live elapsed timer), zero-reflow spatial panel rails, and full exit lifecycles across every modal, drawer, and popover.
 - **Zero-Code Theme Packs & Local Plugin Marketplace**: Switch between official porcelain theme packs (`Warm Alabaster`, `Studio Porcelain`, `Minimal Obsidian Porcelain`, `Liquid Glass`), or scaffold zero-PR local plugins & themes running inside an isolated worker host (bundled with Golden Batch engineering plugins: `arch-radar`, `dep-audit`, `pr-guard`, `api-studio`).
 
 <div align="center">
@@ -191,7 +215,7 @@ An infinite 2D canvas powered by `@xyflow/react` where you can arrange live sess
 
 ---
 
-### 7. 13+ Engine Management, Isolated Account Pools & Usage Analytics
+### 7. 14+ Engine Management, Isolated Account Pools & Usage Analytics
 
 - **Unified Engines & Providers Hub**: Detect, install, and upgrade CLIs in one click; configure official OAuth, API keys, or in-memory third-party provider routing (`OpenAI` / `Anthropic` / `OpenAI Responses`) without mutating native CLI config files; monitor 5h/weekly quota windows with optional auto-fallback.
 - **Usage & Cost Analytics**: Local analytics for run counts, success rates, token consumption, 12-week activity heatmaps, and estimated **USD / CNY** cost with CSV/JSON export.
