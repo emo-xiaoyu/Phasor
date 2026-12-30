@@ -11,6 +11,7 @@ import {
   FileText,
   GitBranch,
   GitMerge,
+  Headphones,
   Layers,
   LayoutGrid,
   Loader2,
@@ -23,6 +24,7 @@ import {
   Square,
   Trash2,
   Users,
+  Volume2,
   X
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -845,43 +847,98 @@ export function ChatView({ onMobileBack }: { onMobileBack?: () => void } = {}) {
               <Users className="h-3 w-3" />
               <span>{locale === 'zh' ? 'Agent 群聊' : 'Agent Group'}</span>
             </span>
-            {task.groupConfig.members.map((m) => (
-              <span
-                key={m.id}
-                className="group/mbr inline-flex items-center gap-1 rounded-full border border-slate-200/90 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 shadow-2xs transition hover:border-sky-300"
-              >
-                <button
-                  type="button"
-                  onClick={() => insertTextIntoComposer(task.id, `@${m.handle} `)}
-                  title={
-                    locale === 'zh'
-                      ? `点击 @${m.handle}（${m.name}）定向提问，其余成员自由抢麦接话`
-                      : `Click to @${m.handle} (${m.name}); others chime in freely`
-                  }
-                  className="inline-flex items-center gap-1.5"
+            {task.groupConfig.members.map((m) => {
+              const isMuted = m.enabled === false;
+              const activeCount = task.groupConfig!.members.filter(
+                (x) => x.enabled !== false
+              ).length;
+              const canMute = isMuted || activeCount > 1;
+              return (
+                <span
+                  key={m.id}
+                  className={`group/mbr inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium shadow-2xs transition ${
+                    isMuted
+                      ? 'border-dashed border-slate-200/90 bg-slate-100/75 text-slate-400 hover:border-sky-300'
+                      : 'border-slate-200/90 bg-white text-slate-700 hover:border-sky-300'
+                  }`}
                 >
-                  <AgentBrandIcon agentId={m.agentId} size={15} />
-                  <span className="max-w-[100px] truncate font-semibold text-slate-800">
-                    {m.name}
-                  </span>
-                </button>
-                {task.groupConfig!.members.length > 1 && (
                   <button
                     type="button"
-                    onClick={() => {
-                      const nextMembers = task.groupConfig!.members.filter((x) => x.id !== m.id);
-                      void api.updateTask(task.id, {
-                        groupConfig: { ...task.groupConfig!, members: nextMembers }
-                      });
-                    }}
-                    title={locale === 'zh' ? '移出此群聊' : 'Remove from group'}
-                    className="hidden rounded-full p-0.5 text-slate-400 group-hover/mbr:inline-flex hover:bg-rose-50 hover:text-rose-600"
+                    onClick={() => insertTextIntoComposer(task.id, `@${m.handle} `)}
+                    title={
+                      isMuted
+                        ? locale === 'zh'
+                          ? `${m.name} 当前旁听静音中，点击可 @${m.handle} 唤醒定向回复`
+                          : `${m.name} is listening (muted); click to @${m.handle} to wake`
+                        : locale === 'zh'
+                          ? `点击 @${m.handle}（${m.name}）定向提问，其余成员自由抢麦接话`
+                          : `Click to @${m.handle} (${m.name}); others chime in freely`
+                    }
+                    className="inline-flex items-center gap-1.5"
                   >
-                    <X className="h-2.5 w-2.5" />
+                    <span className={isMuted ? 'opacity-55' : ''}>
+                      <AgentBrandIcon agentId={m.agentId} size={15} />
+                    </span>
+                    <span
+                      className={`max-w-[100px] truncate font-semibold ${
+                        isMuted ? 'text-slate-400' : 'text-slate-800'
+                      }`}
+                    >
+                      {m.name}
+                    </span>
+                    {isMuted && (
+                      <span className="rounded bg-slate-200/80 px-1 py-0 text-[9px] font-semibold text-slate-500">
+                        {t.botFleet.group.memberListeningBadge}
+                      </span>
+                    )}
                   </button>
-                )}
-              </span>
-            ))}
+                  {canMute && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextMembers = task.groupConfig!.members.map((x) =>
+                          x.id === m.id ? { ...x, enabled: isMuted } : x
+                        );
+                        void api.updateTask(task.id, {
+                          groupConfig: { ...task.groupConfig!, members: nextMembers }
+                        });
+                      }}
+                      title={
+                        isMuted
+                          ? t.botFleet.group.memberUnmute
+                          : t.botFleet.group.memberMute
+                      }
+                      className={
+                        isMuted
+                          ? 'inline-flex rounded-full p-0.5 text-amber-600 transition hover:bg-amber-50'
+                          : 'hidden rounded-full p-0.5 text-slate-400 transition group-hover/mbr:inline-flex hover:bg-slate-100 hover:text-slate-700'
+                      }
+                    >
+                      {isMuted ? (
+                        <Headphones className="h-2.5 w-2.5" />
+                      ) : (
+                        <Volume2 className="h-2.5 w-2.5" />
+                      )}
+                    </button>
+                  )}
+                  {task.groupConfig!.members.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextMembers = task.groupConfig!.members.filter((x) => x.id !== m.id);
+                        void api.updateTask(task.id, {
+                          groupConfig: { ...task.groupConfig!, members: nextMembers }
+                        });
+                      }}
+                      title={locale === 'zh' ? '移出此群聊' : 'Remove from group'}
+                      className="hidden rounded-full p-0.5 text-slate-400 group-hover/mbr:inline-flex hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  )}
+                </span>
+              );
+            })}
 
             <div className="relative">
               <button
