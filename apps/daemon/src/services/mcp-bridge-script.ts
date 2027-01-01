@@ -110,21 +110,16 @@ async function callDaemonMcp(payload) {
 }
 
 async function listAllTools() {
-  const merged = [...LOCAL_TOOLS];
-  const seen = new Set(LOCAL_TOOL_NAMES);
   try {
     const rpc = await callDaemonMcp({ jsonrpc: '2.0', id: 'list', method: 'tools/list', params: {} });
-    const daemonTools = rpc && rpc.result && Array.isArray(rpc.result.tools) ? rpc.result.tools : [];
-    for (const tool of daemonTools) {
-      if (tool && typeof tool.name === 'string' && !seen.has(tool.name)) {
-        seen.add(tool.name);
-        merged.push(tool);
-      }
+    const daemonTools = rpc && rpc.result && Array.isArray(rpc.result.tools) ? rpc.result.tools : null;
+    if (daemonTools && daemonTools.length > 0) {
+      return daemonTools;
     }
   } catch {
-    // Keep local workbench tools available even if daemon MCP probe temporarily fails
+    // Fall back to minimal local workbench tools only when daemon MCP endpoint is unreachable
   }
-  return merged;
+  return [...LOCAL_TOOLS];
 }
 
 async function handleLocalToolCall(name, args) {
@@ -239,15 +234,6 @@ rl.on('line', async (line) => {
   if (method === 'tools/call') {
     const toolName = params && params.name;
     const rawArgs = (params && params.arguments) || {};
-    if (LOCAL_TOOL_NAMES.has(toolName)) {
-      try {
-        const data = await handleLocalToolCall(toolName, rawArgs);
-        send({ id, result: { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] } });
-      } catch (err) {
-        send({ id, result: { isError: true, content: [{ type: 'text', text: err && err.message ? err.message : String(err) }] } });
-      }
-      return;
-    }
     try {
       const forwardedArgs = TASK_ID && rawArgs && !rawArgs.taskId ? { ...rawArgs, taskId: TASK_ID } : rawArgs;
       const rpc = await callDaemonMcp({
@@ -264,6 +250,16 @@ rl.on('line', async (line) => {
         send({ id, result: { isError: true, content: [{ type: 'text', text: 'Empty response from Phasor daemon MCP.' }] } });
       }
     } catch (err) {
+      if (LOCAL_TOOL_NAMES.has(toolName)) {
+        try {
+          const data = await handleLocalToolCall(toolName, rawArgs);
+          send({ id, result: { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] } });
+          return;
+        } catch (fallbackErr) {
+          send({ id, result: { isError: true, content: [{ type: 'text', text: fallbackErr && fallbackErr.message ? fallbackErr.message : String(fallbackErr) }] } });
+          return;
+        }
+      }
       send({ id, result: { isError: true, content: [{ type: 'text', text: err && err.message ? err.message : String(err) }] } });
     }
     return;
