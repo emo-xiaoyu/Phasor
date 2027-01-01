@@ -1051,6 +1051,19 @@ export type SupervisorStatus = z.infer<typeof SupervisorStatusSchema>;
 export const SupervisorWakeModeSchema = z.enum(['batch', 'each_worker']);
 export type SupervisorWakeMode = z.infer<typeof SupervisorWakeModeSchema>;
 
+export const StructuredHandoverVerdictSchema = z.enum(['pass', 'revise', 'info']);
+export type StructuredHandoverVerdict = z.infer<typeof StructuredHandoverVerdictSchema>;
+
+export const StructuredHandoverEnvelopeSchema = z.object({
+  summary: z.string().default(''),
+  conclusions: z.array(z.string()).default([]),
+  touchedFiles: z.array(z.string()).default([]),
+  risks: z.array(z.string()).default([]),
+  verification: z.string().nullable().default(null),
+  verdict: StructuredHandoverVerdictSchema.nullable().default(null)
+});
+export type StructuredHandoverEnvelope = z.infer<typeof StructuredHandoverEnvelopeSchema>;
+
 export const SupervisorStateSchema = z.object({
   enabled: z.boolean().default(false),
   status: SupervisorStatusSchema.default('idle'),

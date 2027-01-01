@@ -49,6 +49,7 @@ import {
   buildSupervisorCoordinatorHint,
   buildSupervisorIncrementalWakePrompt,
   captureGitDiff,
+  captureReadOnlyWorkspaceSnapshot,
   captureWorktreeComparisonDiff,
   collectAgentSwitchContextNodes,
   commitWorktreeChanges,
@@ -58,8 +59,10 @@ import {
   deriveSmartConversationTitle,
   EventTreeStore,
   extractAttachmentRefsFromText,
+  extractInlineHandoverEnvelope,
   extractReactionDirectives,
   formatGroupContextWindowSections,
+  formatStructuredHandoverEnvelope,
   getGroupDepthMaxFollowUps,
   getReadySupervisorItems,
   getSupervisorProgress,
@@ -69,19 +72,23 @@ import {
   type GroupParticipantSpec,
   type GroupSharedStateBoardInput,
   isExplicitParallelWorkSplit,
+  isMutatingReadOnlyApprovalRequest,
   isPrimaryHostedGroupActivity,
   listGitChangedFiles,
   listRepoGitBranches,
   mergeWorktreeIntoBranch,
+  normalizeStructuredHandoverEnvelope,
   normalizeSupervisorItemId,
   PhasorStore,
   parseGroupMentions,
   planGroupTurnWaves,
   provisionWorktree,
+  type ReadOnlyWorkspaceSnapshot,
   removeWorktree,
   reorderRemainingWavesByMentions,
   resolveEnrichedGroupReplyQuote,
   resolveNextGroupReadCursor,
+  restoreReadOnlyWorkspaceViolations,
   searchGroupTimelineHistory,
   type SearchGroupTimelineHistoryOptions,
   type SupervisorProgressSummary,
@@ -145,6 +152,7 @@ import type {
   EventNode,
   ExecutionMode,
   ForkNodeInput,
+  StructuredHandoverEnvelope,
   SupervisorPlanItem,
   SupervisorState,
   SupervisorStatus,
@@ -546,47 +554,86 @@ function stripInternalCitationMarkers(text: string): string {
 export function collectDelegationRunReport(runNodes: EventNode[], maxChars = 24_000): string {
   const indexedMsgs: Array<{ idx: number; text: string }> = [];
   let lastToolIdx = -1;
+  let explicitEnvelope: StructuredHandoverEnvelope | null = null;
 
   for (let i = 0; i < runNodes.length; i++) {
     const node = runNodes[i];
+    if (node.type === 'status' && node.meta?.kind === 'structured_handover') {
+      const normalized = normalizeStructuredHandoverEnvelope(
+        node.meta.envelope as Record<string, unknown> | undefined
+      );
+      if (normalized) {
+        explicitEnvelope = normalized;
+      }
+      continue;
+    }
     if (node.type === 'tool_call' || node.type === 'tool_result') {
       lastToolIdx = i;
       continue;
     }
     if (node.type === 'message') {
-      const text = stripInternalCitationMarkers(node.content).trim();
-      if (!text) continue;
-      if (indexedMsgs.length > 0 && indexedMsgs[indexedMsgs.length - 1].text === text) continue;
-      indexedMsgs.push({ idx: i, text });
-    }
-  }
-
-  if (indexedMsgs.length === 0) return '';
-  if (indexedMsgs.length === 1) return capDelegationReportText(indexedMsgs[0].text, maxChars);
-
-  const postToolMsgs = indexedMsgs.filter((m) => m.idx > lastToolIdx).map((m) => m.text);
-  const preToolMsgs = indexedMsgs.filter((m) => m.idx <= lastToolIdx).map((m) => m.text);
-
-  if (postToolMsgs.length > 0) {
-    const finalTail = postToolMsgs.join('\n\n').trim();
-    // If post-tool reply is only a short closing confirmation (e.g. "报告已完整输出，工作区干净"),
-    // rescue the last substantive report produced right before the final verification tool call.
-    if (
-      finalTail.length < 280 &&
-      !looksLikeSubstantiveReport(finalTail) &&
-      preToolMsgs.length > 0
-    ) {
-      const prevSubstantive = [...preToolMsgs].reverse().find((m) => looksLikeSubstantiveReport(m));
-      if (prevSubstantive && prevSubstantive !== finalTail) {
-        return capDelegationReportText(`${prevSubstantive}\n\n${finalTail}`, maxChars);
+      const rawClean = stripInternalCitationMarkers(node.content).trim();
+      if (!rawClean) continue;
+      const { envelope: inlineEnv, cleanText } = extractInlineHandoverEnvelope(rawClean);
+      if (inlineEnv) {
+        explicitEnvelope = inlineEnv;
       }
+      if (!cleanText) continue;
+      if (indexedMsgs.length > 0 && indexedMsgs[indexedMsgs.length - 1].text === cleanText) {
+        continue;
+      }
+      indexedMsgs.push({ idx: i, text: cleanText });
     }
-    return capDelegationReportText(finalTail, maxChars);
   }
 
-  // Fallback when run ended on a tool call without a trailing message: pick last substantive message or last message
-  const lastSubstantive = [...preToolMsgs].reverse().find((m) => looksLikeSubstantiveReport(m));
-  return capDelegationReportText(lastSubstantive ?? preToolMsgs[preToolMsgs.length - 1], maxChars);
+  let proseReport = '';
+  if (indexedMsgs.length === 1) {
+    proseReport = indexedMsgs[0].text;
+  } else if (indexedMsgs.length > 1) {
+    const postToolMsgs = indexedMsgs.filter((m) => m.idx > lastToolIdx).map((m) => m.text);
+    const preToolMsgs = indexedMsgs.filter((m) => m.idx <= lastToolIdx).map((m) => m.text);
+
+    if (postToolMsgs.length > 0) {
+      const finalTail = postToolMsgs.join('\n\n').trim();
+      // Rescue a substantive pre-tool report whenever the post-tool reply is just a closing
+      // confirmation (< 700 chars without headings/lists) OR noticeably shorter prose (< 900 chars)
+      // following a much richer pre-verification report.
+      const shouldRescuePreTool =
+        preToolMsgs.length > 0 &&
+        ((finalTail.length < 700 && !looksLikeSubstantiveReport(finalTail)) ||
+          (finalTail.length < 900 && !/^#{1,4}\s+\S/m.test(finalTail)));
+      if (shouldRescuePreTool) {
+        const prevSubstantive = [...preToolMsgs]
+          .reverse()
+          .find((m) => looksLikeSubstantiveReport(m));
+        if (
+          prevSubstantive &&
+          prevSubstantive !== finalTail &&
+          (finalTail.length < 280 || prevSubstantive.length > finalTail.length * 1.6)
+        ) {
+          proseReport = `${prevSubstantive}\n\n${finalTail}`;
+        } else {
+          proseReport = finalTail;
+        }
+      } else {
+        proseReport = finalTail;
+      }
+    } else {
+      const lastSubstantive = [...preToolMsgs]
+        .reverse()
+        .find((m) => looksLikeSubstantiveReport(m));
+      proseReport = lastSubstantive ?? preToolMsgs[preToolMsgs.length - 1];
+    }
+  }
+
+  if (explicitEnvelope) {
+    return formatStructuredHandoverEnvelope(explicitEnvelope, {
+      proseDetail: proseReport,
+      maxChars
+    });
+  }
+
+  return capDelegationReportText(proseReport, maxChars);
 }
 
 const INLINE_PREVIEW_INTENT_RE =
@@ -602,7 +649,7 @@ Rules when the user asks to visually preview, animate, demonstrate, build a UI/c
 export const PHASOR_WORKER_SUBTOPIC_HINT = `[Phasor Worker Sub-Topic]
 You are executing inside a dispatched Phasor worker sub-topic (PHASOR_PARENT_TASK_ID is set).
 Rules:
-1. Complete your assigned task directly for your own agent role and reply concisely in this sub-topic; Phasor will automatically deliver your reply back to the parent coordinator.
+1. Complete your assigned task directly for your own agent role and reply concisely in this sub-topic; before finishing, you may call \`phasor_submit_report\` (or append \`<phasor-handover>{"summary":"...","conclusions":[...],"touchedFiles":[...],"verification":"..."}</phasor-handover>\`) so the parent coordinator receives a high-signal structured handover.
 2. Do NOT call phasor_delegate_agents, phasor_spawn_worker, or internal subagent/supervisor tools (e.g. invoke_subagent, subagent_supervisor) just because your prompt mentions the parent coordinator or sibling agents — unless your assigned task explicitly instructs you to spawn nested sub-delegations.`;
 
 export function shouldInjectInlinePreviewHint(prompt: string): boolean {
@@ -4321,6 +4368,43 @@ export class PhasorRuntime {
       reachedMaxWorkerDepth: Boolean(task?.parentTaskId && currentDepth >= maxWorkerDepth),
       capability
     };
+  }
+
+  submitStructuredHandoverReport(
+    taskId: string,
+    runId: string | undefined,
+    rawEnvelope: Record<string, unknown>
+  ): { ok: true; envelope: StructuredHandoverEnvelope; nodeId: string } {
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+    const envelope = normalizeStructuredHandoverEnvelope(rawEnvelope);
+    if (!envelope) {
+      throw new Error(
+        'Structured handover report requires at least one of: summary, conclusions, touchedFiles, risks, verification, or verdict.'
+      );
+    }
+    const resolvedRun =
+      (runId ? this.store.getRun(runId) : undefined) ??
+      this.store.listRuns(taskId).find((r) => r.status === 'running') ??
+      this.store.listRuns(taskId).slice(-1)[0];
+    const effectiveRunId = resolvedRun?.id ?? runId ?? 'structured-handover';
+    const agentId = resolvedRun?.agentId ?? task.activeAgentId;
+    const node = this.appendNode({
+      taskId: task.id,
+      runId: effectiveRunId,
+      parentId: this.trees.getLatestNode(task.id)?.id ?? null,
+      type: 'status',
+      agentId,
+      title: 'Submitted Structured Handover Report',
+      content: formatStructuredHandoverEnvelope(envelope, { maxChars: 4000 }),
+      meta: {
+        kind: 'structured_handover',
+        envelope
+      }
+    });
+    return { ok: true, envelope, nodeId: node.id };
   }
 
   getSupervisorSnapshot(taskId: string): {
@@ -8163,9 +8247,10 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
     const sameAgentAsTask = agentId === task.activeAgentId;
     const isCrossAgentDelegation = isDelegation && !sameAgentAsTask && !input.agentId;
 
-    // Delegated runs always execute in full-auto mode and inherit concise main-session context
+    // Delegated runs execute non-interactively (plan/read-only sandbox when capability === 'readOnly',
+    // otherwise full-auto) and inherit concise main-session context + shared workspace brief.
     if (isDelegation) {
-      executionMode = 'full-auto';
+      executionMode = internalOpts?.delegationCapability === 'readOnly' ? 'plan' : 'full-auto';
       const contextBlocks: string[] = [];
       const workspaceBrief = this.getCachedWorkspaceBrief(task.worktreePath);
       if (workspaceBrief) {
@@ -8180,9 +8265,12 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
       }
       if (internalOpts?.delegationCapability === 'readOnly') {
         contextBlocks.push(
-          '[只读模式约束] 本次委派为只读审查模式：仅允许读取文件、搜索代码和运行只读诊断/测试命令，严禁修改、新增或删除任何项目文件，严禁执行提交或推送操作。'
+          '[只读硬边界模式] 本次委派处于运行时硬件级只读沙箱保护中：仅允许读取文件、搜索代码和运行只读诊断/测试命令；任何文件修改、新增或删除操作均会被系统直接拦截或自动回滚。'
         );
       }
+      contextBlocks.push(
+        '[高信噪比结构化交接（推荐）] 完成分析或修改后，可调用 `phasor_submit_report`（或在回复末尾附 `<phasor-handover>{"summary":"...","conclusions":["..."],"touchedFiles":["path#L10"],"risks":["..."],"verification":"..."}</phasor-handover>`）提交高密度结构化交接信封。'
+      );
       if (internalOpts?.loopRole === 'critic') {
         contextBlocks.push(
           `[迭代闭环审查判定要求（第 ${internalOpts.loopRound ?? 1}/${internalOpts.loopMaxRounds ?? 3} 轮）] 请仔细审查或运行验证前序产出，并在回复最末尾单独一行输出判定标记：通过则输出 \`VERDICT: PASS\`；未通过需要回炉修改则输出 \`VERDICT: REVISE\` 并列出清晰可执行的待修复问题清单。`
@@ -11599,6 +11687,47 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
     banterTimeoutTimer?.unref?.();
 
     const beforeFiles = new Set(listGitChangedFiles(task.worktreePath));
+    const isReadOnlyDelegation =
+      this.getMcpRunPruningContext(task.id, run.id).capability === 'readOnly';
+    const hasConcurrentWriteRunOnSameWorktree =
+      isReadOnlyDelegation &&
+      this.store.listRuns(task.id).some((other) => {
+        if (other.id === run.id || other.status !== 'running') return false;
+        return this.getMcpRunPruningContext(task.id, other.id).capability !== 'readOnly';
+      });
+    const readOnlySnapshot: ReadOnlyWorkspaceSnapshot | null =
+      isReadOnlyDelegation && !hasConcurrentWriteRunOnSameWorktree
+        ? captureReadOnlyWorkspaceSnapshot(task.worktreePath)
+        : null;
+    let readOnlyRestoredOnce = false;
+    const enforceReadOnlyRollbackIfNeeded = () => {
+      if (!readOnlySnapshot || readOnlyRestoredOnce) return;
+      readOnlyRestoredOnce = true;
+      const rollback = restoreReadOnlyWorkspaceViolations(readOnlySnapshot);
+      if (rollback.violated) {
+        const touched = [
+          ...rollback.restoredModified.map((f) => `restored: ${f}`),
+          ...rollback.restoredDeleted.map((f) => `undeleted: ${f}`),
+          ...rollback.removedCreated.map((f) => `removed: ${f}`)
+        ];
+        this.invalidateWorkspaceFilesCache(task.id);
+        this.appendNode({
+          taskId: task.id,
+          runId: run.id,
+          parentId: this.trees.getLatestNode(task.id)?.id ?? parentNodeId,
+          type: 'status',
+          agentId: run.agentId,
+          title: 'Read-Only Guard Rolled Back Unauthorized File Changes',
+          content: `Reverted ${touched.length} unauthorized file change(s) made during readOnly run: ${touched.slice(0, 10).join(', ')}`,
+          meta: {
+            kind: 'readonly_guard_rollback',
+            restoredModified: rollback.restoredModified,
+            restoredDeleted: rollback.restoredDeleted,
+            removedCreated: rollback.removedCreated
+          }
+        });
+      }
+    };
     let currentParentId = parentNodeId;
     let sawRateLimit = false;
     let capturedSessionId: string | null = run.sessionId ?? resumeSessionId;
@@ -11877,6 +12006,36 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
               } catch {
                 // Ignore invalid user regex
               }
+            }
+          }
+
+          // Hard read-only guard: auto-deny any file/git mutation approval request on readOnly runs
+          if (isReadOnlyDelegation) {
+            if (isMutatingReadOnlyApprovalRequest(req)) {
+              this.appendNode({
+                taskId: task.id,
+                runId: run.id,
+                parentId: currentParentId,
+                type: 'status',
+                agentId: run.agentId,
+                title: `Blocked by Read-Only Guard: ${req.title}`,
+                content: `Denied mutating tool request (${toolName ?? 'tool'}) because this run has capability="readOnly".`,
+                meta: {
+                  kind: 'readonly_guard_denied',
+                  toolName
+                }
+              });
+              return { approved: false, rememberAlways: false };
+            }
+            if (!matchedPattern) {
+              const preferredReadAllow =
+                req.options?.find((o) => o.kind === 'allow_once') ??
+                req.options?.find((o) => o.kind === 'allow_always');
+              return {
+                approved: true,
+                optionId: preferredReadAllow?.optionId,
+                rememberAlways: false
+              };
             }
           }
 
@@ -12188,6 +12347,9 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
         throw new Error('Stopped by user.');
       }
 
+      // Enforce readOnly workspace integrity BEFORE scanning for newly produced artifacts
+      enforceReadOnlyRollbackIfNeeded();
+
       // Scan worktree for newly modified files not explicitly emitted
       this.invalidateWorkspaceFilesCache(task.id);
       const afterFiles = listGitChangedFiles(task.worktreePath);
@@ -12396,6 +12558,7 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
         this.tryWakeParentAfterWorkers(task.parentTaskId);
       }
     } finally {
+      enforceReadOnlyRollbackIfNeeded();
       if (banterTimeoutTimer) {
         clearTimeout(banterTimeoutTimer);
       }
