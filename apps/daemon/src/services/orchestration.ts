@@ -10,7 +10,7 @@ import type {
 } from '@phasor/protocol';
 
 export const ORCHESTRATION_SKILL_NAME = 'phasor-orchestration';
-export const ORCHESTRATION_SKILL_VERSION = 'phasor-orchestration-v4';
+export const ORCHESTRATION_SKILL_VERSION = 'phasor-orchestration-v5';
 const VERSION_MARKER = `<!-- ${ORCHESTRATION_SKILL_VERSION} -->`;
 
 const SKILL_TARGET_SPECS = AGENT_SKILL_TARGET_SPECS.map((spec) => ({
@@ -49,11 +49,12 @@ When running inside Phasor, these environment variables are injected automatical
 - \`PHASOR_WORKER_DEPTH\`: Current orchestration nesting depth (\`0\` for coordinator)
 - \`PHASOR_DAEMON_URL\`: Local Phasor daemon base URL (default \`http://127.0.0.1:4318\`)
 
-## Load the Live Version-Matched Guide First
+## Zero-RTT Fast Path vs Full Live Guide
 
-Before spawning workers or handing off tasks, load the live orchestration guide from the running daemon:
-1. **Preferred (MCP)**: Call \`phasor_get_orchestration_guide\`.
-2. **Fallback (HTTP)**: Run \`curl -s "$PHASOR_DAEMON_URL/api/orchestration/guide"\` (or \`Invoke-RestMethod\` on PowerShell).
+- **Zero-RTT Fast Path (Preferred when contract is already injected)**: When your prompt already begins with \`[Phasor Routing Rule —\` or \`[Phasor Autonomous Supervisor Mode]\`, you ALREADY have the complete dispatch contract — invoke \`phasor_delegate_agents\` or \`phasor_supervisor_plan\` / \`phasor_spawn_worker\` directly in **zero extra round-trips** without calling \`phasor_get_orchestration_guide\` first!
+- **Full Live Guide (Fallback when contract is not injected)**:
+  1. **Preferred (MCP)**: Call \`phasor_get_orchestration_guide\`.
+  2. **Fallback (HTTP)**: Run \`curl -s "$PHASOR_DAEMON_URL/api/orchestration/guide"\` (or \`Invoke-RestMethod\` on PowerShell).
 
 ## Quick Command Summary
 - **Inline Agent Delegation — MANDATORY DEFAULT & SINGLE-CALL RULE** (MCP \`phasor_delegate_agents\`):

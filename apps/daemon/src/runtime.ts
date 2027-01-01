@@ -45,6 +45,7 @@ import {
   buildGroupContextWindow,
   buildGroupTurnRoleInstructions,
   buildHandoverPrompt,
+  buildSharedWorkspaceBrief,
   buildSupervisorCoordinatorHint,
   buildSupervisorIncrementalWakePrompt,
   captureGitDiff,
@@ -629,8 +630,21 @@ const NAMED_ENGINE_PATTERNS: Array<{ id: string; re: RegExp }> = [
 
 const GENERIC_SUBAGENT_INTENT_RE = /(子代理|子智能体|\bsub-?agents?\b)/i;
 const EXPLICIT_SUBTOPIC_INTENT_RE = /(子主题|\bsub-?topics?\b)/i;
+const MULTI_ENGINE_ORCHESTRATION_INTENT_RE =
+  /(?:多\s*agent\s*(?:并行|串行|流水线|编排|协同|协作|审查|评审)|不同(?:的)?\s*agent|(?:两个|三个|多个)\s*(?:不同)?\s*agent\s*(?:分别|并行|依次|串行|分工)|一个\s*agent.*另一个\s*agent|\bmulti-?agent\s+(?:parallel|pipeline|dag|loop|review|audit|orchestrat\w*)\b|\bdifferent\s+agents?\s+(?:to|in\s+parallel)\b)/i;
 
-export function buildDelegationRoutingHint(prompt: string, currentAgentId: AgentId): string | null {
+const ZERO_RTT_TOPOLOGY_CONTRACT = `Zero-RTT Topology Contract for \`phasor_delegate_agents\` (call directly in ONE single call — do NOT call \`phasor_get_orchestration_guide\` first):
+- \`mode: "parallel"\`: independent tracks -> \`tasks: [{ agent: "<id>", capability: "readOnly"|"write", prompt: "..." }, ...]\`
+- \`mode: "pipeline"\`: ordered serial steps (\`A -> B -> C\`) -> put ALL steps in order in ONE \`tasks\` array
+- \`mode: "dag"\`: fan-out/fan-in (\`[A || B] -> C\` or \`A -> [B || C]\`) -> assign short \`id\` on upstream steps and \`dependsOn: ["id1", "id2"]\` on downstream steps in ONE call
+- \`mode: "loop"\`: implement <-> review cycle -> \`tasks: [workerStep, criticStep]\` + \`maxRounds: 3\` (critic ends with \`VERDICT: PASS\` or \`VERDICT: REVISE\`)
+- Rules: set \`capability: "readOnly"\` for reviews/audits; omit \`model\` unless requested; pass 1-sentence \`rationale\`; after calling \`phasor_delegate_agents\`, briefly inform the user and **END YOUR TURN immediately** (never poll or sleep).`;
+
+export function buildDelegationRoutingHint(
+  prompt: string,
+  currentAgentId: AgentId,
+  opts?: { availableAgents?: ReadonlyArray<string> }
+): string | null {
   const trimmed = prompt.trim();
   if (!trimmed || trimmed.startsWith('/')) return null;
   if (EXPLICIT_SUBTOPIC_INTENT_RE.test(trimmed)) return null;
@@ -643,9 +657,21 @@ export function buildDelegationRoutingHint(prompt: string, currentAgentId: Agent
     }
   }
 
+  const readyHint =
+    opts?.availableAgents && opts.availableAgents.length > 0
+      ? `\nReady local agents on this machine: ${opts.availableAgents.join(', ')}.`
+      : '';
+
   if (mentionedOtherAgents.length > 0) {
     return `[Phasor Routing Rule — Cross-Engine Inline Delegation]
-The user explicitly named other Phasor agents (${mentionedOtherAgents.join(', ')}). You MUST dispatch them via MCP \`phasor_delegate_agents\` in ONE single call (choose \`mode: "parallel" | "pipeline" | "dag" | "loop"\` to match the user's instruction). NEVER simulate or roleplay named external agents using your native internal subagent tools (\`Agent\`, \`Task\`, \`invoke_subagent\`).`;
+The user explicitly named other Phasor agents (${mentionedOtherAgents.join(', ')}). You MUST dispatch them via MCP \`phasor_delegate_agents\` in ONE single call (choose \`mode: "parallel" | "pipeline" | "dag" | "loop"\` to match the user's instruction). NEVER simulate or roleplay named external agents using your native internal subagent tools (\`Agent\`, \`Task\`, \`invoke_subagent\`).${readyHint}
+${ZERO_RTT_TOPOLOGY_CONTRACT}`;
+  }
+
+  if (MULTI_ENGINE_ORCHESTRATION_INTENT_RE.test(trimmed) && !GENERIC_SUBAGENT_INTENT_RE.test(trimmed)) {
+    return `[Phasor Routing Rule — Multi-Engine Inline Delegation]
+The user requested multi-agent cross-engine orchestration. Dispatch the appropriate local engines via MCP \`phasor_delegate_agents\` in ONE single call rather than simulating external agents locally.${readyHint}
+${ZERO_RTT_TOPOLOGY_CONTRACT}`;
   }
 
   if (GENERIC_SUBAGENT_INTENT_RE.test(trimmed)) {
@@ -751,6 +777,11 @@ export class PhasorRuntime {
   >();
   private readonly runToDelegationBatch = new Map<string, string>();
   private readonly delegationPriorContextByRunId = new Map<string, string>();
+  private readonly delegationCapabilityByRunId = new Map<string, 'readOnly' | 'write'>();
+  private readonly workspaceBriefCache = new Map<
+    string,
+    { brief: string | null; expiresAt: number }
+  >();
   private readonly pendingDelegationPlans = new Map<
     string,
     {
@@ -4231,6 +4262,65 @@ export class PhasorRuntime {
           lastMessagePreview: lastMsg?.content.trim().slice(0, 400) ?? null
         };
       });
+  }
+
+  getCachedWorkspaceBrief(worktreePath: string): string | null {
+    if (!worktreePath) return null;
+    const key = path.resolve(worktreePath);
+    const now = Date.now();
+    const cached = this.workspaceBriefCache.get(key);
+    if (cached && cached.expiresAt > now) {
+      return cached.brief;
+    }
+    const brief = buildSharedWorkspaceBrief(key);
+    if (this.workspaceBriefCache.size >= 60) {
+      const oldestKey = this.workspaceBriefCache.keys().next().value;
+      if (oldestKey) this.workspaceBriefCache.delete(oldestKey);
+    }
+    this.workspaceBriefCache.set(key, { brief, expiresAt: now + 20_000 });
+    return brief;
+  }
+
+  getMcpRunPruningContext(taskId?: string, runId?: string): {
+    computerUseEnabled: boolean;
+    browserSkillEnabled: boolean;
+    isAgentGroup: boolean;
+    groupTurnRole: GroupTurnRole | null;
+    isDelegatedChild: boolean;
+    isWorkerSubTopic: boolean;
+    reachedMaxWorkerDepth: boolean;
+    capability: 'readOnly' | 'write' | null;
+  } {
+    const settings = this.store.getSettings();
+    const run = runId ? this.store.getRun(runId) : undefined;
+    const resolvedTaskId = taskId || run?.taskId || '';
+    const task = resolvedTaskId ? this.store.getTask(resolvedTaskId) : undefined;
+    const maxWorkerDepth = settings.orchestration?.maxWorkerDepth ?? 2;
+    const currentDepth = task ? this.getTaskNestingDepth(task.id) : 0;
+
+    const delNode =
+      run && task
+        ? this.trees.list(task.id).find((n) => n.runId === run.id && n.type === 'delegation')
+        : undefined;
+    let capability: 'readOnly' | 'write' | null =
+      runId ? (this.delegationCapabilityByRunId.get(runId) ?? null) : null;
+    if (!capability && delNode) {
+      const metaCap = (delNode.meta as Record<string, unknown> | undefined)?.capability;
+      if (metaCap === 'readOnly' || metaCap === 'write') {
+        capability = metaCap;
+      }
+    }
+
+    return {
+      computerUseEnabled: Boolean(settings.computerUse?.enabled),
+      browserSkillEnabled: settings.browserSkill?.enabled !== false,
+      isAgentGroup: Boolean(task?.groupConfig?.enabled),
+      groupTurnRole: run?.groupTurnRole ?? null,
+      isDelegatedChild: Boolean((runId && this.runToDelegationBatch.has(runId)) || delNode),
+      isWorkerSubTopic: Boolean(task?.parentTaskId),
+      reachedMaxWorkerDepth: Boolean(task?.parentTaskId && currentDepth >= maxWorkerDepth),
+      capability
+    };
   }
 
   getSupervisorSnapshot(taskId: string): {
@@ -8077,6 +8167,10 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
     if (isDelegation) {
       executionMode = 'full-auto';
       const contextBlocks: string[] = [];
+      const workspaceBrief = this.getCachedWorkspaceBrief(task.worktreePath);
+      if (workspaceBrief) {
+        contextBlocks.push(workspaceBrief);
+      }
       const mainDigest = this.buildMainSessionContextDigest(taskId);
       if (mainDigest) {
         contextBlocks.push(`[主会话最近上下文摘要]\n${mainDigest}`);
@@ -8277,8 +8371,8 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
       }
     }
 
-    // Inject concise worker-role boundary hint into dispatched worker sub-topics so workers
-    // answer directly instead of spuriously sub-delegating to sibling agents.
+    // Inject concise worker-role boundary hint (& pre-scanned workspace brief on cold start)
+    // into dispatched worker sub-topics so workers skip redundant root scans and never sub-delegate spuriously.
     if (
       task.parentTaskId &&
       task.subTopicKind === 'delegate' &&
@@ -8290,7 +8384,14 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
       !internalOpts?.isNativeSlashCommand &&
       !adapterPrompt.includes('[Phasor Worker Sub-Topic]')
     ) {
-      adapterPrompt = `${PHASOR_WORKER_SUBTOPIC_HINT}\n\n${adapterPrompt}`;
+      const workerBrief = !resumeSessionId
+        ? this.getCachedWorkspaceBrief(task.worktreePath)
+        : null;
+      const prefixBlocks = [PHASOR_WORKER_SUBTOPIC_HINT];
+      if (workerBrief && !adapterPrompt.includes('[Phasor Shared Workspace Brief]')) {
+        prefixBlocks.push(workerBrief);
+      }
+      adapterPrompt = `${prefixBlocks.join('\n\n')}\n\n${adapterPrompt}`;
     }
 
     // Inject lightweight universal inline-preview capability hint when user asks for visual/interactive previews
@@ -8324,7 +8425,7 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
       adapterPrompt = `${buildSupervisorCoordinatorHint(task.supervisorState)}\n\n${adapterPrompt}`;
     }
 
-    // Inject crisp cross-engine delegation vs native subagent routing boundary hint
+    // Inject crisp cross-engine delegation vs native subagent routing boundary hint (Zero-RTT contract)
     if (
       !isDelegation &&
       !internalOpts?.isGroupMemberTurn &&
@@ -8337,7 +8438,12 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
       !task.supervisorState?.enabled &&
       !adapterPrompt.includes('[Phasor Routing Rule')
     ) {
-      const routingHint = buildDelegationRoutingHint(input.prompt, agentId);
+      const readyLocalAgents = detectAgents()
+        .filter((a) => a.available && a.id !== 'simulator')
+        .map((a) => a.id);
+      const routingHint = buildDelegationRoutingHint(input.prompt, agentId, {
+        availableAgents: readyLocalAgents
+      });
       if (routingHint) {
         adapterPrompt = `${routingHint}\n\n${adapterPrompt}`;
       }
@@ -8345,6 +8451,13 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
 
     const runId = internalOpts?.existingQueuedRunId ?? crypto.randomUUID();
     const now = new Date().toISOString();
+    if (internalOpts?.delegationCapability) {
+      this.delegationCapabilityByRunId.set(runId, internalOpts.delegationCapability);
+      if (this.delegationCapabilityByRunId.size > 400) {
+        const oldestCapKey = this.delegationCapabilityByRunId.keys().next().value;
+        if (oldestCapKey) this.delegationCapabilityByRunId.delete(oldestCapKey);
+      }
+    }
     if (internalOpts?.delegationPriorContext) {
       this.delegationPriorContextByRunId.set(runId, internalOpts.delegationPriorContext);
       if (this.delegationPriorContextByRunId.size > 200) {

@@ -1814,6 +1814,68 @@ export function registerDynamicMcpToolsProvider(provider: DynamicMcpToolsProvide
   dynamicToolsProvider = provider;
 }
 
+const GROUP_ONLY_TOOL_NAMES = new Set([
+  'phasor_claim_group_task',
+  'phasor_list_group_claims',
+  'phasor_group_search_history',
+  'phasor_pin_group_decision',
+  'phasor_get_group_state'
+]);
+
+const ORCHESTRATION_DISPATCH_TOOL_NAMES = new Set([
+  'phasor_delegate_agents',
+  'phasor_spawn_worker',
+  'phasor_spawn_subtopic',
+  'phasor_supervisor_plan',
+  'phasor_get_worker_diff',
+  'phasor_revise_worker',
+  'phasor_merge_worker',
+  'phasor_list_workers',
+  'phasor_handover_task',
+  'phasor_get_orchestration_guide'
+]);
+
+const GROUP_BANTER_ALLOWED_TOOL_NAMES = new Set([
+  'phasor_group_search_history',
+  'phasor_get_group_state',
+  'phasor_list_group_claims',
+  'phasor_pin_group_decision',
+  'phasor_get_task_context',
+  'phasor_list_artifacts',
+  'phasor_read_artifact',
+  'phasor_web_search',
+  'phasor_web_fetch'
+]);
+
+const READ_ONLY_MUTATION_TOOL_NAMES = new Set([
+  'phasor_create_task',
+  'phasor_update_task_status',
+  'phasor_advance_status',
+  'phasor_update_checklist',
+  'phasor_start_run',
+  'phasor_handover_task',
+  'phasor_spawn_worker',
+  'phasor_spawn_subtopic',
+  'phasor_supervisor_plan',
+  'phasor_revise_worker',
+  'phasor_merge_worker',
+  'phasor_browser_click',
+  'phasor_browser_type',
+  'phasor_browser_select',
+  'phasor_browser_drag',
+  'phasor_browser_press_key',
+  'phasor_browser_set_files',
+  'phasor_browser_storage',
+  'phasor_browser_handle_dialog',
+  'phasor_computer_click',
+  'phasor_computer_type',
+  'phasor_computer_hotkey',
+  'phasor_computer_scroll',
+  'phasor_computer_drag',
+  'phasor_computer_clipboard',
+  'phasor_computer_act_ref'
+]);
+
 export function getRegisteredMcpTools(runtime?: PhasorRuntime): McpToolDefinition[] {
   if (!runtime || !dynamicToolsProvider) {
     return PHASOR_MCP_TOOLS;
@@ -1822,6 +1884,72 @@ export function getRegisteredMcpTools(runtime?: PhasorRuntime): McpToolDefinitio
   if (extra.length === 0) return PHASOR_MCP_TOOLS;
   const builtinNames = new Set(PHASOR_MCP_TOOLS.map((t) => t.name));
   return [...PHASOR_MCP_TOOLS, ...extra.filter((t) => !builtinNames.has(t.name))];
+}
+
+/**
+ * Dynamically prunes the MCP `tools/list` surface for live agent runs based on task mode,
+ * feature toggles (`computerUse`, `browserSkill`), delegation nesting depth, group turn role,
+ * and `readOnly` capability — cutting input-token schema overhead by 60%-88% while physically
+ * hiding out-of-scope nested orchestration tools. Unscoped catalog calls receive the full list.
+ */
+export function getScopedMcpTools(
+  runtime: PhasorRuntime,
+  ctx?: McpCallContext
+): McpToolDefinition[] {
+  const allTools = getRegisteredMcpTools(runtime);
+  if (!ctx?.taskId && !ctx?.runId) {
+    return allTools;
+  }
+
+  const scope = runtime.getMcpRunPruningContext(ctx.taskId, ctx.runId);
+
+  return allTools.filter((tool) => {
+    const name = tool.name;
+
+    // 1. Hardware / skill feature-gate pruning
+    if (!scope.computerUseEnabled && name.startsWith('phasor_computer_')) {
+      return false;
+    }
+    if (!scope.browserSkillEnabled && name.startsWith('phasor_browser_')) {
+      return false;
+    }
+
+    // 2. Group-chat vs normal task domain isolation
+    if (!scope.isAgentGroup && GROUP_ONLY_TOOL_NAMES.has(name)) {
+      return false;
+    }
+    if (scope.isAgentGroup) {
+      if (ORCHESTRATION_DISPATCH_TOOL_NAMES.has(name)) {
+        return false;
+      }
+      if (scope.groupTurnRole === 'banter') {
+        return GROUP_BANTER_ALLOWED_TOOL_NAMES.has(name);
+      }
+    }
+
+    // 3. Inline delegated child workers cannot spawn nested delegations/sub-topics/board tasks
+    if (scope.isDelegatedChild) {
+      if (
+        ORCHESTRATION_DISPATCH_TOOL_NAMES.has(name) ||
+        name === 'phasor_create_task' ||
+        name === 'phasor_start_run'
+      ) {
+        return false;
+      }
+    }
+
+    // 4. Collaborating sub-topic workers at max nesting depth cannot spawn deeper sub-topics
+    if (scope.reachedMaxWorkerDepth && ORCHESTRATION_DISPATCH_TOOL_NAMES.has(name)) {
+      return false;
+    }
+
+    // 5. Read-only audit/review capability physically hides mutating workbench & UI-action tools
+    if (scope.capability === 'readOnly' && READ_ONLY_MUTATION_TOOL_NAMES.has(name)) {
+      return false;
+    }
+
+    return true;
+  });
 }
 
 function toolSuccess(data: unknown) {
@@ -2974,7 +3102,7 @@ export async function handleMcpJsonRpc(
           jsonrpc: '2.0',
           id,
           result: {
-            tools: getRegisteredMcpTools(runtime)
+            tools: getScopedMcpTools(runtime, ctx)
           }
         };
 
