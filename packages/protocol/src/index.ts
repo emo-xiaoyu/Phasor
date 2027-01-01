@@ -1064,6 +1064,107 @@ export const StructuredHandoverEnvelopeSchema = z.object({
 });
 export type StructuredHandoverEnvelope = z.infer<typeof StructuredHandoverEnvelopeSchema>;
 
+export const EphemeralWorktreeMergeStatusSchema = z.enum([
+  'pending',
+  'clean',
+  'no_changes',
+  'conflict',
+  'skipped'
+]);
+export type EphemeralWorktreeMergeStatus = z.infer<typeof EphemeralWorktreeMergeStatusSchema>;
+
+export const EphemeralWorktreeConvergenceSchema = z.object({
+  runId: z.string(),
+  stepId: z.string().optional(),
+  agentId: AgentIdSchema,
+  ephemeralPath: z.string(),
+  baselineSha: z.string(),
+  mergeStatus: EphemeralWorktreeMergeStatusSchema.default('pending'),
+  changedFiles: z.array(z.string()).default([]),
+  conflictFiles: z.array(z.string()).default([]),
+  stat: z.string().default(''),
+  diffPreview: z.string().default(''),
+  savedPatchPath: z.string().nullable().default(null)
+});
+export type EphemeralWorktreeConvergence = z.infer<typeof EphemeralWorktreeConvergenceSchema>;
+
+export const PersistedDelegationQueuedStepSchema = z.object({
+  stepId: z.string(),
+  rawMention: z.string(),
+  body: z.string(),
+  stepIndex: z.number().int().min(0),
+  stageIndex: z.number().int().min(0),
+  dependsOnStepIds: z.array(z.string()).default([]),
+  dependsOnStepNumbers: z.array(z.number().int()).default([]),
+  queuedRunId: z.string(),
+  queuedNodeId: z.string(),
+  model: z.string().nullable().optional(),
+  capability: z.enum(['readOnly', 'write']).optional(),
+  ref: z.string().optional(),
+  loopRound: z.number().int().optional(),
+  loopMaxRounds: z.number().int().optional(),
+  loopRole: z.enum(['worker', 'critic']).optional()
+});
+export type PersistedDelegationQueuedStep = z.infer<typeof PersistedDelegationQueuedStepSchema>;
+
+export const PersistedDelegationStepResultSchema = z.object({
+  runId: z.string(),
+  stepId: z.string().optional(),
+  stepIndex: z.number().int().optional(),
+  loopRound: z.number().int().optional(),
+  loopRole: z.enum(['worker', 'critic']).optional(),
+  loopVerdict: z.enum(['pass', 'revise']).optional(),
+  agentId: AgentIdSchema,
+  model: z.string().nullable().optional(),
+  specialist: z.unknown().optional(),
+  prompt: z.string(),
+  status: z.string(),
+  summary: z.string(),
+  durationMs: z.number().optional(),
+  stepCount: z.number().optional(),
+  ref: z.string().optional(),
+  emittedResultNode: z.boolean().optional(),
+  ephemeralConvergence: EphemeralWorktreeConvergenceSchema.optional()
+});
+export type PersistedDelegationStepResult = z.infer<typeof PersistedDelegationStepResultSchema>;
+
+export const PersistedDelegationBatchStatusSchema = z.enum([
+  'running',
+  'interrupted',
+  'paused',
+  'completed'
+]);
+export type PersistedDelegationBatchStatus = z.infer<typeof PersistedDelegationBatchStatusSchema>;
+
+export const PersistedDelegationBatchSchema = z.object({
+  batchId: z.string(),
+  taskId: z.string(),
+  masterAgentId: AgentIdSchema,
+  originalPrompt: z.string(),
+  mode: z.enum(['parallel', 'pipeline', 'dag', 'loop']),
+  status: PersistedDelegationBatchStatusSchema.default('running'),
+  rationale: z.string().optional(),
+  selectionSource: z.enum(['explicit', 'auto']).optional(),
+  loopCurrentRound: z.number().int().optional(),
+  loopMaxRounds: z.number().int().optional(),
+  loopTemplateSteps: z.array(z.record(z.unknown())).optional(),
+  callerRunId: z.string().nullable().optional(),
+  readyForSynthesis: z.boolean().optional(),
+  remainingSteps: z.array(PersistedDelegationQueuedStepSchema).default([]),
+  interruptedRunIds: z.array(z.string()).default([]),
+  stepRunMap: z.record(z.string()).default({}),
+  completedOrSkippedStepIds: z.array(z.string()).default([]),
+  pendingRunIds: z.array(z.string()).default([]),
+  skippedRunIds: z.array(z.string()).default([]),
+  priorContextByRunId: z.record(z.string()).default({}),
+  capabilityByRunId: z.record(z.enum(['readOnly', 'write'])).default({}),
+  ephemeralWorktreesByRunId: z.record(EphemeralWorktreeConvergenceSchema).default({}),
+  results: z.array(PersistedDelegationStepResultSchema).default([]),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+export type PersistedDelegationBatch = z.infer<typeof PersistedDelegationBatchSchema>;
+
 export const SupervisorStateSchema = z.object({
   enabled: z.boolean().default(false),
   status: SupervisorStatusSchema.default('idle'),

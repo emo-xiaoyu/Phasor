@@ -13,6 +13,7 @@ import {
   type BotWorkItem,
   createDefaultSettings,
   DEFAULT_SETTINGS,
+  type PersistedDelegationBatch,
   type PhasorSettings,
   type QuotaProfile,
   type Run,
@@ -43,6 +44,7 @@ interface PersistedState {
   botMessages: BotMessage[];
   botMemories: BotMemoryItem[];
   botPlaybooks: BotPlaybook[];
+  delegationBatches: PersistedDelegationBatch[];
 }
 
 function createDefaultState(): PersistedState {
@@ -63,7 +65,8 @@ function createDefaultState(): PersistedState {
     botTriggers: [],
     botMessages: [],
     botMemories: [],
-    botPlaybooks: []
+    botPlaybooks: [],
+    delegationBatches: []
   };
 }
 
@@ -627,7 +630,8 @@ function migratePersistedState(parsed: Partial<PersistedState>): {
         }))
       : [],
     botMemories: Array.isArray(parsed.botMemories) ? parsed.botMemories : [],
-    botPlaybooks: Array.isArray(parsed.botPlaybooks) ? parsed.botPlaybooks : []
+    botPlaybooks: Array.isArray(parsed.botPlaybooks) ? parsed.botPlaybooks : [],
+    delegationBatches: Array.isArray(parsed.delegationBatches) ? parsed.delegationBatches : []
   };
   return { state, migrated };
 }
@@ -1511,6 +1515,41 @@ export class PhasorStore {
     this.state.botPlaybooks = this.state.botPlaybooks.filter((p) => p.id !== id);
     const changed = this.state.botPlaybooks.length !== before;
     if (changed) this.save();
+    return changed;
+  }
+
+  listDelegationBatches(taskId?: string): PersistedDelegationBatch[] {
+    if (taskId) {
+      return this.state.delegationBatches.filter((b) => b.taskId === taskId);
+    }
+    return [...this.state.delegationBatches];
+  }
+
+  getDelegationBatch(batchId: string): PersistedDelegationBatch | undefined {
+    return this.state.delegationBatches.find((b) => b.batchId === batchId);
+  }
+
+  upsertDelegationBatch(batch: PersistedDelegationBatch): PersistedDelegationBatch {
+    const idx = this.state.delegationBatches.findIndex((b) => b.batchId === batch.batchId);
+    if (idx >= 0) {
+      this.state.delegationBatches[idx] = batch;
+    } else {
+      this.state.delegationBatches.push(batch);
+      if (this.state.delegationBatches.length > 200) {
+        this.state.delegationBatches = this.state.delegationBatches.slice(-200);
+      }
+    }
+    this.scheduleSave();
+    return batch;
+  }
+
+  deleteDelegationBatch(batchId: string): boolean {
+    const before = this.state.delegationBatches.length;
+    this.state.delegationBatches = this.state.delegationBatches.filter(
+      (b) => b.batchId !== batchId
+    );
+    const changed = this.state.delegationBatches.length !== before;
+    if (changed) this.scheduleSave();
     return changed;
   }
 }

@@ -126,7 +126,7 @@ export const simulatorAdapter: AgentAdapter = {
     await sleep(450, ctx.signal);
 
     const outDir = path.join(ctx.cwd, '.phasor-deliverables');
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const stamp = `${new Date().toISOString().replace(/[:.]/g, '-')}-${Math.random().toString(36).slice(2, 6)}`;
     const relPath = `.phasor-deliverables/deliverable-${stamp}.md`;
 
     if (ctx.requestApproval && /approve|approval|permission|审批|权限/i.test(ctx.prompt)) {
