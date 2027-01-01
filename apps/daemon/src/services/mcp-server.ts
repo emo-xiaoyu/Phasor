@@ -1720,6 +1720,48 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
     }
   },
   {
+    name: 'phasor_submit_report',
+    description:
+      'Submit a high-signal Structured Handover Envelope (summary, conclusions, touchedFiles with optional #L line anchors, verification status, open risks, and optional pass/revise/info verdict) for the current delegated step or worker sub-topic so downstream agents and the parent coordinator receive crisp, structured facts without prose truncation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: {
+          type: 'string',
+          description: 'Optional Phasor task ID (defaults to PHASOR_TASK_ID)'
+        },
+        summary: {
+          type: 'string',
+          description: 'Concise 1-3 sentence executive summary of what was found or changed'
+        },
+        conclusions: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Ordered bullet list of concrete findings, decisions, or completed items'
+        },
+        touchedFiles: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Relevant modified or audited file paths (optionally with #L10-L25 line anchors)'
+        },
+        risks: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Remaining risks, edge cases, or follow-up items'
+        },
+        verification: {
+          type: 'string',
+          description: 'Tests, typechecks, or commands executed and their outcome'
+        },
+        verdict: {
+          type: 'string',
+          enum: ['pass', 'revise', 'info'],
+          description: 'Optional critic verdict ("pass" or "revise" for loop critic turns, or "info")'
+        }
+      }
+    }
+  },
+  {
     name: 'phasor_list_workers',
     description:
       'List all collaborating worker sub-topics spawned under a parent task with their live status and latest reply.',
@@ -2822,6 +2864,20 @@ async function executeToolCall(
           progress: result.progress,
           handoverSummary: result.handoverNode.content.slice(0, 1200)
         });
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    case 'phasor_submit_report': {
+      const taskId =
+        (typeof args.taskId === 'string' && args.taskId.trim()) || ctx?.taskId?.trim() || '';
+      if (!taskId) {
+        return toolError('Missing required argument: taskId (or PHASOR_TASK_ID context)');
+      }
+      try {
+        const res = runtime.submitStructuredHandoverReport(taskId, ctx?.runId, args);
+        return toolSuccess(res);
       } catch (err) {
         return toolError(err instanceof Error ? err.message : String(err));
       }

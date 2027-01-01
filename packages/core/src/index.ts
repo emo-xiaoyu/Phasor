@@ -7,6 +7,7 @@ export * from './bot-workspace.js';
 export * from './event-tree.js';
 export * from './group-chat-planner.js';
 export * from './handover.js';
+export * from './readonly-guard.js';
 export * from './secrets.js';
 export * from './storage.js';
 export * from './supervisor.js';
