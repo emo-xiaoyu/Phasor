@@ -48,15 +48,18 @@ import {
   buildSharedWorkspaceBrief,
   buildSupervisorCoordinatorHint,
   buildSupervisorIncrementalWakePrompt,
+  canProvisionEphemeralWorktree,
   captureGitDiff,
   captureReadOnlyWorkspaceSnapshot,
   captureWorktreeComparisonDiff,
   collectAgentSwitchContextNodes,
   commitWorktreeChanges,
   commitWorktreeChangesAsync,
+  convergeEphemeralWriteWorktree,
   createDefaultSupervisorState,
   decideNextGroupFloorSpeaker,
   deriveSmartConversationTitle,
+  type EphemeralWorktreeHandle,
   EventTreeStore,
   extractAttachmentRefsFromText,
   extractInlineHandoverEnvelope,
@@ -77,11 +80,13 @@ import {
   listGitChangedFiles,
   listRepoGitBranches,
   mergeWorktreeIntoBranch,
+  normalizeEphemeralPathReference,
   normalizeStructuredHandoverEnvelope,
   normalizeSupervisorItemId,
   PhasorStore,
   parseGroupMentions,
   planGroupTurnWaves,
+  provisionEphemeralWriteWorktree,
   provisionWorktree,
   type ReadOnlyWorkspaceSnapshot,
   removeWorktree,
@@ -149,9 +154,12 @@ import type {
   DirectoryListingResponse,
   DiscoveredMcpServer,
   DiscoveredSkill,
+  EphemeralWorktreeConvergence,
   EventNode,
   ExecutionMode,
   ForkNodeInput,
+  PersistedDelegationBatch,
+  PersistedDelegationBatchStatus,
   StructuredHandoverEnvelope,
   SupervisorPlanItem,
   SupervisorState,
@@ -773,6 +781,7 @@ export class PhasorRuntime {
       masterAgentId: AgentId;
       originalPrompt: string;
       mode: DelegationMode;
+      status: PersistedDelegationBatchStatus;
       rationale?: string;
       selectionSource?: DelegationSelectionSource;
       loopCurrentRound?: number;
@@ -780,6 +789,8 @@ export class PhasorRuntime {
       loopTemplateSteps?: DelegationStepInput[];
       callerRunId?: string | null;
       readyForSynthesis?: boolean;
+      createdAt: string;
+      updatedAt: string;
       remainingSteps: Array<{
         stepId: string;
         rawMention: string;
@@ -802,6 +813,8 @@ export class PhasorRuntime {
       completedOrSkippedStepIds: Set<string>;
       pendingRunIds: Set<string>;
       skippedRunIds: Set<string>;
+      interruptedRunIds: Set<string>;
+      ephemeralWorktreesByRunId: Map<string, EphemeralWorktreeConvergence>;
       results: Array<{
         runId: string;
         stepId?: string;
@@ -819,12 +832,15 @@ export class PhasorRuntime {
         stepCount?: number;
         ref?: string;
         emittedResultNode?: boolean;
+        ephemeralConvergence?: EphemeralWorktreeConvergence;
       }>;
     }
   >();
   private readonly runToDelegationBatch = new Map<string, string>();
   private readonly delegationPriorContextByRunId = new Map<string, string>();
   private readonly delegationCapabilityByRunId = new Map<string, 'readOnly' | 'write'>();
+  private readonly ephemeralWorktreeByRunId = new Map<string, EphemeralWorktreeHandle>();
+  private readonly ephemeralConvergenceByRunId = new Map<string, EphemeralWorktreeConvergence>();
   private readonly workspaceBriefCache = new Map<
     string,
     { brief: string | null; expiresAt: number }
@@ -1005,6 +1021,7 @@ export class PhasorRuntime {
     }
     this.seedDetectedLocalProviders();
     this.healOrphanedRuns();
+    this.rehydrateDelegationBatches();
     this.healEmptyWorktrees();
     this.healImplicitTransportDefaults();
     this.syncAllCustomAcpAgents();
@@ -1141,6 +1158,263 @@ export class PhasorRuntime {
         `Recovered ${healedRuns} orphaned run(s) and ${healedTasks} task(s) from previous daemon session`
       );
     }
+  }
+
+  private persistDelegationBatch(batchId: string): void {
+    const batch = this.delegationBatches.get(batchId);
+    if (!batch) return;
+    const now = new Date().toISOString();
+    batch.updatedAt = now;
+
+    const batchRunIds = new Set<string>([
+      ...batch.stepRunIdByStepId.values(),
+      ...batch.pendingRunIds,
+      ...batch.skippedRunIds,
+      ...batch.interruptedRunIds,
+      ...batch.results.map((r) => r.runId),
+      ...batch.remainingSteps.map((s) => s.queuedRunId)
+    ]);
+
+    const priorContextByRunId: Record<string, string> = {};
+    const capabilityByRunId: Record<string, 'readOnly' | 'write'> = {};
+    const ephemeralWorktreesByRunId: Record<string, EphemeralWorktreeConvergence> = {};
+
+    for (const rId of batchRunIds) {
+      const prior = this.delegationPriorContextByRunId.get(rId);
+      if (prior) priorContextByRunId[rId] = prior;
+      const cap = this.delegationCapabilityByRunId.get(rId);
+      if (cap) capabilityByRunId[rId] = cap;
+      const ephem =
+        batch.ephemeralWorktreesByRunId.get(rId) ?? this.ephemeralConvergenceByRunId.get(rId);
+      if (ephem) {
+        ephemeralWorktreesByRunId[rId] = ephem;
+      } else {
+        const liveHandle = this.ephemeralWorktreeByRunId.get(rId);
+        if (liveHandle) {
+          ephemeralWorktreesByRunId[rId] = {
+            runId: liveHandle.runId,
+            stepId: liveHandle.stepId,
+            agentId: liveHandle.agentId,
+            ephemeralPath: liveHandle.ephemeralPath,
+            baselineSha: liveHandle.baselineSha,
+            mergeStatus: 'pending',
+            changedFiles: [],
+            conflictFiles: [],
+            stat: '',
+            diffPreview: '',
+            savedPatchPath: null
+          };
+        }
+      }
+    }
+
+    const persisted: PersistedDelegationBatch = {
+      batchId: batch.batchId,
+      taskId: batch.taskId,
+      masterAgentId: batch.masterAgentId,
+      originalPrompt: batch.originalPrompt,
+      mode: batch.mode,
+      status: batch.status,
+      rationale: batch.rationale,
+      selectionSource: batch.selectionSource,
+      loopCurrentRound: batch.loopCurrentRound,
+      loopMaxRounds: batch.loopMaxRounds,
+      loopTemplateSteps: batch.loopTemplateSteps as unknown as Array<Record<string, unknown>> | undefined,
+      callerRunId: batch.callerRunId ?? null,
+      readyForSynthesis: batch.readyForSynthesis,
+      remainingSteps: batch.remainingSteps.map((s) => ({ ...s })),
+      interruptedRunIds: Array.from(batch.interruptedRunIds),
+      stepRunMap: Object.fromEntries(batch.stepRunIdByStepId.entries()),
+      completedOrSkippedStepIds: Array.from(batch.completedOrSkippedStepIds),
+      pendingRunIds: Array.from(batch.pendingRunIds),
+      skippedRunIds: Array.from(batch.skippedRunIds),
+      priorContextByRunId,
+      capabilityByRunId,
+      ephemeralWorktreesByRunId,
+      results: batch.results.map((r) => ({ ...r })),
+      createdAt: batch.createdAt,
+      updatedAt: now
+    };
+    this.store.upsertDelegationBatch(persisted);
+  }
+
+  private deletePersistedDelegationBatch(batchId: string): void {
+    this.delegationBatches.delete(batchId);
+    this.store.deleteDelegationBatch(batchId);
+  }
+
+  private rehydrateDelegationBatches(): void {
+    const savedBatches = this.store.listDelegationBatches();
+    if (savedBatches.length === 0) return;
+
+    let restoredCount = 0;
+    for (const pb of savedBatches) {
+      const task = this.store.getTask(pb.taskId);
+      if (!task || pb.status === 'completed') {
+        for (const ephem of Object.values(pb.ephemeralWorktreesByRunId ?? {})) {
+          if (ephem?.ephemeralPath && fs.existsSync(ephem.ephemeralPath)) {
+            removeWorktree(task?.repoPath ?? ephem.ephemeralPath, ephem.ephemeralPath);
+          }
+        }
+        this.store.deleteDelegationBatch(pb.batchId);
+        continue;
+      }
+
+      for (const [rId, prior] of Object.entries(pb.priorContextByRunId ?? {})) {
+        if (prior) this.delegationPriorContextByRunId.set(rId, prior);
+      }
+      for (const [rId, cap] of Object.entries(pb.capabilityByRunId ?? {})) {
+        if (cap === 'readOnly' || cap === 'write') {
+          this.delegationCapabilityByRunId.set(rId, cap);
+        }
+      }
+
+      const ephemeralMap = new Map<string, EphemeralWorktreeConvergence>();
+      for (const [rId, ephem] of Object.entries(pb.ephemeralWorktreesByRunId ?? {})) {
+        if (!ephem) continue;
+        if (ephem.mergeStatus === 'pending' && ephem.ephemeralPath && fs.existsSync(ephem.ephemeralPath)) {
+          removeWorktree(task.repoPath, ephem.ephemeralPath);
+          const cleaned = { ...ephem, mergeStatus: 'skipped' as const };
+          ephemeralMap.set(rId, cleaned);
+          this.ephemeralConvergenceByRunId.set(rId, cleaned);
+        } else {
+          ephemeralMap.set(rId, ephem);
+          this.ephemeralConvergenceByRunId.set(rId, ephem);
+        }
+      }
+
+      const stepRunIdByStepId = new Map<string, string>(Object.entries(pb.stepRunMap ?? {}));
+      const stepIdByRunId = new Map<string, string>();
+      for (const [sId, rId] of stepRunIdByStepId.entries()) {
+        stepIdByRunId.set(rId, sId);
+      }
+
+      const completedOrSkipped = new Set<string>(pb.completedOrSkippedStepIds ?? []);
+      const skippedRunIds = new Set<string>(pb.skippedRunIds ?? []);
+      const remainingQueuedIds = new Set<string>((pb.remainingSteps ?? []).map((s) => s.queuedRunId));
+      const interruptedRunIds = new Set<string>(pb.interruptedRunIds ?? []);
+
+      for (const rId of pb.pendingRunIds ?? []) {
+        const sId = stepIdByRunId.get(rId);
+        if (!skippedRunIds.has(rId) && (!sId || !completedOrSkipped.has(sId))) {
+          interruptedRunIds.add(rId);
+        }
+      }
+      for (const [sId, rId] of stepRunIdByStepId.entries()) {
+        if (
+          !completedOrSkipped.has(sId) &&
+          !skippedRunIds.has(rId) &&
+          !remainingQueuedIds.has(rId)
+        ) {
+          interruptedRunIds.add(rId);
+        }
+      }
+
+      for (const st of pb.remainingSteps ?? []) {
+        this.runToDelegationBatch.set(st.queuedRunId, pb.batchId);
+      }
+
+      this.delegationBatches.set(pb.batchId, {
+        batchId: pb.batchId,
+        taskId: pb.taskId,
+        masterAgentId: pb.masterAgentId,
+        originalPrompt: pb.originalPrompt,
+        mode: pb.mode,
+        status: 'interrupted',
+        rationale: pb.rationale,
+        selectionSource: pb.selectionSource,
+        loopCurrentRound: pb.loopCurrentRound,
+        loopMaxRounds: pb.loopMaxRounds,
+        loopTemplateSteps: pb.loopTemplateSteps as unknown as DelegationStepInput[] | undefined,
+        callerRunId: null,
+        readyForSynthesis: false,
+        createdAt: pb.createdAt,
+        updatedAt: new Date().toISOString(),
+        remainingSteps: (pb.remainingSteps ?? []).map((s) => ({ ...s })),
+        stepRunIdByStepId,
+        stepIdByRunId,
+        completedOrSkippedStepIds: completedOrSkipped,
+        pendingRunIds: new Set<string>(),
+        skippedRunIds,
+        interruptedRunIds,
+        ephemeralWorktreesByRunId: ephemeralMap,
+        results: (pb.results ?? []).map((r) => ({
+          ...r,
+          loopVerdict:
+            r.loopVerdict === 'pass' || r.loopVerdict === 'revise' ? r.loopVerdict : undefined
+        }))
+      });
+      this.persistDelegationBatch(pb.batchId);
+      restoredCount += 1;
+    }
+
+    if (restoredCount > 0) {
+      this.log(
+        'info',
+        'delegation',
+        `Rehydrated ${restoredCount} interrupted delegation batch(es) ready for stage resume`
+      );
+    }
+  }
+
+  private provisionWaveEphemeralWorktrees(params: {
+    task: Task | undefined;
+    batchId: string;
+    items: Array<{
+      runId: string;
+      stepId?: string;
+      agentId: AgentId;
+      capability?: 'readOnly' | 'write';
+    }>;
+  }): Set<string> {
+    const isolatedRunIds = new Set<string>();
+    const { task, batchId, items } = params;
+    if (!task) return isolatedRunIds;
+    const writeItems = items.filter((item) => (item.capability ?? 'write') !== 'readOnly');
+    if (writeItems.length < 2 || !canProvisionEphemeralWorktree(task.worktreePath)) {
+      return isolatedRunIds;
+    }
+    const batch = this.delegationBatches.get(batchId);
+    for (const item of writeItems) {
+      const existingHandle = this.ephemeralWorktreeByRunId.get(item.runId);
+      if (existingHandle) {
+        convergeEphemeralWriteWorktree({
+          handle: existingHandle,
+          patchesDir: path.join(this.dataDir, 'delegation-patches'),
+          skipApply: true
+        });
+        this.ephemeralWorktreeByRunId.delete(item.runId);
+      }
+      const handle = provisionEphemeralWriteWorktree({
+        repoPath: task.repoPath,
+        parentWorktreePath: task.worktreePath,
+        worktreesRoot: this.worktreesRoot,
+        batchId,
+        runId: item.runId,
+        agentId: item.agentId,
+        stepId: item.stepId
+      });
+      if (handle) {
+        this.ephemeralWorktreeByRunId.set(item.runId, handle);
+        isolatedRunIds.add(item.runId);
+        if (batch) {
+          batch.ephemeralWorktreesByRunId.set(item.runId, {
+            runId: handle.runId,
+            stepId: handle.stepId,
+            agentId: handle.agentId,
+            ephemeralPath: handle.ephemeralPath,
+            baselineSha: handle.baselineSha,
+            mergeStatus: 'pending',
+            changedFiles: [],
+            conflictFiles: [],
+            stat: '',
+            diffPreview: '',
+            savedPatchPath: null
+          });
+        }
+      }
+    }
+    return isolatedRunIds;
   }
 
   private healImplicitTransportDefaults(): void {
@@ -6088,7 +6362,17 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
     }
     for (const [batchId, batch] of this.delegationBatches.entries()) {
       if (batch.taskId === id) {
-        this.delegationBatches.delete(batchId);
+        for (const [rId, handle] of this.ephemeralWorktreeByRunId.entries()) {
+          if (this.runToDelegationBatch.get(rId) === batchId) {
+            this.ephemeralWorktreeByRunId.delete(rId);
+            convergeEphemeralWriteWorktree({
+              handle,
+              patchesDir: path.join(this.dataDir, 'delegation-patches'),
+              skipApply: true
+            });
+          }
+        }
+        this.deletePersistedDelegationBatch(batchId);
         for (const [rId, mappedBatchId] of this.runToDelegationBatch.entries()) {
           if (mappedBatchId === batchId) {
             this.runToDelegationBatch.delete(rId);
@@ -8538,6 +8822,10 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
     }
 
     const runId = internalOpts?.existingQueuedRunId ?? crypto.randomUUID();
+    const hasEphemeralWorktree = this.ephemeralWorktreeByRunId.has(runId);
+    if (isDelegation && hasEphemeralWorktree) {
+      adapterPrompt = `[并发写临时隔离工作树] 当前阶段存在多个并发写入智能体，系统已为你自动挂载独立的临时 Git 工作树，执行完成后会自动按三路归并（3-Way Merge）将你的变更合入主工作区并附带独立署名 Diff；请专注修改你负责的文件范围。\n\n${adapterPrompt}`;
+    }
     const now = new Date().toISOString();
     if (internalOpts?.delegationCapability) {
       this.delegationCapabilityByRunId.set(runId, internalOpts.delegationCapability);
@@ -8711,7 +8999,8 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
                       delegationMode:
                         this.delegationBatches.get(internalOpts.delegationBatchId)?.mode ?? null
                     }
-                  : {})
+                  : {}),
+                ...(hasEphemeralWorktree ? { isolatedEphemeralWorktree: true } : {})
               }
             : {}),
           ...(internalOpts?.isDelegationFollowUp
@@ -8733,7 +9022,10 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
       const batch = this.delegationBatches.get(internalOpts.delegationBatchId);
       if (batch) {
         batch.pendingRunIds.add(runId);
+        batch.interruptedRunIds.delete(runId);
+        batch.status = 'running';
         this.runToDelegationBatch.set(runId, batch.batchId);
+        this.persistDelegationBatch(batch.batchId);
       }
     }
 
@@ -11686,18 +11978,22 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
         : null;
     banterTimeoutTimer?.unref?.();
 
-    const beforeFiles = new Set(listGitChangedFiles(task.worktreePath));
+    const ephemeralHandle = this.ephemeralWorktreeByRunId.get(run.id) ?? null;
+    const effectiveWorktreePath = ephemeralHandle?.ephemeralPath ?? task.worktreePath;
+    const beforeFiles = new Set(listGitChangedFiles(effectiveWorktreePath));
     const isReadOnlyDelegation =
       this.getMcpRunPruningContext(task.id, run.id).capability === 'readOnly';
     const hasConcurrentWriteRunOnSameWorktree =
       isReadOnlyDelegation &&
+      !ephemeralHandle &&
       this.store.listRuns(task.id).some((other) => {
         if (other.id === run.id || other.status !== 'running') return false;
+        if (this.ephemeralWorktreeByRunId.has(other.id)) return false;
         return this.getMcpRunPruningContext(task.id, other.id).capability !== 'readOnly';
       });
     const readOnlySnapshot: ReadOnlyWorkspaceSnapshot | null =
       isReadOnlyDelegation && !hasConcurrentWriteRunOnSameWorktree
-        ? captureReadOnlyWorkspaceSnapshot(task.worktreePath)
+        ? captureReadOnlyWorkspaceSnapshot(effectiveWorktreePath)
         : null;
     let readOnlyRestoredOnce = false;
     const enforceReadOnlyRollbackIfNeeded = () => {
@@ -11848,7 +12144,7 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
       const combinedMcpServers = [...workbenchMcpServers, ...extraStdioMcpServers];
 
       await adapter.run({
-        cwd: task.worktreePath,
+        cwd: effectiveWorktreePath,
         prompt: run.prompt,
         envOverrides: runEnvOverrides,
         providerConfig,
@@ -12241,6 +12537,33 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
             }
           }
 
+          const normalizedFilePath =
+            ephemeralHandle && evt.filePath
+              ? normalizeEphemeralPathReference(
+                  evt.filePath,
+                  ephemeralHandle.ephemeralPath,
+                  task.worktreePath
+                )
+              : evt.filePath;
+          const normalizedMeta =
+            ephemeralHandle && Array.isArray(evt.meta?.locations)
+              ? {
+                  ...(evt.meta ?? {}),
+                  locations: (evt.meta.locations as Array<Record<string, unknown>>).map((loc) =>
+                    typeof loc?.path === 'string'
+                      ? {
+                          ...loc,
+                          path: normalizeEphemeralPathReference(
+                            loc.path,
+                            ephemeralHandle.ephemeralPath,
+                            task.worktreePath
+                          )
+                        }
+                      : loc
+                  )
+                }
+              : (evt.meta ?? {});
+
           const node = this.appendNode({
             taskId: task.id,
             runId: run.id,
@@ -12251,10 +12574,10 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
             content: nodeContent,
             meta: {
               ...groupNodeMeta,
-              ...(evt.meta ?? {}),
+              ...normalizedMeta,
               model: run.model,
               executionMode: run.executionMode,
-              filePath: evt.filePath,
+              filePath: normalizedFilePath,
               rateLimited: evt.type === 'rate_limited',
               ...(errorCategory ? { errorCategory } : {})
             }
@@ -12272,12 +12595,12 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
             }
           }
 
-          if (evt.type === 'artifact' && evt.filePath) {
+          if (evt.type === 'artifact' && normalizedFilePath) {
             this.recordArtifact({
               taskId: task.id,
               runId: run.id,
               sourceNodeId: node.id,
-              filePath: evt.filePath,
+              filePath: normalizedFilePath,
               changeType: evt.changeType ?? 'report',
               summary: evt.content
             });
@@ -12350,25 +12673,91 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
       // Enforce readOnly workspace integrity BEFORE scanning for newly produced artifacts
       enforceReadOnlyRollbackIfNeeded();
 
-      // Scan worktree for newly modified files not explicitly emitted
+      // Converge isolated ephemeral write worktree (when active) or scan primary worktree for artifacts
       this.invalidateWorkspaceFilesCache(task.id);
-      const afterFiles = listGitChangedFiles(task.worktreePath);
       const existingArtifacts = new Set(
         this.store
           .listArtifacts(task.id)
           .filter((a) => a.runId === run.id)
           .map((a) => a.filePath)
       );
-      for (const file of afterFiles) {
-        if (!beforeFiles.has(file) && !existingArtifacts.has(file)) {
-          this.recordArtifact({
+      if (ephemeralHandle) {
+        this.ephemeralWorktreeByRunId.delete(run.id);
+        const convergence = convergeEphemeralWriteWorktree({
+          handle: ephemeralHandle,
+          patchesDir: path.join(this.dataDir, 'delegation-patches'),
+          skipApply: sawRateLimit || controller.signal.aborted
+        });
+        this.ephemeralConvergenceByRunId.set(run.id, convergence);
+        const owningBatchId = this.runToDelegationBatch.get(run.id);
+        const owningBatch = owningBatchId ? this.delegationBatches.get(owningBatchId) : undefined;
+        if (owningBatch) {
+          owningBatch.ephemeralWorktreesByRunId.set(run.id, convergence);
+          this.persistDelegationBatch(owningBatch.batchId);
+        }
+        if (convergence.mergeStatus === 'clean' && convergence.changedFiles.length > 0) {
+          const convNode = this.appendNode({
             taskId: task.id,
             runId: run.id,
-            sourceNodeId: currentParentId,
-            filePath: file,
-            changeType: 'modified',
-            summary: `Updated in worktree during ${run.agentId} run`
+            parentId: currentParentId,
+            type: 'status',
+            agentId: run.agentId,
+            title: `Isolated Worktree Converged (${convergence.changedFiles.length} file(s))`,
+            content:
+              convergence.stat ||
+              `Merged ${convergence.changedFiles.join(', ')} cleanly into workspace via 3-way apply.`,
+            meta: {
+              kind: 'ephemeral_worktree_converged',
+              mergeStatus: convergence.mergeStatus,
+              changedFiles: convergence.changedFiles,
+              stat: convergence.stat
+            }
           });
+          currentParentId = convNode.id;
+          for (const file of convergence.changedFiles) {
+            if (!existingArtifacts.has(file)) {
+              this.recordArtifact({
+                taskId: task.id,
+                runId: run.id,
+                sourceNodeId: currentParentId,
+                filePath: file,
+                changeType: 'modified',
+                summary: `Converged from @${run.agentId} isolated ephemeral worktree`
+              });
+            }
+          }
+        } else if (convergence.mergeStatus === 'conflict') {
+          const conflictNode = this.appendNode({
+            taskId: task.id,
+            runId: run.id,
+            parentId: currentParentId,
+            type: 'status',
+            agentId: run.agentId,
+            title: `Parallel Write Conflict Isolated (${convergence.conflictFiles.join(', ')})`,
+            content: `Primary workspace kept clean without conflict markers. Full patch preserved at ${convergence.savedPatchPath ?? 'patchesDir'} for coordinator reconciliation.`,
+            meta: {
+              kind: 'ephemeral_worktree_converged',
+              mergeStatus: 'conflict',
+              changedFiles: convergence.changedFiles,
+              conflictFiles: convergence.conflictFiles,
+              savedPatchPath: convergence.savedPatchPath
+            }
+          });
+          currentParentId = conflictNode.id;
+        }
+      } else {
+        const afterFiles = listGitChangedFiles(task.worktreePath);
+        for (const file of afterFiles) {
+          if (!beforeFiles.has(file) && !existingArtifacts.has(file)) {
+            this.recordArtifact({
+              taskId: task.id,
+              runId: run.id,
+              sourceNodeId: currentParentId,
+              filePath: file,
+              changeType: 'modified',
+              summary: `Updated in worktree during ${run.agentId} run`
+            });
+          }
         }
       }
 
@@ -12559,6 +12948,15 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
       }
     } finally {
       enforceReadOnlyRollbackIfNeeded();
+      const leftoverEphem = this.ephemeralWorktreeByRunId.get(run.id);
+      if (leftoverEphem) {
+        this.ephemeralWorktreeByRunId.delete(run.id);
+        convergeEphemeralWriteWorktree({
+          handle: leftoverEphem,
+          patchesDir: path.join(this.dataDir, 'delegation-patches'),
+          skipApply: true
+        });
+      }
       if (banterTimeoutTimer) {
         clearTimeout(banterTimeoutTimer);
       }
@@ -12690,6 +13088,7 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
     });
 
     let batchId: string | undefined;
+    const batchCreatedAt = new Date().toISOString();
     if (normalizedSteps.length >= 2 || hasCrossAgentTarget || callerRunId) {
       batchId = crypto.randomUUID();
       this.delegationBatches.set(batchId, {
@@ -12698,6 +13097,7 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
         masterAgentId,
         originalPrompt,
         mode: effectiveMode,
+        status: 'running',
         rationale: trimmedRationale,
         selectionSource,
         ...(effectiveMode === 'loop'
@@ -12709,12 +13109,16 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
           : {}),
         callerRunId: callerRunId ?? null,
         readyForSynthesis: false,
+        createdAt: batchCreatedAt,
+        updatedAt: batchCreatedAt,
         remainingSteps: [],
         stepRunIdByStepId: new Map<string, string>(),
         stepIdByRunId: new Map<string, string>(),
         completedOrSkippedStepIds: new Set<string>(),
         pendingRunIds: new Set<string>(),
         skippedRunIds: new Set<string>(),
+        interruptedRunIds: new Set<string>(),
+        ephemeralWorktreesByRunId: new Map<string, EphemeralWorktreeConvergence>(),
         results: []
       });
     }
@@ -12724,6 +13128,40 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
     const isOrderedMode =
       effectiveMode === 'pipeline' || effectiveMode === 'dag' || effectiveMode === 'loop';
     const isLoopMode = effectiveMode === 'loop';
+
+    // Pre-allocate run IDs for root steps and provision ephemeral worktrees up front when >= 2 concurrent write steps launch
+    const preAllocatedRootRunIdByIdx = new Map<number, string>();
+    const rootWaveSpecs: Array<{
+      runId: string;
+      stepId: string;
+      agentId: AgentId;
+      capability?: 'readOnly' | 'write';
+    }> = [];
+    for (let i = 0; i < normalizedSteps.length; i++) {
+      const step = normalizedSteps[i];
+      const runtimeStepId = isLoopMode ? `r1-${step.stepId}` : step.stepId;
+      const runtimeDeps = isLoopMode
+        ? step.dependsOnStepIds.map((d) => `r1-${d}`)
+        : step.dependsOnStepIds;
+      if (runtimeDeps.length === 0) {
+        const rootRunId = crypto.randomUUID();
+        preAllocatedRootRunIdByIdx.set(i, rootRunId);
+        const preview = this.resolveDelegationStepPreview(task, step.rawMention, step.body);
+        rootWaveSpecs.push({
+          runId: rootRunId,
+          stepId: runtimeStepId,
+          agentId: preview.agentId,
+          capability: step.capability
+        });
+      }
+    }
+    if (batchId && rootWaveSpecs.length >= 2) {
+      this.provisionWaveEphemeralWorktrees({
+        task,
+        batchId,
+        items: rootWaveSpecs
+      });
+    }
 
     // Launch all root steps (no upstream dependencies) immediately and enqueue downstream placeholders
     for (let i = 0; i < normalizedSteps.length; i++) {
@@ -12739,6 +13177,11 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
         : undefined;
 
       if (runtimeDeps.length === 0) {
+        const preRunId = preAllocatedRootRunIdByIdx.get(i);
+        if (batch && preRunId) {
+          batch.stepRunIdByStepId.set(runtimeStepId, preRunId);
+          batch.stepIdByRunId.set(preRunId, runtimeStepId);
+        }
         const startedRun = this.startRun(
           taskId,
           i === 0
@@ -12746,6 +13189,7 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
             : { prompt: `@${step.rawMention} ${step.body}` },
           {
             ...(i === 0 ? (baseOpts ?? {}) : {}),
+            existingQueuedRunId: preRunId,
             skipActiveRunConflict: true,
             skipCoordinatorPlan: true,
             delegationBatchId: batchId,
@@ -12846,6 +13290,9 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
         });
 
         this.runToDelegationBatch.set(queuedRunId, batchId);
+        if (step.capability) {
+          this.delegationCapabilityByRunId.set(queuedRunId, step.capability);
+        }
         batch.stepRunIdByStepId.set(runtimeStepId, queuedRunId);
         batch.stepIdByRunId.set(queuedRunId, runtimeStepId);
         batch.remainingSteps.push({
@@ -12870,6 +13317,10 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
             : {})
         });
       }
+    }
+
+    if (batchId) {
+      this.persistDelegationBatch(batchId);
     }
 
     return {
@@ -13266,6 +13717,19 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
       });
     }
 
+    const ephemeralConv =
+      batch.ephemeralWorktreesByRunId.get(run.id) ?? this.ephemeralConvergenceByRunId.get(run.id);
+    const attributionBlock =
+      ephemeralConv?.mergeStatus === 'clean' && ephemeralConv.changedFiles.length > 0
+        ? `\n\n[隔离工作树三路归并 — @${run.agentId} 独立变更 (${ephemeralConv.changedFiles.length} 个文件)]\n- 变更文件: ${ephemeralConv.changedFiles.map((f) => `\`${f}\``).join(', ')}${ephemeralConv.stat ? `\n- Diff 统计:\n${ephemeralConv.stat}` : ''}`
+        : ephemeralConv?.mergeStatus === 'conflict'
+          ? `\n\n[⚠️ 并发写冲突已安全隔离 — @${run.agentId}]\n- 冲突文件: ${ephemeralConv.conflictFiles.map((f) => `\`${f}\``).join(', ')}\n- 说明: 主工作区已保持无冲突干净状态，完整补丁已保存至 \`${ephemeralConv.savedPatchPath ?? 'patchesDir'}\` 待主控裁决整合${ephemeralConv.diffPreview ? `\n\`\`\`diff\n${ephemeralConv.diffPreview}\n\`\`\`` : ''}`
+          : '';
+    const enrichedSummary =
+      !wasSkipped && finalStatus === 'completed' && attributionBlock
+        ? `${summary}${attributionBlock}`
+        : summary;
+
     const resultRecord = {
       runId: run.id,
       stepId,
@@ -13278,11 +13742,12 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
       specialist: delNode?.meta?.specialist ?? null,
       prompt: delNode?.content ?? run.prompt,
       status: wasSkipped ? 'skipped' : finalStatus,
-      summary,
+      summary: enrichedSummary,
       durationMs,
       stepCount,
       ref: typeof delNode?.meta?.ref === 'string' ? delNode.meta.ref : undefined,
-      emittedResultNode: false
+      emittedResultNode: false,
+      ...(ephemeralConv ? { ephemeralConvergence: ephemeralConv } : {})
     };
     if (existingResultIdx >= 0) {
       batch.results[existingResultIdx] = resultRecord;
@@ -13292,7 +13757,14 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
 
     if (stepId && (wasSkipped || finalStatus === 'completed')) {
       batch.completedOrSkippedStepIds.add(stepId);
+      batch.interruptedRunIds.delete(run.id);
+    } else if (!wasSkipped && finalStatus !== 'completed') {
+      batch.interruptedRunIds.add(run.id);
+      if (batch.pendingRunIds.size === 0 && batch.remainingSteps.length > 0) {
+        batch.status = 'paused';
+      }
     }
+    this.persistDelegationBatch(batchId);
 
     const callerStillRunning = Boolean(
       batch.callerRunId && this.store.getRun(batch.callerRunId)?.status === 'running'
@@ -13313,7 +13785,7 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
 
     const task = this.store.getTask(batch.taskId);
     if (!task) {
-      this.delegationBatches.delete(batchId);
+      this.deletePersistedDelegationBatch(batchId);
       return false;
     }
 
@@ -13330,11 +13802,28 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
         batch.remainingSteps = batch.remainingSteps.filter(
           (st) => !readyRunIds.has(st.queuedRunId)
         );
+        if (readySteps.length >= 2) {
+          this.provisionWaveEphemeralWorktrees({
+            task,
+            batchId: batch.batchId,
+            items: readySteps.map((st) => ({
+              runId: st.queuedRunId,
+              stepId: st.stepId,
+              agentId: this.resolveDelegationStepPreview(task, st.rawMention, st.body).agentId,
+              capability: st.capability
+            }))
+          });
+        }
 
         for (const nextStep of readySteps) {
           // Mark pending synchronously before setTimeout so concurrent completions cannot trigger premature synthesis
           batch.pendingRunIds.add(nextStep.queuedRunId);
+          batch.interruptedRunIds.delete(nextStep.queuedRunId);
+          batch.status = 'running';
           this.runToDelegationBatch.set(nextStep.queuedRunId, batch.batchId);
+          if (nextStep.capability) {
+            this.delegationCapabilityByRunId.set(nextStep.queuedRunId, nextStep.capability);
+          }
 
           const upstreamResults =
             batch.mode === 'dag'
@@ -13366,6 +13855,7 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
             priorContextParts.push(diffBlock);
           }
           const priorContextBlock = priorContextParts.join('\n\n');
+          this.delegationPriorContextByRunId.set(nextStep.queuedRunId, priorContextBlock);
 
           setTimeout(() => {
             try {
@@ -13408,6 +13898,7 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
             }
           }, 100).unref?.();
         }
+        this.persistDelegationBatch(batch.batchId);
         return true;
       }
     }
@@ -13655,6 +14146,8 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
             );
           }
         }, 100).unref?.();
+        this.delegationPriorContextByRunId.set(firstRunId, feedbackContextBlock);
+        this.persistDelegationBatch(batch.batchId);
         return true;
       }
     }
@@ -13662,6 +14155,7 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
     // Wait for the dispatching coordinator MCP turn to conclude before waking synthesis
     if (batch.callerRunId && this.store.getRun(batch.callerRunId)?.status === 'running') {
       batch.readyForSynthesis = true;
+      this.persistDelegationBatch(batch.batchId);
       return false;
     }
 
@@ -13672,7 +14166,7 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
       }
     }
 
-    this.delegationBatches.delete(batchId);
+    this.deletePersistedDelegationBatch(batchId);
 
     // Skip synthesis if every delegated run was cancelled (and none completed/skipped)
     const anySynthesizable = batch.results.some((r) => r.status !== 'cancelled');
@@ -14110,9 +14604,13 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
       (typeof meta.delegationStepId === 'string' ? meta.delegationStepId : undefined);
     if (batch) {
       batch.skippedRunIds.delete(runId);
+      batch.interruptedRunIds.delete(runId);
       if (stepId) batch.completedOrSkippedStepIds.delete(stepId);
       batch.results = batch.results.filter((r) => r.runId !== runId);
       batch.remainingSteps = batch.remainingSteps.filter((st) => st.queuedRunId !== runId);
+      this.restoreQueuedRunsForDelegationBatch(batch);
+      batch.status = 'running';
+      this.persistDelegationBatch(batch.batchId);
     }
 
     const specialistHandle =
@@ -14208,8 +14706,10 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
     }
 
     batch.pendingRunIds.delete(runId);
+    batch.interruptedRunIds.delete(runId);
     batch.skippedRunIds.add(runId);
     batch.remainingSteps = batch.remainingSteps.filter((st) => st.queuedRunId !== runId);
+    this.restoreQueuedRunsForDelegationBatch(batch);
     const skippedStepId =
       batch.stepIdByRunId.get(runId) ??
       (typeof meta.delegationStepId === 'string' ? meta.delegationStepId : undefined);
@@ -14232,9 +14732,150 @@ Please fix every issue raised above in this sub-topic workspace, verify your cha
     } else {
       batch.results.push(skippedRecord);
     }
+    this.persistDelegationBatch(batchId);
 
     const advanced = this.advanceDelegationBatch(batchId);
     return { ok: true, skippedRunId: runId, advanced };
+  }
+
+  private restoreQueuedRunsForDelegationBatch(batch: {
+    batchId: string;
+    remainingSteps: Array<{ queuedRunId: string }>;
+  }): string[] {
+    const restored: string[] = [];
+    for (const st of batch.remainingSteps) {
+      this.runToDelegationBatch.set(st.queuedRunId, batch.batchId);
+      const qRun = this.store.getRun(st.queuedRunId);
+      if (qRun && qRun.status !== 'queued' && qRun.status !== 'running') {
+        const nextQueued: Run = {
+          ...qRun,
+          status: 'queued',
+          errorMessage: null,
+          endedAt: null
+        };
+        this.store.upsertRun(nextQueued);
+        this.broadcast({ event: 'run.updated', payload: nextQueued });
+        restored.push(st.queuedRunId);
+      }
+    }
+    return restored;
+  }
+
+  listTaskDelegationBatches(taskId: string): PersistedDelegationBatch[] {
+    for (const [bId, b] of this.delegationBatches.entries()) {
+      if (b.taskId === taskId) {
+        this.persistDelegationBatch(bId);
+      }
+    }
+    return this.store.listDelegationBatches(taskId);
+  }
+
+  resumeDelegationBatch(batchId: string): {
+    ok: boolean;
+    batchId: string;
+    status: string;
+    resumedRunIds: string[];
+    queuedRunIds: string[];
+    advancedToNextStage: boolean;
+  } {
+    const batch = this.delegationBatches.get(batchId);
+    if (!batch) {
+      throw new Error(`Delegation batch not found: ${batchId}`);
+    }
+    const task = this.store.getTask(batch.taskId);
+    if (!task) {
+      this.deletePersistedDelegationBatch(batchId);
+      throw new Error(`Task not found for delegation batch: ${batchId}`);
+    }
+
+    this.restoreQueuedRunsForDelegationBatch(batch);
+    const remainingQueuedIds = new Set(batch.remainingSteps.map((s) => s.queuedRunId));
+    const runsToRetrySet = new Set<string>(batch.interruptedRunIds);
+
+    for (const [stId, rId] of batch.stepRunIdByStepId.entries()) {
+      if (
+        !batch.completedOrSkippedStepIds.has(stId) &&
+        !batch.skippedRunIds.has(rId) &&
+        !batch.pendingRunIds.has(rId) &&
+        !remainingQueuedIds.has(rId)
+      ) {
+        runsToRetrySet.add(rId);
+      }
+    }
+
+    const runsToRetry = Array.from(runsToRetrySet).filter((rId) => Boolean(this.store.getRun(rId)));
+    batch.interruptedRunIds.clear();
+    batch.callerRunId = null;
+    batch.status = 'running';
+
+    if (runsToRetry.length > 0) {
+      if (runsToRetry.length >= 2) {
+        this.provisionWaveEphemeralWorktrees({
+          task,
+          batchId: batch.batchId,
+          items: runsToRetry.map((rId) => {
+            const existingRun = this.store.getRun(rId);
+            return {
+              runId: rId,
+              stepId: batch.stepIdByRunId.get(rId),
+              agentId: existingRun?.agentId ?? task.activeAgentId,
+              capability: this.delegationCapabilityByRunId.get(rId) ?? 'write'
+            };
+          })
+        });
+      }
+      const resumedRunIds: string[] = [];
+      for (const rId of runsToRetry) {
+        const retried = this.retryDelegationRun(rId);
+        resumedRunIds.push(retried.id);
+      }
+      this.persistDelegationBatch(batchId);
+      return {
+        ok: true,
+        batchId,
+        status: 'running',
+        resumedRunIds,
+        queuedRunIds: batch.remainingSteps.map((s) => s.queuedRunId),
+        advancedToNextStage: false
+      };
+    }
+
+    const advanced = this.advanceDelegationBatch(batchId);
+    const stillActive = this.delegationBatches.has(batchId);
+    if (stillActive) {
+      this.persistDelegationBatch(batchId);
+    }
+    return {
+      ok: true,
+      batchId,
+      status: stillActive ? 'running' : 'completed',
+      resumedRunIds: [],
+      queuedRunIds: stillActive ? batch.remainingSteps.map((s) => s.queuedRunId) : [],
+      advancedToNextStage: advanced
+    };
+  }
+
+  resumeTaskDelegationBatches(taskId: string): {
+    ok: boolean;
+    resumedBatches: Array<{
+      batchId: string;
+      status: string;
+      resumedRunIds: string[];
+      queuedRunIds: string[];
+      advancedToNextStage: boolean;
+    }>;
+  } {
+    const candidates = Array.from(this.delegationBatches.values()).filter(
+      (b) => b.taskId === taskId && b.pendingRunIds.size === 0
+    );
+    if (candidates.length === 0) {
+      throw new Error(`No resumable delegation batch found for task: ${taskId}`);
+    }
+    const resumedBatches = candidates.map((b) => this.resumeDelegationBatch(b.batchId));
+    return {
+      ok: true,
+      resumedBatches
+    };
   }
 
   listLocalDirectories(requestedPath?: string): DirectoryListingResponse {

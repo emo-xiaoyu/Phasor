@@ -270,6 +270,7 @@ function DelegatedAgentCard({
   const isFailed = !isRunning && run?.status === 'failed';
   const isRateLimited = !isRunning && run?.status === 'rate_limited';
   const isReadOnly = delegationNode.meta?.capability === 'readOnly';
+  const isIsolatedEphemeral = Boolean(delegationNode.meta?.isolatedEphemeralWorktree);
   const loopRound =
     typeof delegationNode.meta?.loopRound === 'number' &&
     Number.isFinite(delegationNode.meta.loopRound)
@@ -600,6 +601,12 @@ function DelegatedAgentCard({
             <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">
               <Lock className="h-2.5 w-2.5 shrink-0" />
               <span>{t.delegationCard.readOnlyBadge}</span>
+            </span>
+          )}
+          {isIsolatedEphemeral && !isReadOnly && (
+            <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-medium text-teal-700">
+              <GitFork className="h-2.5 w-2.5 shrink-0" />
+              <span>{t.delegationCard.isolatedWorktreeBadge}</span>
             </span>
           )}
           {followUpTurns.length > 0 && (
@@ -1460,6 +1467,7 @@ export function DelegationGroupCard({
   const delegationHubPreset = usePhasorStore(
     (s) => s.settings.general?.delegationHubPreset ?? 'mobius-ribbon'
   );
+  const [resumingBatch, setResumingBatch] = useState(false);
   const isMulti = entries.length > 1;
   const isPipelineGroup = isMulti && delegationMode === 'pipeline';
   const isLoopGroup = isMulti && delegationMode === 'loop';
@@ -1661,6 +1669,13 @@ export function DelegationGroupCard({
       : firstNode.meta?.delegationSelectionSource === 'auto'
         ? 'auto'
         : null;
+  const groupBatchId =
+    typeof firstNode.meta?.delegationBatchId === 'string' &&
+    firstNode.meta.delegationBatchId.trim()
+      ? firstNode.meta.delegationBatchId.trim()
+      : null;
+  const canResumeInterruptedBatch =
+    Boolean(groupBatchId) && isMulti && !anyRunning && (anyFailed || anyWarning);
 
   return (
     <div className="phasor-animate-in space-y-2 py-1">
@@ -1706,6 +1721,25 @@ export function DelegationGroupCard({
               </>
             )}
           </span>
+        )}
+        {canResumeInterruptedBatch && groupBatchId && (
+          <button
+            type="button"
+            disabled={resumingBatch}
+            onClick={() => {
+              setResumingBatch(true);
+              void api
+                .resumeDelegationBatch(groupBatchId)
+                .catch(() => {})
+                .finally(() => setResumingBatch(false));
+            }}
+            className="inline-flex items-center gap-1 rounded-full border border-sky-200/90 bg-sky-50/90 px-2.5 py-0.5 text-[10.5px] font-semibold text-sky-700 shadow-2xs transition hover:bg-sky-100 disabled:opacity-50"
+          >
+            <RotateCcw className={`h-2.5 w-2.5 ${resumingBatch ? 'animate-spin' : ''}`} />
+            <span>
+              {resumingBatch ? t.delegationCard.resumingBatch : t.delegationCard.resumeBatch}
+            </span>
+          </button>
         )}
       </div>
 
@@ -2739,6 +2773,7 @@ export function DelegationDetailDrawer({
   const isRateLimited = !isThreadRunning && run?.status === 'rate_limited';
   const isCompleted = !isThreadRunning && !isQueued && !isFailed && !isCancelled && !isRateLimited;
   const isReadOnly = delegationNode.meta?.capability === 'readOnly';
+  const isIsolatedEphemeral = Boolean(delegationNode.meta?.isolatedEphemeralWorktree);
 
   const targetAgentObj = agents.find((a) => a.id === delegationNode.agentId);
   const specialist = delegationNode.meta?.specialist as
@@ -2887,6 +2922,12 @@ export function DelegationDetailDrawer({
                 <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">
                   <Lock className="h-2.5 w-2.5" />
                   <span>{t.delegationCard.readOnlyBadge}</span>
+                </span>
+              )}
+              {isIsolatedEphemeral && !isReadOnly && (
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-medium text-teal-700">
+                  <GitFork className="h-2.5 w-2.5" />
+                  <span>{t.delegationCard.isolatedWorktreeBadge}</span>
                 </span>
               )}
             </div>

@@ -4,6 +4,7 @@ export * from './bot-inbox.js';
 export * from './bot-jobs.js';
 export * from './bot-runs.js';
 export * from './bot-workspace.js';
+export * from './ephemeral-worktree.js';
 export * from './event-tree.js';
 export * from './group-chat-planner.js';
 export * from './handover.js';

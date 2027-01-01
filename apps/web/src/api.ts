@@ -113,6 +113,7 @@ import type {
   PairExchangeResponse,
   PairedSession,
   PairingCodeInfo,
+  PersistedDelegationBatch,
   PhasorSettings,
   PickFolderResponse,
   PluginPackageResult,
@@ -714,6 +715,30 @@ export const api = {
       `/api/runs/${encodeURIComponent(runId)}/skip-delegation`,
       { method: 'POST' }
     ),
+  listTaskDelegationBatches: (taskId: string) =>
+    request<{ batches: PersistedDelegationBatch[] }>(
+      `/api/tasks/${encodeURIComponent(taskId)}/delegation-batches`
+    ),
+  resumeDelegationBatch: (batchId: string) =>
+    request<{
+      ok: boolean;
+      batchId: string;
+      status: string;
+      resumedRunIds: string[];
+      queuedRunIds: string[];
+      advancedToNextStage: boolean;
+    }>(`/api/delegation-batches/${encodeURIComponent(batchId)}/resume`, { method: 'POST' }),
+  resumeTaskDelegationBatches: (taskId: string) =>
+    request<{
+      ok: boolean;
+      resumedBatches: Array<{
+        batchId: string;
+        status: string;
+        resumedRunIds: string[];
+        queuedRunIds: string[];
+        advancedToNextStage: boolean;
+      }>;
+    }>(`/api/tasks/${encodeURIComponent(taskId)}/delegation-batches/resume`, { method: 'POST' }),
   followUpDelegationRun: (runId: string, prompt: string) =>
     request<Run>(`/api/runs/${encodeURIComponent(runId)}/follow-up`, {
       method: 'POST',

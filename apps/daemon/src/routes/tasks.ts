@@ -914,6 +914,30 @@ export function registerTaskRoutes(
     }
   });
 
+  app.get('/api/tasks/:id/delegation-batches', (c) => {
+    return c.json({ batches: runtime.listTaskDelegationBatches(c.req.param('id')) });
+  });
+
+  app.post('/api/delegation-batches/:batchId/resume', (c) => {
+    try {
+      const res = runtime.resumeDelegationBatch(c.req.param('batchId'));
+      return c.json(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return c.json({ error: msg }, msg.includes('not found') ? 404 : 400);
+    }
+  });
+
+  app.post('/api/tasks/:id/delegation-batches/resume', (c) => {
+    try {
+      const res = runtime.resumeTaskDelegationBatches(c.req.param('id'));
+      return c.json(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return c.json({ error: msg }, msg.includes('not found') ? 404 : 400);
+    }
+  });
+
   app.post('/api/runs/:runId/follow-up', async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as { prompt?: unknown };
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
