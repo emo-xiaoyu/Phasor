@@ -17,6 +17,15 @@
       "category": "developer",
       "versions": [
         {
+          "version": "5.2.0",
+          "buildVersion": "14",
+          "date": "2027-01-01",
+          "localizedDescription": "Phasor v5.2.0: Multi-Agent Orchestration Core Upgrade — Role-scoped MCP tool pruning (60%–88% token savings), cached <15ms Shared Workspace Brief, Zero-RTT topology dispatch contract, Structured Handover Envelopes (phasor_submit_report & <phasor-handover>), 3-Layer Hard Read-Only Enforcement with byte-accurate rollback, Persistent Inline Delegation DAG Stage Resume across daemon restarts, and Automatic 3-Way Ephemeral Worktree Isolation for parallel writes.",
+          "downloadURL": "https://github.com/emo-xiaoyu/Phasor/releases/download/v5.2.0/Phasor-5.2.0-ios-unsigned.ipa",
+          "size": 5280000,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "5.1.0",
           "buildVersion": "13",
           "date": "2026-12-30",

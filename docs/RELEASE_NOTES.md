@@ -1,4 +1,4 @@
-# Phasor v5.1.0 — 主控自主监督调度闭环、群聊跨轮上下文与共享状态板、九项群聊自然度精修及 Homebrew/WinGet 一键安装
+# Phasor v5.2.0 — 多 Agent 编排底座全栈升级：角色级 MCP 裁剪、只读三层硬防线、结构化交接信封、DAG 断点续跑与并发写三路归并
 
 > **[English Release Notes](#english-release-notes)** | **[中文发布说明](#中文发布说明)**
 
@@ -8,42 +8,41 @@
 
 ### ✨ Added
 
-- **Autonomous Supervisor Loop (`@phasor/protocol`, `@phasor/core`, `apps/daemon`, `apps/web`)**:
-  - **Persistent Task DAG & Safety Circuit-Breakers**: Added `SupervisorState` on root tasks/sessions with dependency-aware subtasks (`dependsOn`), per-item lifecycle statuses (`pending` / `dispatched` / `reviewing` / `revising` / `merged` / `completed` / `failed` / `skipped`), revision caps (`maxRevisions`), cycle budget caps (`maxCycles`), wake cadence (`batch` vs `each_worker`), and restart-resilient worker tracking (`trackedWorkerIds` / `pendingReportWorkerIds`).
-  - **Full Inspection → Rework → Merge MCP Toolchain (`phasor_supervisor_plan`, `phasor_get_worker_diff`, `phasor_revise_worker`, `phasor_merge_worker`)**:
-    - `phasor_get_worker_diff` captures both committed isolated-branch commits (relative to parent branch) and uncommitted working-tree edits so the coordinator verifies real code before accepting work.
-    - `phasor_revise_worker` sends review feedback back into the same worker sub-topic and automatically re-hooks completion reporting & parent coordinator wake-up.
-    - `phasor_merge_worker` merges verified isolated Git worktree branches into the parent branch, archives completed workers, marks DAG items `merged`, and unlocks downstream `READY` subtasks.
-  - **Incremental Multi-Wave Wake-Up & Porcelain Supervisor Strip**: Upgraded `tryWakeParentAfterWorkers` to deliver only newly settled workers per wave with live Task Board progress and added a header **`Supervisor`** toggle, live porcelain progress strip (pause / resume / reset-cycle / wake-mode switch), and expandable Task DAG drawer in `ChatView`.
-- **Group Chat Shared State Board, Active MCP Recall & Enriched Reply Quotes (`@phasor/core`, `apps/daemon`, `apps/web`)**:
-  - Added `[群聊共享状态板]` (pinned decisions via `<phasor-decision>`, active task claims, recent artifacts, worker deliverables), smart code/HTML/base64 context compression, recency-weighted water-filling token budgeting, and tool/artifact/attachment metadata trails across turns.
-  - Added `phasor_group_search_history`, `phasor_pin_group_decision`, and `phasor_get_group_state` MCP tools alongside a porcelain **State Board** popover and one-click message **Pin** action.
-  - Upgraded reply-quote handling (`resolveEnrichedGroupReplyQuote`) to resolve truncated excerpts back to full historical messages, parent questions, and tool/artifact trails.
-- **9-Point Group Chat Naturalness & Collaboration Overhaul (`@phasor/core`, `apps/daemon`, `apps/web`)**:
-  - **Scene Presets & Persona Quick-Edit**: Added 4 curated bilingual room presets (`Casual Team`, `Tech Review`, `Brainstorm`, `Game & PK`) with automatic complementary persona tension and an inline per-member role editor popover.
-  - **IM Short-Message Rhythm & Natural Closing Beat**: Enforced crisp IM-style short turns during debates/chat (preserving full length for code/docs/previews/deliverables), plus graceful closing beats, primary-hosted activity expansion, and live dispute relay detection.
-  - **New Topic (`新话题`) Boundary Divider**: One-click topic reset that keeps all members while clearing sessions, read cursors, pinned decisions, artifacts, and worker reports across topic boundaries.
-  - **Soft Interjection, Mute/Listening Mode & Staggered `+1` Continuation**: Mid-round messages softly interject without red `Run Cancelled` error cards; muted members stay silent until explicitly `@mentioned`; `+1` continuation renders a clean divider with staggered 1–2 starter turns.
-  - **Single-Member Retry, Live Next-Up Presence & Parallel Worktree Dispatch**: Added independent per-member retry (`POST /api/tasks/:id/group/members/:memberId/retry`) on error cards, hover bars, and header pills; surfaced live `Next up` (`listeningMembers`) queues and `Relay X/Y` badges; decoupled explicit multi-member parallel isolated Git Worktree claims (`spawnWorktree: true`) from strictly exclusive physical host locks (`browser` / `computer`).
-- **Automated Package Manager Publishing & Refreshed v5 Showcase (`README.md`, `README.zh-CN.md`, `.github/workflows/release-multiplatform.yml`)**:
-  - Added automated Homebrew Tap (`brew install --cask emo-xiaoyu/tap/phasor`) and WinGet (`winget install Phasor.Phasor`) release jobs on tagged releases and refreshed README screenshots and walkthrough videos to the v5 porcelain UI.
+- **Role-Scoped Dynamic MCP Tool Pruning & Zero-RTT Topology Contract (`apps/daemon`)**:
+  - **60%–88% MCP Schema Token Savings (`getScopedMcpTools`)**: Dynamically prunes the 48-tool `phasor-workbench` MCP `tools/list` response per run role (`coordinator` / `worker` / `readOnly` / `group_primary` / `group_banter`), forwarding `PHASOR_RUN_ID` (`X-Phasor-Run-Id`) across the stdio MCP bridge while preventing recursive delegation loops and group banter side-effects at the tool-exposure layer.
+  - **Zero-RTT Orchestration Dispatch Contract (`buildDelegationRoutingHint` & `phasor-orchestration` v5)**: Upgraded runtime routing hints and built-in orchestration guidance with a concise topology decision matrix (`parallel` / `pipeline` / `dag` / `loop` / `worker` / `supervisor`) so coordinators dispatch directly in a single turn without extra file-read round-trips.
+- **Cached `< 15ms` Shared Workspace Brief (`@phasor/core`, `apps/daemon`)**:
+  - Added `buildSharedWorkspaceBrief` with a 20s TTL cache (`getCachedWorkspaceBrief`) that captures project manifests, Git branch/dirty summary, and top-level directory layout once per fan-out wave and injects it into every delegated agent, eliminating duplicate startup repo-discovery tool calls across N parallel workers.
+- **Structured Handover Envelopes & Multi-Segment Report Rescue (`@phasor/protocol`, `@phasor/core`, `apps/daemon`)**:
+  - Added `StructuredHandoverEnvelopeSchema` (`summary`, `conclusions`, `touchedFiles`, `risks`, `verification`, `verdict`), the `phasor_submit_report` MCP tool, and `<phasor-handover>{...}</phasor-handover>` inline extraction (`extractInlineHandoverEnvelope` / `formatStructuredHandoverEnvelope`) with automatic Loop Critic `VERDICT: PASS/REVISE` compatibility.
+  - Upgraded `collectDelegationRunReport` to rescue rich pre-verification Markdown audit tables and bulleted findings even when followed by longer post-tool closing confirmations.
+- **3-Layer Hard `capability: "readOnly"` Enforcement (`@phasor/core`, `apps/daemon`)**:
+  - **Layer 1 (Native CLI Read-Only Sandbox)**: Automatically locks `executionMode = 'plan'` on all `readOnly` delegated runs.
+  - **Layer 2 (Approval Gate Auto-Deny)**: Rejects mutating file, Git, and destructive shell approval requests via `isMutatingReadOnlyApprovalRequest` (`readonly_guard_denied` audit node).
+  - **Layer 3 (Byte-Accurate Workspace Snapshot & Rollback)**: Captures pre-run workspace snapshots (`captureReadOnlyWorkspaceSnapshot`) and immediately reverts unauthorized file modifications, creations, or deletions (`restoreReadOnlyWorkspaceViolations` + `readonly_guard_rollback` audit node).
+- **Persistent Inline Delegation DAG State & Stage Resume (`@phasor/protocol`, `@phasor/core`, `apps/daemon`, `apps/web`)**:
+  - Persists multi-stage inline delegation batches (`PersistedDelegationBatch` in `state.json`) across daemon restarts (`rehydrateDelegationBatches`), preserving completed Stage 0..k-1 outputs and converged handover contexts.
+  - Added `GET /api/tasks/:id/delegation-batches`, `POST /api/delegation-batches/:batchId/resume`, `POST /api/tasks/:id/delegation-batches/resume`, and a one-click **`Resume Stage`** pill on interrupted `DelegationGroupCard` headers so paused or crash-interrupted pipelines, DAGs, and loops resume from the exact unfinished stage without re-running completed upstream agents.
+- **Automatic 3-Way Ephemeral Worktree Isolation for Parallel Writes (`@phasor/core`, `apps/daemon`, `apps/web`)**:
+  - Automatically provisions detached temporary Git worktrees (`provisionEphemeralWriteWorktree` with exact dirty-baseline overlay) whenever `>= 2` concurrent `capability: "write"` steps launch in the same stage inside a Git repository, displaying a **`3-Way Isolated`** badge on delegation cards.
+  - Converges each writer's committed and uncommitted changes back into the primary workspace via 3-way Git apply (`convergeEphemeralWriteWorktree`), cleanly merging both disjoint files and non-overlapping same-file edits without adding unsolicited commits, while atomically rolling back true line-level conflicts (zero `<<<<<<<` or unmerged index residue) and saving full `.patch` files for coordinator reconciliation.
 
 ### 🐛 Fixed
 
-- **Eliminated Concurrent-Wave Group Context Amnesia & Cold-Start Blindness (`@phasor/core`, `apps/daemon`)**:
-  - Fixed read-cursor advancement across concurrent sibling replies (`resolveNextGroupReadCursor`) so teammates in parallel opening bursts always receive each other's unread replies on the next round, and added structured cold-start hydration (`buildGroupContextWindow`) for newly joined or reset members across both Agent and Bot Group Chats.
-- **Worktree Merge Untracked-File Hygiene (`@phasor/core`)**:
-  - Scoped `mergeWorktreeIntoBranch`'s target dirty check to tracked modifications (`--untracked-files=no`) so unrelated untracked files in the parent repository no longer block clean `--no-ff` worker branch merges while preserving full protection against tracked edits and path collisions.
+- **Parallel Simulator Deliverable Timestamp Uniqueness (`@phasor/adapters`)**:
+  - Appended a collision-resistant suffix to `.phasor-deliverables/deliverable-*.md` filenames in `simulatorAdapter` so concurrent simulator runs started within the same millisecond never overwrite each other's artifact file.
+- **Ephemeral Worktree File-Link & Artifact Path Normalization (`@phasor/core`, `apps/daemon`)**:
+  - Normalized emitted tool locations and artifact paths inside temporary ephemeral worktrees back to the parent workspace (`normalizeEphemeralPathReference`) so `#L` file line-jumps and modified-file lists remain clickable after temporary worktree cleanup.
 
 ### 📦 Multi-Platform Downloads
 | Platform | Architecture / Format | Package | Notes |
 | :--- | :--- | :--- | :--- |
-| **Windows** | `x64` | `Phasor-5.1.0-win-x64-setup.exe` | NSIS Installer (`winget install Phasor.Phasor`, SignPath signed, bundled standalone daemon & native helpers) |
-| **macOS** | `Apple Silicon (arm64)` | `Phasor-5.1.0-mac-arm64.dmg` / `.zip` | For M1 / M2 / M3 / M4 Macs (`brew install --cask emo-xiaoyu/tap/phasor`) |
-| **macOS** | `Intel (x64)` | `Phasor-5.1.0-mac-x64.dmg` / `.zip` | For Intel Macs (`brew install --cask emo-xiaoyu/tap/phasor`) |
-| **Linux** | `x64` | `Phasor-5.1.0-linux-x86_64.AppImage` / `.deb` | Universal AppImage or Debian/Ubuntu package |
-| **Android** | `Signed Release APK / AAB` | `Phasor-5.1.0-android.apk` / `.aab` | Officially signed M3 Expressive app (Build 13, supports in-app direct upgrades) |
-| **iOS** | `Unsigned IPA` | `Phasor-5.1.0-ios-unsigned.ipa` | Native SwiftUI companion app (Build 13, AltStore / SideStore / Sideloadly / Xcode) |
+| **Windows** | `x64` | `Phasor-5.2.0-win-x64-setup.exe` | NSIS Installer (`winget install Phasor.Phasor`, SignPath signed, bundled standalone daemon & native helpers) |
+| **macOS** | `Apple Silicon (arm64)` | `Phasor-5.2.0-mac-arm64.dmg` / `.zip` | For M1 / M2 / M3 / M4 Macs (`brew install --cask emo-xiaoyu/tap/phasor`) |
+| **macOS** | `Intel (x64)` | `Phasor-5.2.0-mac-x64.dmg` / `.zip` | For Intel Macs (`brew install --cask emo-xiaoyu/tap/phasor`) |
+| **Linux** | `x64` | `Phasor-5.2.0-linux-x86_64.AppImage` / `.deb` | Universal AppImage or Debian/Ubuntu package |
+| **Android** | `Signed Release APK / AAB` | `Phasor-5.2.0-android.apk` / `.aab` | Officially signed M3 Expressive app (Build 14, supports in-app direct upgrades) |
+| **iOS** | `Unsigned IPA` | `Phasor-5.2.0-ios-unsigned.ipa` | Native SwiftUI companion app (Build 14, AltStore / SideStore / Sideloadly / Xcode) |
 
 ---
 
@@ -51,47 +50,46 @@
 
 ### ✨ 新增功能（Added）
 
-- **主控自主监督调度闭环（Autonomous Supervisor，`@phasor/protocol` + `@phasor/core` + `apps/daemon` + `apps/web`）**：
-  - **持久化任务 DAG 与防死循环熔断**：在根任务/会话持久化 `SupervisorState`，支持子任务依赖（`dependsOn`）、细粒度状态流转（`待派发 / 执行中 / 待验收 / 返工中 / 已合并 / 已完成 / 失败 / 已跳过`）、单任务返工上限（`maxRevisions`）、总调度轮次熔断（`maxCycles`）、唤醒节奏切换（`批次唤醒` / `单件即验`）以及跨 Daemon 重启不丢链的追踪队列。
-  - **完整「派发 → 验 Diff → 打回返工 / 合并分支」MCP 工具链（`phasor_supervisor_plan`、`phasor_get_worker_diff`、`phasor_revise_worker`、`phasor_merge_worker`）**：
-    - `phasor_get_worker_diff` 同时捕获独立分支已提交改动（相对父分支）与工作区未提交编辑，确保主控看真实代码验收。
-    - `phasor_revise_worker` 将具体评审意见打回原 Worker 子主题返工，并自动重新挂钩完工汇报与父主控唤醒。
-    - `phasor_merge_worker` 验收通过后自动合并独立 Worktree 分支回主分支、清理工作树、归档子主题并解锁下游依赖子任务。
-  - **增量波次唤醒与瓷白监督进度条**：改造 `tryWakeParentAfterWorkers` 为按增量批次唤醒主控继续调度，并在 `ChatView` 顶部新增 **`自主监督`** 开关、实时进度条（一键暂停/继续/重置轮次/切换唤醒模式）及可展开的 **任务 DAG 面板**。
-- **群聊共享状态板、MCP 历史回查与增强引用回复（`@phasor/core` + `apps/daemon` + `apps/web`）**：
-  - 新增 `[群聊共享状态板]`（`<phasor-decision>` 共识沉淀、认领分工、近期产物与子任务交付记录）、代码/HTML/Base64 智能压缩、时间衰减注水预算分配与工具/产物/附件元数据轨迹。
-  - 新增 `phasor_group_search_history`、`phasor_pin_group_decision`、`phasor_get_group_state` MCP 工具，前端配套瓷白 **`状态板`** 浮层与消息一键 **固定（Pin）** 按钮。
-  - 升级历史引用解析（`resolveEnrichedGroupReplyQuote`），自动补全被截断的完整原话、对应提问及工具/产物轨迹。
-- **Agent 群聊九项自然度与协作深度精修（`@phasor/core` + `apps/daemon` + `apps/web`）**：
-  - **场景预设与成员人设快捷编辑**：建群大厅新增 4 套中英双语场景预设（`自由同事群` / `技术评审局` / `创意脑暴局` / `游戏 / PK 局`），自动分配互补角色张力；群内顶部成员药丸支持随时点击编辑定位。
-  - **IM 短消息节奏与优雅收口棒**：讨论/闲聊/PK 严格保持真实群聊短句节奏（代码/文档/可视化预览/交付任务不限篇幅），新增自然收口棒、主控发题全群展开与争执揪错续棒。
-  - **一键「新话题」边界分割线**：保留全部群成员并清空旧会话、游标、置顶共识、旧产物与子任务汇报，彻底杜绝跨话题串台。
-  - **软插话、旁听静音模式与阶梯式 `+1` 续聊**：运行中发消息平滑转向不弹红色 `Run Cancelled` 报错；成员可一键切入旁听静音（`@` 点名即唤醒）；`+1` 续聊改用居中分隔线与 1–2 人阶梯接力。
-  - **单成员独立重试、「待接招」实时态与并行 Worktree 解耦**：报错卡片、悬浮操作栏与顶部药丸均支持单成员独立重试且不惊动队友；底部状态栏与药丸联动显示 `接力 X/Y` 与 `待接招` 队列；显式多人分工支持各自拉起独立 Git Worktree 并行开发，同时保持 `browser` / `computer` 物理资源严格单主独占。
-- **自动化 Homebrew Tap / WinGet 发布流水线与新版文档（`README.md` + `README.zh-CN.md` + `.github/workflows/release-multiplatform.yml`）**：
-  - 发版 CI 自动同步 macOS Homebrew Cask（`brew install --cask emo-xiaoyu/tap/phasor`）与 Windows WinGet 清单（`winget install Phasor.Phasor`），并将 README 截图与演示视频全面更新为 v5 瓷白界面。
+- **按角色动态裁剪 MCP 工具表与零额外 RTT 拓扑路由契约（`apps/daemon`）**：
+  - **节省 60%–88% MCP 工具 Schema 开销（`getScopedMcpTools`）**：按每次运行角色（`主控 Coordinator` / `子主题 Worker` / `只读审查 readOnly` / `群聊主回复` / `群聊气氛接话`）动态裁剪 `phasor-workbench` 的 `tools/list` 工具表，从源头杜绝被委派成员递归套娃委派及群聊闲聊误触浏览器/桌面工具。
+  - **零额外 RTT 拓扑调度契约（`buildDelegationRoutingHint` & `phasor-orchestration` v5）**：将 `parallel` / `pipeline` / `dag` / `loop` / `worker` / `supervisor` 六种编排拓扑决策卡直接内联到调度提示中，主控单轮即可精准发起协同而无需先额外读取文件。
+- **`< 15ms` 共享工作区快照缓存（`@phasor/core` + `apps/daemon`）**：
+  - 新增 `buildSharedWorkspaceBrief` 与 20 秒 TTL 缓存（`getCachedWorkspaceBrief`），在多路扇出前一次性提取项目栈清单、Git 分支与脏文件概况及顶层目录骨架并共享注入给各被委派成员，消除 N 个并发 Agent 重复扫盘的启动延迟与 Token 浪费。
+- **高信噪比结构化交接信封与多段报告无损抢救（`@phasor/protocol` + `@phasor/core` + `apps/daemon`）**：
+  - 新增 `StructuredHandoverEnvelopeSchema`（`summary` / `conclusions` / `touchedFiles` / `risks` / `verification` / `verdict`）、`phasor_submit_report` MCP 工具与 `<phasor-handover>` 内联标签自动解析格式化，原生兼容迭代闭环 Critic 的 `VERDICT: PASS/REVISE` 判定。
+  - 升级 `collectDelegationRunReport` 多段文本抢救算法，当成员在末尾校验工具前已输出详尽审查报告、而在工具后附加了较长收尾确认说明时，自动完整保留前置核心清单。
+- **`capability: "readOnly"` 三层物理硬防线（`@phasor/core` + `apps/daemon`）**：
+  - **第 1 层 · 原生 CLI 只读沙箱**：所有 `readOnly` 委派运行强制锁定 `executionMode = 'plan'`。
+  - **第 2 层 · 审批网关硬拦截**：在 `requestApproval` 阶段通过 `isMutatingReadOnlyApprovalRequest` 自动拒绝文件改写、写类 Git 与破坏性命令并记录 `readonly_guard_denied` 审计事件。
+  - **第 3 层 · 字节级快照与毫秒级自动回滚**：运行前捕获工作区快照（`captureReadOnlyWorkspaceSnapshot`），一旦检测到越权新增、修改或误删文件立即按字节精准回滚并记录 `readonly_guard_rollback` 事件。
+- **内联委派 DAG 状态落盘持久化与一键断点续跑（`@phasor/protocol` + `@phasor/core` + `apps/daemon` + `apps/web`）**：
+  - 将内联多阶段委派批次（`PersistedDelegationBatch`）实时持久化至 `state.json`，Daemon 意外中断或重启后自动恢复已完成阶段（Stage 0..k-1）的产出与汇聚上下文。
+  - 新增 `GET /api/tasks/:id/delegation-batches`、`POST /api/delegation-batches/:batchId/resume`、`POST /api/tasks/:id/delegation-batches/resume` 接口，并在前端委派组头部提供**「断点续跑」**一键恢复按钮，直接从中断阶段继续推进并自动唤醒总控最终汇总，无需重跑已完成的上游智能体。
+- **内联并发写自动临时隔离 Worktree 与三路署名归并（`@phasor/core` + `apps/daemon` + `apps/web`）**：
+  - 当同一阶段并发启动 `>= 2` 个 `capability: "write"` 步骤且位于 Git 仓库时，自动为各成员分配无分支污染的临时隔离工作树（`provisionEphemeralWriteWorktree`，完整继承主工作区未提交脏文件基线），并在卡片与抽屉展示**「隔离归并」**徽标。
+  - 成员执行完毕后通过 `convergeEphemeralWriteWorktree`（`git apply --3way`）自动三路归并回主工作区，无缝合并不同文件及同一文件不重叠区域的并发修改；若遇同行冲突则原子回滚保持主工作区零 `<<<<<<<` 冲突残留，并将完整 `.patch` 补丁与按 Agent 署名的变更摘要交由主控裁决。
 
 ### 🐛 问题修复（Fixed）
 
-- **彻底修复并发首波上下文遗忘与冷启动失明（`@phasor/core` + `apps/daemon`）**：
-  - 修正并发发言轮次的读游标推进逻辑（`resolveNextGroupReadCursor`），确保同波次并行回复的队友在下一轮都能完整看见彼此的发言；为中途入群或重置会话的成员补齐冷启动上下文补水（`buildGroupContextWindow`），同时覆盖 Agent 群聊与 Bot 群聊。
-- **优化 Worktree 分支合并的脏工作区校验（`@phasor/core`）**：
-  - 将 `mergeWorktreeIntoBranch` 对目标仓库的未提交改动检查收窄为已追踪文件（`--untracked-files=no`），避免父仓库内无关未追踪临时文件误拦截正常的 `--no-ff` 合并，同时保留对已追踪修改与路径冲突的完整保护。
+- **修复并发 Simulator 交付物毫秒级时间戳重名（`@phasor/adapters`）**：
+  - 为 `simulatorAdapter` 生成的 `.phasor-deliverables/deliverable-*.md` 增加防碰撞随机后缀，避免同毫秒启动的多个并发模拟运行覆盖同一产物文件。
+- **临时隔离工作树文件引用与行号跳转路径重映射（`@phasor/core` + `apps/daemon`）**：
+  - 新增 `normalizeEphemeralPathReference`，自动将临时工作树内部绝对路径重映射回主工作区对应文件，确保临时目录清理后聊天流 `#L` 行号跳转与修改文件列表始终可正常点击查看。
 
 ### 📦 全平台安装包下载
 | 平台 | 架构 / 格式 | 文件 | 说明 |
 | :--- | :--- | :--- | :--- |
-| **Windows** | `x64` | `Phasor-5.1.0-win-x64-setup.exe` | 标准 NSIS 安装程序（支持 `winget install Phasor.Phasor`，SignPath 正式代码签名，内置独立后台 Daemon 与原生辅助工具） |
-| **macOS** | `Apple Silicon (arm64)` | `Phasor-5.1.0-mac-arm64.dmg` / `.zip` | 适用于 M1 / M2 / M3 / M4 芯片 Mac（支持 `brew install --cask emo-xiaoyu/tap/phasor`） |
-| **macOS** | `Intel (x64)` | `Phasor-5.1.0-mac-x64.dmg` / `.zip` | 适用于 Intel 芯片 Mac（支持 `brew install --cask emo-xiaoyu/tap/phasor`） |
-| **Linux** | `x64` | `Phasor-5.1.0-linux-x86_64.AppImage` / `.deb` | 通用 AppImage 或 Debian / Ubuntu 安装包 |
-| **Android** | `正式签名 APK / AAB` | `Phasor-5.1.0-android.apk` / `.aab` | 永久签名正式版（Build 13，支持应用内一键下载覆盖升级，保留已配对主机） |
-| **iOS** | `未签名 IPA` | `Phasor-5.1.0-ios-unsigned.ipa` | 原生 SwiftUI App（Build 13，支持 AltStore / SideStore / Sideloadly / Xcode 安装） |
+| **Windows** | `x64` | `Phasor-5.2.0-win-x64-setup.exe` | 标准 NSIS 安装程序（支持 `winget install Phasor.Phasor`，SignPath 正式代码签名，内置独立后台 Daemon 与原生辅助工具） |
+| **macOS** | `Apple Silicon (arm64)` | `Phasor-5.2.0-mac-arm64.dmg` / `.zip` | 适用于 M1 / M2 / M3 / M4 芯片 Mac（支持 `brew install --cask emo-xiaoyu/tap/phasor`） |
+| **macOS** | `Intel (x64)` | `Phasor-5.2.0-mac-x64.dmg` / `.zip` | 适用于 Intel 芯片 Mac（支持 `brew install --cask emo-xiaoyu/tap/phasor`） |
+| **Linux** | `x64` | `Phasor-5.2.0-linux-x86_64.AppImage` / `.deb` | 通用 AppImage 或 Debian / Ubuntu 安装包 |
+| **Android** | `正式签名 APK / AAB` | `Phasor-5.2.0-android.apk` / `.aab` | 永久签名正式版（Build 14，支持应用内一键下载覆盖升级，保留已配对主机） |
+| **iOS** | `未签名 IPA` | `Phasor-5.2.0-ios-unsigned.ipa` | 原生 SwiftUI App（Build 14，支持 AltStore / SideStore / Sideloadly / Xcode 安装） |
 
 > **安装与升级提示**：
-> - **桌面端（Win / macOS / Linux）**：支持在应用内通过顶部更新徽章一键升级至 **v5.1.0**；也可直接通过 `winget install Phasor.Phasor`（Windows）或 `brew install --cask emo-xiaoyu/tap/phasor`（macOS）安装升级。
-> - **Android**：已安装 v4.0.0+ 正式签名版的用户可直接通过应用内更新横幅一键覆盖升级（Build 13），保留全部已配对主机。
-> - **iOS**：已添加官方 AltStore / SideStore 源 `https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json` 的用户可直接一键同步升级至 v5.1.0（Build 13）。
+> - **桌面端（Win / macOS / Linux）**：支持在应用内通过顶部更新徽章一键升级至 **v5.2.0**；也可直接通过 `winget install Phasor.Phasor`（Windows）或 `brew install --cask emo-xiaoyu/tap/phasor`（macOS）安装升级。
+> - **Android**：已安装 v4.0.0+ 正式签名版的用户可直接通过应用内更新横幅一键覆盖升级（Build 14），保留全部已配对主机。
+> - **iOS**：已添加官方 AltStore / SideStore 源 `https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/docs/altstore-source.json` 的用户可直接一键同步升级至 v5.2.0（Build 14）。
 
 ### 💬 社区交流群
 欢迎加入 **phasor交流群（QQ 群号：`1077815165`）** 反馈建议、分享自制插件与多 Agent 编排实践！
