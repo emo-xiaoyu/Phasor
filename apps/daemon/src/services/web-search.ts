@@ -386,6 +386,50 @@ async function searchSearxng(
   return { results };
 }
 
+async function searchKeenable(
+  query: string,
+  maxResults: number,
+  apiKey: string,
+  timeoutMs: number
+): Promise<{ results: WebSearchResultItem[] }> {
+  const key = (apiKey ?? '').trim();
+  const res = await fetch(`https://api.keenable.ai/v1/search${key ? '' : '/public'}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Keenable-Title': 'Phasor',
+      ...(key ? { 'X-API-Key': key } : {})
+    },
+    body: JSON.stringify({ query, max_results: maxResults }),
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Keenable HTTP ${res.status}${text ? `: ${text.slice(0, 160)}` : ''}`);
+  }
+  const json = (await res.json()) as {
+    results?: Array<{
+      title?: string;
+      url?: string;
+      snippet?: string;
+      published_at?: string | number;
+    }>;
+  };
+  const results: WebSearchResultItem[] = (json.results ?? [])
+    .filter((r) => r.url && r.title)
+    .slice(0, maxResults)
+    .map((r) => ({
+      title: String(r.title ?? '').trim(),
+      url: String(r.url ?? '').trim(),
+      snippet: String(r.snippet ?? '')
+        .trim()
+        .slice(0, 500),
+      source: 'keenable',
+      ...(r.published_at ? { publishedAt: String(r.published_at) } : {})
+    }));
+  return { results };
+}
+
 async function searchBing(
   query: string,
   maxResults: number,
@@ -464,6 +508,7 @@ export function resolveAutoProviderOrder(
   if (settings.bochaApiKey?.trim()) order.push('bocha');
   if (settings.braveApiKey?.trim()) order.push('brave');
   if (settings.searxngBaseUrl?.trim()) order.push('searxng');
+  if (settings.keenableApiKey?.trim()) order.push('keenable');
   order.push('bing', 'duckduckgo');
   return order;
 }
@@ -523,6 +568,9 @@ export async function runUnifiedWebSearch(
           break;
         case 'searxng':
           out = await searchSearxng(query, maxResults, settings.searxngBaseUrl, timeoutMs);
+          break;
+        case 'keenable':
+          out = await searchKeenable(query, maxResults, settings.keenableApiKey, timeoutMs);
           break;
         case 'bing':
           out = await searchBing(query, maxResults, timeoutMs);

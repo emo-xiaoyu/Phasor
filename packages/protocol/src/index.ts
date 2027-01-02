@@ -3060,7 +3060,8 @@ export const WebSearchProviderSchema = z.enum([
   'tavily',
   'bocha',
   'brave',
-  'searxng'
+  'searxng',
+  'keenable'
 ]);
 export type WebSearchProvider = z.infer<typeof WebSearchProviderSchema>;
 
@@ -3077,6 +3078,8 @@ export const WebSearchSettingsSchema = z.object({
   hasBochaApiKey: z.boolean().optional(),
   braveApiKey: z.string().default(''),
   hasBraveApiKey: z.boolean().optional(),
+  keenableApiKey: z.string().default(''),
+  hasKeenableApiKey: z.boolean().optional(),
   searxngBaseUrl: z.string().default('')
 });
 export type WebSearchSettings = z.infer<typeof WebSearchSettingsSchema>;

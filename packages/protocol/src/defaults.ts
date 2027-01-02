@@ -174,6 +174,7 @@ export const DEFAULT_SETTINGS: PhasorSettings = {
     tavilyApiKey: '',
     bochaApiKey: '',
     braveApiKey: '',
+    keenableApiKey: '',
     searxngBaseUrl: ''
   },
   resources: {

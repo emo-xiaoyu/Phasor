@@ -33,12 +33,14 @@ export function WebSearchTab() {
     tavilyApiKey: '',
     bochaApiKey: '',
     braveApiKey: '',
+    keenableApiKey: '',
     searxngBaseUrl: ''
   };
 
   const [tavilyKey, setTavilyKey] = useState(cfg.tavilyApiKey ?? '');
   const [bochaKey, setBochaKey] = useState(cfg.bochaApiKey ?? '');
   const [braveKey, setBraveKey] = useState(cfg.braveApiKey ?? '');
+  const [keenableKey, setKeenableKey] = useState(cfg.keenableApiKey ?? '');
   const [searxngUrl, setSearxngUrl] = useState(cfg.searxngBaseUrl ?? '');
   const [showKeys, setShowKeys] = useState(false);
   const [savingKeys, setSavingKeys] = useState(false);
@@ -54,8 +56,9 @@ export function WebSearchTab() {
     setTavilyKey(cfg.tavilyApiKey ?? '');
     setBochaKey(cfg.bochaApiKey ?? '');
     setBraveKey(cfg.braveApiKey ?? '');
+    setKeenableKey(cfg.keenableApiKey ?? '');
     setSearxngUrl(cfg.searxngBaseUrl ?? '');
-  }, [cfg.tavilyApiKey, cfg.bochaApiKey, cfg.braveApiKey, cfg.searxngBaseUrl]);
+  }, [cfg.tavilyApiKey, cfg.bochaApiKey, cfg.braveApiKey, cfg.keenableApiKey, cfg.searxngBaseUrl]);
 
   const updateCfg = (patch: Partial<typeof cfg>) => {
     void saveSettings({
@@ -72,6 +75,7 @@ export function WebSearchTab() {
           tavilyApiKey: tavilyKey.trim(),
           bochaApiKey: bochaKey.trim(),
           braveApiKey: braveKey.trim(),
+          keenableApiKey: keenableKey.trim(),
           searxngBaseUrl: searxngUrl.trim()
         }
       });
@@ -113,6 +117,7 @@ export function WebSearchTab() {
   const hasTavily = Boolean(cfg.hasTavilyApiKey || cfg.tavilyApiKey);
   const hasBocha = Boolean(cfg.hasBochaApiKey || cfg.bochaApiKey);
   const hasBrave = Boolean(cfg.hasBraveApiKey || cfg.braveApiKey);
+  const hasKeenable = Boolean(cfg.hasKeenableApiKey || cfg.keenableApiKey);
   const hasSearxng = Boolean(cfg.searxngBaseUrl?.trim());
 
   const providerCards: Array<{
@@ -128,8 +133,8 @@ export function WebSearchTab() {
       badge: isZh ? '智能回退' : 'Smart',
       badgeTone: 'sky',
       desc: isZh
-        ? '优先使用已配 Key 引擎（Tavily → 博查 → Brave → SearXNG），否则自动使用免 Key Bing / DuckDuckGo'
-        : 'Uses configured API engines first (Tavily -> Bocha -> Brave -> SearXNG), falling back to keyless Bing / DuckDuckGo'
+        ? '优先使用已配 Key 引擎（Tavily → 博查 → Brave → SearXNG → Keenable），否则自动使用免 Key Bing / DuckDuckGo'
+        : 'Uses configured API engines first (Tavily -> Bocha -> Brave -> SearXNG -> Keenable), falling back to keyless Bing / DuckDuckGo'
     },
     {
       id: 'bing',
@@ -175,6 +180,15 @@ export function WebSearchTab() {
       desc: isZh
         ? '独立搜索引擎索引，适合技术文档与海外资料检索'
         : 'Independent web index API with fast structured results'
+    },
+    {
+      id: 'keenable',
+      title: 'Keenable',
+      badge: hasKeenable ? (isZh ? '已配置' : 'Ready') : isZh ? '免 Key' : 'Keyless',
+      badgeTone: 'emerald',
+      desc: isZh
+        ? '面向 AI Agent 的搜索 API，无需 Key 即可使用，填写 Key 可提高速率限制'
+        : 'Search API built for AI agents. Works without a key; a key raises the rate limits'
     },
     {
       id: 'searxng',
@@ -387,6 +401,19 @@ export function WebSearchTab() {
               value={braveKey}
               onChange={(e) => setBraveKey(e.target.value)}
               placeholder="BSA..."
+              className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-1.5 font-mono text-xs text-slate-800 outline-none focus:border-sky-400 focus:bg-white"
+            />
+          </div>
+
+          <div>
+            <label className="block font-medium text-slate-700">
+              {isZh ? 'Keenable API Key（可选）' : 'Keenable API Key (optional)'}
+            </label>
+            <input
+              type={showKeys ? 'text' : 'password'}
+              value={keenableKey}
+              onChange={(e) => setKeenableKey(e.target.value)}
+              placeholder="keen_..."
               className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-1.5 font-mono text-xs text-slate-800 outline-none focus:border-sky-400 focus:bg-white"
             />
           </div>

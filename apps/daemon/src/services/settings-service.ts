@@ -93,7 +93,9 @@ export function sanitizePhasorSettings(raw: PhasorSettings): PhasorSettings {
     hasBochaApiKey: Boolean(raw.webSearch?.bochaApiKey),
     bochaApiKey: raw.webSearch?.bochaApiKey ? MASKED_SECRET : '',
     hasBraveApiKey: Boolean(raw.webSearch?.braveApiKey),
-    braveApiKey: raw.webSearch?.braveApiKey ? MASKED_SECRET : ''
+    braveApiKey: raw.webSearch?.braveApiKey ? MASKED_SECRET : '',
+    hasKeenableApiKey: Boolean(raw.webSearch?.keenableApiKey),
+    keenableApiKey: raw.webSearch?.keenableApiKey ? MASKED_SECRET : ''
   };
   const customAcpAgents = (raw.customAcpAgents ?? []).map((agent) => {
     const sanitizedEnv: Record<string, string> = {};
@@ -291,7 +293,11 @@ export function mergePhasorSettingsPatch(
       braveApiKey:
         patch.webSearch.braveApiKey === MASKED_SECRET
           ? cur.webSearch.braveApiKey
-          : (patch.webSearch.braveApiKey ?? cur.webSearch.braveApiKey)
+          : (patch.webSearch.braveApiKey ?? cur.webSearch.braveApiKey),
+      keenableApiKey:
+        patch.webSearch.keenableApiKey === MASKED_SECRET
+          ? cur.webSearch.keenableApiKey
+          : (patch.webSearch.keenableApiKey ?? cur.webSearch.keenableApiKey)
     };
   }
 

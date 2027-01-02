@@ -179,7 +179,8 @@ function encryptSecretsForDisk(state: PersistedState, vault: LocalSecretVault): 
             ...srcSettings.webSearch,
             tavilyApiKey: encryptCached(vault, srcSettings.webSearch.tavilyApiKey ?? ''),
             bochaApiKey: encryptCached(vault, srcSettings.webSearch.bochaApiKey ?? ''),
-            braveApiKey: encryptCached(vault, srcSettings.webSearch.braveApiKey ?? '')
+            braveApiKey: encryptCached(vault, srcSettings.webSearch.braveApiKey ?? ''),
+            keenableApiKey: encryptCached(vault, srcSettings.webSearch.keenableApiKey ?? '')
           }
         : srcSettings.webSearch,
       remote: srcSettings.remote?.relay
@@ -271,7 +272,8 @@ function decryptSecretsFromDisk(state: PersistedState, vault: LocalSecretVault):
       ...state.settings.webSearch,
       tavilyApiKey: vault.decrypt(state.settings.webSearch.tavilyApiKey ?? ''),
       bochaApiKey: vault.decrypt(state.settings.webSearch.bochaApiKey ?? ''),
-      braveApiKey: vault.decrypt(state.settings.webSearch.braveApiKey ?? '')
+      braveApiKey: vault.decrypt(state.settings.webSearch.braveApiKey ?? ''),
+      keenableApiKey: vault.decrypt(state.settings.webSearch.keenableApiKey ?? '')
     };
   }
   if (state.settings.engines) {

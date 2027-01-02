@@ -1810,7 +1810,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'phasor_web_search',
     description:
-      'Perform a real-time web search via Phasor unified search engine (auto-routes configured Tavily/Bocha/Brave/SearXNG or keyless Bing/DuckDuckGo). Returns titles, URLs, and snippets.',
+      'Perform a real-time web search via Phasor unified search engine (auto-routes configured Tavily/Bocha/Brave/SearXNG/Keenable or keyless Bing/DuckDuckGo). Returns titles, URLs, and snippets.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1818,7 +1818,7 @@ export const PHASOR_MCP_TOOLS: McpToolDefinition[] = [
         maxResults: { type: 'number', description: 'Maximum results to return (1-20)' },
         provider: {
           type: 'string',
-          enum: ['auto', 'bing', 'duckduckgo', 'tavily', 'bocha', 'brave', 'searxng'],
+          enum: ['auto', 'bing', 'duckduckgo', 'tavily', 'bocha', 'brave', 'searxng', 'keenable'],
           description: 'Optional search provider override'
         }
       },
@@ -2944,7 +2944,8 @@ async function executeToolCall(
         'tavily',
         'bocha',
         'brave',
-        'searxng'
+        'searxng',
+        'keenable'
       ]);
       const res = await runtime.executeWebSearch({
         query,
@@ -2959,6 +2960,7 @@ async function executeToolCall(
                 | 'bocha'
                 | 'brave'
                 | 'searxng'
+                | 'keenable'
             }
           : {})
       });
