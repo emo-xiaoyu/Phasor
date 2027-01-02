@@ -7,10 +7,14 @@
 **Local-First Multi-Agent Group Chat, Orchestration Workbench & Desktop Floating Agent Hub**
 
 <p>
+  <a href="https://phasor.asia"><strong>🌐 Official Website (phasor.asia)</strong></a> ·
+  <a href="https://phasor.asia/docs/"><strong>📖 Docs Center</strong></a> ·
   <strong>English</strong> · <a href="./README.zh-CN.md"><strong>简体中文</strong></a>
 </p>
 
 <p>
+  <a href="https://phasor.asia"><img src="https://img.shields.io/badge/Website-phasor.asia-9A5B25?style=flat-square" alt="Phasor Website" /></a>
+  <a href="https://phasor.asia/docs/"><img src="https://img.shields.io/badge/Docs-phasor.asia%2Fdocs-0284C7?style=flat-square" alt="Phasor Docs" /></a>
   <a href="https://github.com/emo-xiaoyu/Phasor/releases"><img src="https://img.shields.io/github/v/release/emo-xiaoyu/Phasor?include_prereleases&style=flat-square&color=10B981&label=Release" alt="GitHub Release" /></a>
   <a href="#-native-multi-agent-group-chat"><img src="https://img.shields.io/badge/Agent_Group_Chat-Autonomous_Multi--Turn-D97706?style=flat-square" alt="Native Multi-Agent Group Chat" /></a>
   <a href="#-desktop-floating-agent-hub-mini-hud"><img src="https://img.shields.io/badge/Desktop_Agent_Hub-8_Forms_%C2%B7_13_Bots-F59E0B?style=flat-square" alt="Desktop Floating Agent Hub" /></a>
@@ -28,6 +32,8 @@
 </p>
 
 <p>
+  <a href="https://phasor.asia"><strong>🌐 Website</strong></a> ·
+  <a href="https://phasor.asia/docs/"><strong>📖 Docs</strong></a> ·
   <a href="#-native-multi-agent-group-chat"><strong>💬 Agent Group Chat</strong></a> ·
   <a href="#-desktop-floating-agent-hub-mini-hud"><strong>🫧 Desktop Agent Hub</strong></a> ·
   <a href="#-live-walkthroughs">Walkthroughs</a> ·

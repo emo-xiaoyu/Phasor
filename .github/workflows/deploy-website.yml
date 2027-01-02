@@ -1,0 +1,98 @@
+name: Deploy Official Website & Docs
+
+on:
+  release:
+    types: [published, edited]
+  push:
+    branches:
+      - main
+    paths:
+      - 'README.md'
+      - 'README.zh-CN.md'
+      - 'package.json'
+      - 'apps/mobile/README.md'
+      - 'docs/**'
+      - 'scripts/build-website.mjs'
+      - 'scripts/website/**'
+      - '.github/workflows/deploy-website.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-website
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-deploy:
+    name: Build & Deploy phasor.asia
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v5
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build website & full release archive docs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PHASOR_SITE_ORIGIN: https://phasor.asia
+        run: pnpm build:website
+
+      - name: Deploy static bundle to server
+        if: ${{ secrets.PHASOR_WEBSITE_HOST != '' && secrets.PHASOR_WEBSITE_SSH_KEY != '' }}
+        env:
+          SSH_HOST: ${{ secrets.PHASOR_WEBSITE_HOST }}
+          SSH_USER: ${{ secrets.PHASOR_WEBSITE_USER }}
+          SSH_KEY: ${{ secrets.PHASOR_WEBSITE_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+
+          REMOTE_USER="${SSH_USER:-root}"
+          tar -C website/dist -czf /tmp/phasor-site.tar.gz .
+
+          scp -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            /tmp/phasor-site.tar.gz "${REMOTE_USER}@${SSH_HOST}:/tmp/phasor-site.tar.gz"
+
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "${REMOTE_USER}@${SSH_HOST}" '
+              set -euo pipefail
+              rm -rf /var/www/phasor-staging
+              mkdir -p /var/www/phasor-staging
+              tar -xzf /tmp/phasor-site.tar.gz -C /var/www/phasor-staging
+              chown -R www-data:www-data /var/www/phasor-staging
+              find /var/www/phasor-staging -type d -exec chmod 755 {} +
+              find /var/www/phasor-staging -type f -exec chmod 644 {} +
+              rm -rf /var/www/phasor-old
+              if [ -d /var/www/phasor ]; then mv /var/www/phasor /var/www/phasor-old; fi
+              mv /var/www/phasor-staging /var/www/phasor
+              rm -rf /var/www/phasor-old /tmp/phasor-site.tar.gz
+            '
+          rm -f ~/.ssh/deploy_key /tmp/phasor-site.tar.gz
+
+      - name: Verify live HTTPS endpoints
+        if: ${{ secrets.PHASOR_WEBSITE_HOST != '' && secrets.PHASOR_WEBSITE_SSH_KEY != '' }}
+        run: |
+          set -euo pipefail
+          for url in "https://phasor.asia/" "https://phasor.asia/docs/" "https://phasor.asia/altstore-source.json"; do
+            code=$(curl -sS -o /dev/null -w "%{http_code}" "$url")
+            echo "GET $url -> HTTP $code"
+            test "$code" -eq 200
+          done

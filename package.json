@@ -9,6 +9,7 @@
     "dev:web": "pnpm --filter @phasor/web dev",
     "dev:desktop": "pnpm --filter @phasor/desktop dev",
     "build": "pnpm -r build",
+    "build:website": "node ./scripts/build-website.mjs",
     "dist:desktop": "pnpm build && pnpm --filter @phasor/desktop dist",
     "dist:win": "pnpm build && pnpm --filter @phasor/desktop dist:win",
     "typecheck": "pnpm -r typecheck",

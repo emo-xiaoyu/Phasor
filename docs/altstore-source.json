@@ -2,7 +2,7 @@
   "name": "Phasor Official iOS Source",
   "identifier": "dev.phasor.mobile.source",
   "subtitle": "Local-first multi-agent orchestration workbench companion app for iPhone & iPad",
-  "website": "https://github.com/emo-xiaoyu/Phasor",
+  "website": "https://phasor.asia",
   "iconURL": "https://raw.githubusercontent.com/emo-xiaoyu/Phasor/main/apps/desktop/assets/icon.png",
   "tintColor": "#007AFF",
   "apps": [

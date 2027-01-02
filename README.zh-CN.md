@@ -8,10 +8,14 @@
 *Local-First Multi-Agent Group Chat, Orchestration Workbench & Desktop Floating Agent Hub*
 
 <p>
+  <a href="https://phasor.asia"><strong>🌐 官方网站 (phasor.asia)</strong></a> ·
+  <a href="https://phasor.asia/docs/"><strong>📖 在线文档中心</strong></a> ·
   <a href="./README.md"><strong>English</strong></a> · <strong>简体中文</strong>
 </p>
 
 <p>
+  <a href="https://phasor.asia"><img src="https://img.shields.io/badge/Website-phasor.asia-9A5B25?style=flat-square" alt="Phasor Website" /></a>
+  <a href="https://phasor.asia/docs/"><img src="https://img.shields.io/badge/Docs-%E6%96%87%E6%A1%A3%E4%B8%AD%E5%BF%83-0284C7?style=flat-square" alt="Phasor Docs" /></a>
   <a href="https://github.com/emo-xiaoyu/Phasor/releases"><img src="https://img.shields.io/github/v/release/emo-xiaoyu/Phasor?include_prereleases&style=flat-square&color=10B981&label=Release" alt="GitHub Release" /></a>
   <a href="#-原生多-agent-自主群聊"><img src="https://img.shields.io/badge/Agent_%E7%BE%A4%E8%81%8A-%E8%87%AA%E4%B8%BB%E5%A4%9A%E8%BD%AE_%C2%B7_%E7%8B%AC%E5%8D%A0%E8%AE%A4%E9%A2%86-D97706?style=flat-square" alt="原生多 Agent 自主群聊" /></a>
   <a href="#-桌面浮窗-agent-hub灵动-mini-hud"><img src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E6%B5%AE%E7%AA%97_Agent_Hub-8_%E5%BD%A2%E6%80%81_%C2%B7_13_%E5%BD%A2%E8%B1%A1-F59E0B?style=flat-square" alt="桌面浮窗 Agent Hub" /></a>
@@ -29,6 +33,8 @@
 </p>
 
 <p>
+  <a href="https://phasor.asia"><strong>🌐 官方网站</strong></a> ·
+  <a href="https://phasor.asia/docs/"><strong>📖 文档中心</strong></a> ·
   <a href="#-原生多-agent-自主群聊"><strong>💬 Agent 群聊</strong></a> ·
   <a href="#-桌面浮窗-agent-hub灵动-mini-hud"><strong>🫧 桌面浮窗 Agent Hub</strong></a> ·
   <a href="#-实机操作演示">实机演示</a> ·
