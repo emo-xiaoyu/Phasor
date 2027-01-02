@@ -17,61 +17,26 @@ import {
   type MiniHudCollabScene,
   resolveMiniHudSkinTokens
 } from './living-bot-meta';
+import { type DroppedHudPayload, extractDroppedHudPayload } from './mini-hud-drop';
 
 export interface MiniHudSurfaceProps {
   snapshots: MiniHudAgentSnapshot[];
   settings: MiniHudSettings;
   collabScene?: MiniHudCollabScene;
   dark: boolean;
+  paused?: boolean;
+  suppressFloatingTelemetry?: boolean;
   selectedAgentId: string | null;
   multiSelectedAgentIds?: string[];
   panelOpen?: boolean;
   onSelectAgent: (agentId: string) => void;
   onToggleMultiSelectAgent?: (agentId: string) => void;
-  onDropPayload?: (agentId: string, payloadText: string, delegateMode: boolean) => void;
+  onDropPayload?: (agentId: string, payload: DroppedHudPayload, delegateMode: boolean) => void;
   onOpenTask?: (taskId: string) => void;
   onToggleOverview?: () => void;
   onOpenMainWindow?: () => void;
   onDragHandlePointerDown?: (e: ReactPointerEvent<HTMLElement>) => void;
   previewMode?: boolean;
-}
-
-const TEXT_FILE_EXT_RE =
-  /\.(ts|tsx|js|jsx|mjs|cjs|json|md|txt|log|py|go|rs|java|c|cpp|h|css|scss|html|xml|yml|yaml|toml|sh|ps1|sql|diff|patch)$/i;
-
-async function extractDroppedPromptText(dt: DataTransfer): Promise<string> {
-  const parts: string[] = [];
-  const plain = dt.getData('text/plain')?.trim();
-  const uri = dt.getData('text/uri-list')?.trim();
-  if (plain) {
-    parts.push(plain);
-  } else if (uri) {
-    parts.push(uri);
-  }
-
-  const files = Array.from(dt.files ?? []);
-  for (const file of files.slice(0, 4)) {
-    const filePath = (file as File & { path?: string }).path || file.name;
-    const isReadableText =
-      file.size <= 24_576 &&
-      (file.type.startsWith('text/') ||
-        file.type === 'application/json' ||
-        TEXT_FILE_EXT_RE.test(file.name));
-    if (isReadableText && typeof file.text === 'function') {
-      try {
-        const content = (await file.text()).trim();
-        if (content) {
-          parts.push(`File: ${filePath}\n\`\`\`\n${content.slice(0, 8000)}\n\`\`\``);
-          continue;
-        }
-      } catch {
-        // Fall back to path reference below
-      }
-    }
-    parts.push(`[Attachment: ${filePath}]`);
-  }
-
-  return parts.join('\n\n').trim();
 }
 
 function QuotaMiniRing({
@@ -201,6 +166,8 @@ export function MiniHudSurface({
   settings,
   collabScene,
   dark,
+  paused = false,
+  suppressFloatingTelemetry = false,
   selectedAgentId,
   multiSelectedAgentIds = [],
   panelOpen = false,
@@ -238,7 +205,6 @@ export function MiniHudSurface({
   );
   const alabaster = skinTokens.alabaster;
 
-  const cursorEyeOffset = useCursorEyeOffset(containerRef, settings.eyeTracking);
   const isVerticalEdge = settings.edge === 'left' || settings.edge === 'right';
   const activeCount = snapshots.filter(
     (s) => s.mood === 'working' || s.mood === 'thinking' || s.mood === 'approval'
@@ -270,6 +236,15 @@ export function MiniHudSurface({
     !selectedAgentId &&
     !panelOpen;
 
+  const needsEyeTracking =
+    settings.eyeTracking &&
+    !paused &&
+    !isFolded &&
+    (settings.artStyle === 'vector' || settings.artStyle === 'pixel') &&
+    snapshots.some((s) => s.mood !== 'sleeping');
+  const cursorEyeOffset = useCursorEyeOffset(containerRef, needsEyeTracking);
+  const isCrowded = snapshots.length > 7;
+
   const shellCls = skinTokens.shellCls;
   const itemHoverCls = skinTokens.itemHoverCls;
   const itemActiveCls = skinTokens.itemActiveCls;
@@ -282,6 +257,7 @@ export function MiniHudSurface({
     const fromId = collabScene?.fromAgentId;
     const toId = collabScene?.toAgentId;
     if (
+      paused ||
       !root ||
       !collabScene ||
       (collabScene.mode !== 'relay' && collabScene.mode !== 'handoff') ||
@@ -333,7 +309,8 @@ export function MiniHudSurface({
     hovered,
     panelOpen,
     selectedAgentId,
-    scaleFactor
+    scaleFactor,
+    paused
   ]);
 
   const resolveBotEyeAndAnim = (snap: MiniHudAgentSnapshot, idx: number) => {
@@ -427,9 +404,9 @@ export function MiniHudSurface({
     const delegateMode = e.altKey;
     setDropTarget(null);
     setTappedAgent({ id: agentId, key: Date.now() });
-    const text = await extractDroppedPromptText(e.dataTransfer);
-    if (text) {
-      onDropPayload(agentId, text, delegateMode);
+    const payload = await extractDroppedHudPayload(e.dataTransfer);
+    if (payload.text || payload.files.length > 0) {
+      onDropPayload(agentId, payload, delegateMode);
     }
   };
 
@@ -676,14 +653,15 @@ export function MiniHudSurface({
 
     // #1 Edge Capsule
     if (form === 'edge-capsule') {
+      const capsuleBotSize = isCrowded ? 22 : 26;
       return (
         <div
-          className={`flex items-center gap-1.5 rounded-full border p-2 backdrop-blur-2xl transition-all duration-200 ${shellCls} ${
-            isVerticalEdge ? 'flex-col' : 'flex-row'
-          }`}
+          className={`flex items-center rounded-full border backdrop-blur-2xl transition-all duration-200 ${shellCls} ${
+            isCrowded ? 'gap-1 p-1.5' : 'gap-1.5 p-2'
+          } ${isVerticalEdge ? 'max-h-[580px] flex-col' : 'max-w-[740px] flex-row'}`}
         >
           {dragHandle}
-          {snapshots.map((s, idx) => renderSlotButton(s, idx, 26))}
+          {snapshots.map((s, idx) => renderSlotButton(s, idx, capsuleBotSize))}
           <span className={`${isVerticalEdge ? 'h-px w-6' : 'h-6 w-px'} bg-current opacity-10`} />
           {hubTriggerButton(true)}
         </div>
@@ -692,6 +670,7 @@ export function MiniHudSurface({
 
     // #2 Dynamic Island — includes live ACP tool & +N -M diff ticker
     if (form === 'dynamic-island') {
+      const islandBotSize = isCrowded ? 22 : 25;
       const chatTurn =
         collabScene?.mode === 'group' && collabScene.liveDialogue?.length
           ? collabScene.liveDialogue[collabScene.liveDialogue.length - 1]
@@ -699,12 +678,18 @@ export function MiniHudSurface({
       return (
         <div
           className={`flex items-center gap-2 rounded-full border backdrop-blur-2xl transition-all ${shellCls} ${
-            isVerticalEdge ? 'flex-col px-2 py-2.5' : 'flex-row px-3.5 py-2'
+            isVerticalEdge
+              ? 'max-h-[580px] flex-col px-2 py-2.5'
+              : 'max-w-[780px] flex-row px-3 py-2'
           }`}
         >
           {dragHandle}
-          <div className={`flex items-center gap-1.5 ${isVerticalEdge ? 'flex-col' : 'flex-row'}`}>
-            {snapshots.map((s, idx) => renderSlotButton(s, idx, 25))}
+          <div
+            className={`flex items-center ${isCrowded ? 'gap-1' : 'gap-1.5'} ${
+              isVerticalEdge ? 'flex-col' : 'flex-row'
+            }`}
+          >
+            {snapshots.map((s, idx) => renderSlotButton(s, idx, islandBotSize))}
           </div>
           {!isVerticalEdge && (chatTurn || primarySnap) && (
             <button
@@ -716,7 +701,7 @@ export function MiniHudSurface({
                     ? onToggleOverview()
                     : primarySnap && onSelectAgent(primarySnap.agentId)
               }
-              className="hidden max-w-[196px] border-l border-current/12 pl-3 text-left transition hover:opacity-85 sm:block"
+              className="hidden max-w-[184px] border-l border-current/12 pl-3 text-left transition hover:opacity-85 sm:block"
             >
               <div className="flex items-center gap-1.5 text-[11px] font-semibold leading-tight">
                 <MoodStatusDot
@@ -748,12 +733,16 @@ export function MiniHudSurface({
 
     // #3 Desk Pet Strip
     if (form === 'desk-pet-strip') {
+      const petSize = isCrowded ? 28 : 34;
       return (
         <div
-          className={`flex items-center gap-3 px-2 py-1 ${
+          className={`flex items-center px-2 py-1 ${isCrowded ? 'gap-2' : 'gap-3'} ${
             isVerticalEdge ? 'flex-col' : 'flex-row items-end'
           }`}
         >
+          {dragHandle && (
+            <div className="opacity-45 transition-opacity hover:opacity-100">{dragHandle}</div>
+          )}
           {snapshots.map((s, idx) => {
             const { eye, animOverride, isSpeaking } = resolveBotEyeAndAnim(s, idx);
             const isTapped = tappedAgent?.id === s.agentId;
@@ -794,7 +783,7 @@ export function MiniHudSurface({
                   artStyle={settings.artStyle}
                   dark={dark}
                   alabaster={alabaster}
-                  size={34}
+                  size={petSize}
                   eyeOffset={eye}
                   animOverride={animOverride}
                   deepseekPersona={settings.deepseekPersona}
@@ -1109,13 +1098,69 @@ export function MiniHudSurface({
         (collabScene && collabScene.mode !== 'none') ||
         previewMode;
       const mid = (snapshots.length - 1) / 2;
+      const spreadScale = snapshots.length > 7 ? Math.max(0.55, 7 / snapshots.length) : 1;
       if (isVerticalEdge) {
         return (
-          <div className="flex flex-col items-center justify-center py-2">
+          <div className="flex flex-col items-center justify-center gap-1.5 py-2">
+            {dragHandle && (
+              <div className="opacity-50 transition-opacity hover:opacity-100">{dragHandle}</div>
+            )}
+            <div className="flex flex-col items-center justify-center">
+              {snapshots.map((s, idx) => {
+                const offset = idx - mid;
+                const rot = fanned ? offset * 4.5 * spreadScale : offset * 1.4;
+                const ty = fanned ? offset * 3 * spreadScale : offset * -16;
+                const { eye, animOverride } = resolveBotEyeAndAnim(s, idx);
+                return (
+                  <button
+                    key={s.agentId}
+                    type="button"
+                    data-hud-slot={s.agentId}
+                    onClick={(e) => handleBotClick(s.agentId, e)}
+                    onDragEnter={(e) => handleSlotDragOver(s.agentId, e)}
+                    onDragOver={(e) => handleSlotDragOver(s.agentId, e)}
+                    onDragLeave={(e) => handleSlotDragLeave(s.agentId, e)}
+                    onDrop={(e) => void handleSlotDrop(s.agentId, e)}
+                    className={`relative flex h-[46px] w-[52px] flex-col items-center justify-center rounded-xl border backdrop-blur-2xl transition-all duration-300 hover:z-30 hover:scale-105 ${shellCls}`}
+                    style={{
+                      transform: `translateY(${ty}px) rotate(${rot}deg)`,
+                      zIndex: selectedAgentId === s.agentId ? 30 : idx + 1,
+                      borderLeftWidth: 2.5,
+                      borderLeftColor: s.spec.accent
+                    }}
+                  >
+                    <LivingAgentBot
+                      agentId={s.agentId}
+                      mood={dropTarget?.id === s.agentId ? 'playful' : s.mood}
+                      artStyle={settings.artStyle}
+                      dark={dark}
+                      alabaster={alabaster}
+                      size={isCrowded ? 23 : 26}
+                      eyeOffset={eye}
+                      animOverride={animOverride}
+                      deepseekPersona={settings.deepseekPersona}
+                      customSvg={s.customSvg}
+                      accentColor={s.spec.accent}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+            {hubTriggerButton(true)}
+          </div>
+        );
+      }
+      return (
+        <div className="flex items-end justify-center gap-2 px-3 py-2">
+          {dragHandle && (
+            <div className="mb-3 opacity-50 transition-opacity hover:opacity-100">{dragHandle}</div>
+          )}
+          <div className="flex items-end justify-center">
             {snapshots.map((s, idx) => {
               const offset = idx - mid;
-              const rot = fanned ? offset * 5 : offset * 1.5;
-              const ty = fanned ? offset * 4 : offset * -14;
+              const rot = fanned ? offset * 6 * spreadScale : offset * 1.8;
+              const tx = fanned ? offset * 6 * spreadScale : offset * -14;
+              const ty = fanned ? Math.abs(offset) * 2.2 * spreadScale : 0;
               const { eye, animOverride } = resolveBotEyeAndAnim(s, idx);
               return (
                 <button
@@ -1127,12 +1172,12 @@ export function MiniHudSurface({
                   onDragOver={(e) => handleSlotDragOver(s.agentId, e)}
                   onDragLeave={(e) => handleSlotDragLeave(s.agentId, e)}
                   onDrop={(e) => void handleSlotDrop(s.agentId, e)}
-                  className={`relative flex h-[48px] w-[54px] flex-col items-center justify-center rounded-xl border backdrop-blur-2xl transition-all duration-300 hover:z-30 hover:scale-105 ${shellCls}`}
+                  className={`relative flex h-[58px] w-[50px] flex-col items-center justify-center rounded-xl border pt-1 backdrop-blur-2xl transition-all duration-300 hover:z-30 hover:-translate-y-2 ${shellCls}`}
                   style={{
-                    transform: `translateY(${ty}px) rotate(${rot}deg)`,
+                    transform: `translate(${tx}px, ${ty}px) rotate(${rot}deg)`,
                     zIndex: selectedAgentId === s.agentId ? 30 : idx + 1,
-                    borderLeftWidth: 2.5,
-                    borderLeftColor: s.spec.accent
+                    borderTopWidth: 2.5,
+                    borderTopColor: s.spec.accent
                   }}
                 >
                   <LivingAgentBot
@@ -1141,64 +1186,21 @@ export function MiniHudSurface({
                     artStyle={settings.artStyle}
                     dark={dark}
                     alabaster={alabaster}
-                    size={26}
+                    size={isCrowded ? 24 : 28}
                     eyeOffset={eye}
                     animOverride={animOverride}
                     deepseekPersona={settings.deepseekPersona}
                     customSvg={s.customSvg}
                     accentColor={s.spec.accent}
                   />
+                  <span className="mt-0.5 max-w-[42px] truncate text-[9px] font-medium opacity-75">
+                    {s.spec.name}
+                  </span>
                 </button>
               );
             })}
           </div>
-        );
-      }
-      return (
-        <div className="flex items-end justify-center px-4 py-2">
-          {snapshots.map((s, idx) => {
-            const offset = idx - mid;
-            const rot = fanned ? offset * 6.5 : offset * 2;
-            const tx = fanned ? offset * 7 : offset * -12;
-            const ty = fanned ? Math.abs(offset) * 2.5 : 0;
-            const { eye, animOverride } = resolveBotEyeAndAnim(s, idx);
-            return (
-              <button
-                key={s.agentId}
-                type="button"
-                data-hud-slot={s.agentId}
-                onClick={(e) => handleBotClick(s.agentId, e)}
-                onDragEnter={(e) => handleSlotDragOver(s.agentId, e)}
-                onDragOver={(e) => handleSlotDragOver(s.agentId, e)}
-                onDragLeave={(e) => handleSlotDragLeave(s.agentId, e)}
-                onDrop={(e) => void handleSlotDrop(s.agentId, e)}
-                className={`relative flex h-[60px] w-[52px] flex-col items-center justify-center rounded-xl border pt-1 backdrop-blur-2xl transition-all duration-300 hover:z-30 hover:-translate-y-2 ${shellCls}`}
-                style={{
-                  transform: `translate(${tx}px, ${ty}px) rotate(${rot}deg)`,
-                  zIndex: selectedAgentId === s.agentId ? 30 : idx + 1,
-                  borderTopWidth: 2.5,
-                  borderTopColor: s.spec.accent
-                }}
-              >
-                <LivingAgentBot
-                  agentId={s.agentId}
-                  mood={dropTarget?.id === s.agentId ? 'playful' : s.mood}
-                  artStyle={settings.artStyle}
-                  dark={dark}
-                  alabaster={alabaster}
-                  size={28}
-                  eyeOffset={eye}
-                  animOverride={animOverride}
-                  deepseekPersona={settings.deepseekPersona}
-                  customSvg={s.customSvg}
-                  accentColor={s.spec.accent}
-                />
-                <span className="mt-0.5 max-w-[44px] truncate text-[9px] font-medium opacity-75">
-                  {s.spec.name}
-                </span>
-              </button>
-            );
-          })}
+          <div className="mb-2.5">{hubTriggerButton(true)}</div>
         </div>
       );
     }
@@ -1256,11 +1258,12 @@ export function MiniHudSurface({
 
     return (
       <div
-        className={`flex items-center gap-2.5 rounded-2xl border px-3 py-2 backdrop-blur-2xl ${shellCls}`}
+        className={`flex max-w-[740px] items-center gap-2.5 rounded-2xl border px-3 py-2 backdrop-blur-2xl ${shellCls}`}
       >
+        {dragHandle}
         {featured && renderSlotButton(featured, 0, 28)}
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-1">
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             {snapshots.map((s) => (
               <button
                 key={s.agentId}
@@ -1343,10 +1346,12 @@ export function MiniHudSurface({
     );
   }
 
-  // Floating Live Tool & Diff Micro-Telemetry Pill for dock forms that don't already have an inline ticker
+  // Floating Live Tool & Diff Micro-Telemetry Pill for dock forms that don't already have an inline ticker.
+  // Suppressed whenever Activity Toasts are visible so the two never overlap!
   const showFloatingTelemetryPill =
     !panelOpen &&
     !previewMode &&
+    !suppressFloatingTelemetry &&
     Boolean(liveTelemetrySnap?.telemetry) &&
     settings.formFactor !== 'dynamic-island' &&
     settings.formFactor !== 'flip-placard';
@@ -1374,7 +1379,9 @@ export function MiniHudSurface({
         if (target?.closest('button, input, a, [data-hud-drag-grip="true"]')) return;
         onDragHandlePointerDown(e);
       }}
-      className="relative inline-flex shrink-0 select-none items-center justify-center transition-opacity duration-200"
+      className={`relative inline-flex shrink-0 select-none items-center justify-center transition-opacity duration-200 ${
+        !previewMode && onDragHandlePointerDown ? 'cursor-grab active:cursor-grabbing' : ''
+      }`}
       style={{
         opacity: opacityFactor,
         transform: `scale(${scaleFactor})`,

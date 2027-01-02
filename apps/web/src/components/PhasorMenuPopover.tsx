@@ -8,7 +8,8 @@ import {
   RefreshCw,
   RotateCw,
   ScrollText,
-  Settings
+  Settings,
+  Smartphone
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
@@ -23,6 +24,7 @@ interface PhasorMenuPopoverProps {
   onOpenSettings: () => void;
   onOpenFeedback: () => void;
   onOpenOnboarding: () => void;
+  onOpenMobileDownload: () => void;
   onUpdateChecked: (info: AppUpdateCheckInfo, openModalIfAvailable: boolean) => void;
 }
 
@@ -41,6 +43,7 @@ export function PhasorMenuPopover({
   onOpenSettings,
   onOpenFeedback,
   onOpenOnboarding,
+  onOpenMobileDownload,
   onUpdateChecked
 }: PhasorMenuPopoverProps) {
   const { t } = useI18n();
@@ -201,6 +204,23 @@ export function PhasorMenuPopover({
                 <span className="flex items-center gap-2.5">
                   <Compass className="h-4 w-4 shrink-0 text-slate-500" />
                   <span>{t.quickMenu.onboarding}</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenMobileDownload();
+                }}
+                className={itemBtnClass}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Smartphone className="h-4 w-4 shrink-0 text-slate-500" />
+                  <span>{t.quickMenu.downloadMobile}</span>
+                </span>
+                <span className="rounded-full bg-[#F8EFE5] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#8B4F1E]">
+                  App
                 </span>
               </button>
 

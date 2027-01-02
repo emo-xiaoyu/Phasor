@@ -1,5 +1,5 @@
 import type { MiniHudArtStyle, MiniHudBotMood, MiniHudDeepSeekPersona } from '@phasor/protocol';
-import { type ReactNode, type RefObject, useEffect, useId, useMemo, useState } from 'react';
+import { memo, type ReactNode, type RefObject, useEffect, useId, useMemo, useState } from 'react';
 import { AgentBrandIcon } from '../AgentBrandIcon';
 import './living-bot-keyframes.css';
 
@@ -34,7 +34,7 @@ export function useCursorEyeOffset(
 
   useEffect(() => {
     if (!enabled) {
-      setOffset(null);
+      setOffset((prev) => (prev === null ? prev : null));
       return;
     }
     let rafId = 0;
@@ -42,6 +42,7 @@ export function useCursorEyeOffset(
     let lastY = 0;
     const update = () => {
       rafId = 0;
+      if (typeof document !== 'undefined' && document.hidden) return;
       const el = ref.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
@@ -52,12 +53,17 @@ export function useCursorEyeOffset(
       const dy = lastY - cy;
       const dist = Math.hypot(dx, dy) || 1;
       const mag = Math.min(1, dist / (dist + 95)) * maxOffset;
-      setOffset({
-        x: Number(((dx / dist) * mag).toFixed(2)),
-        y: Number(((dy / dist) * mag * 0.8).toFixed(2))
+      const nx = Number(((dx / dist) * mag).toFixed(2));
+      const ny = Number(((dy / dist) * mag * 0.8).toFixed(2));
+      setOffset((prev) => {
+        if (prev && Math.abs(prev.x - nx) < 0.08 && Math.abs(prev.y - ny) < 0.08) {
+          return prev;
+        }
+        return { x: nx, y: ny };
       });
     };
     const onMove = (e: MouseEvent) => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       lastX = e.clientX;
       lastY = e.clientY;
       if (!rafId) {
@@ -195,7 +201,7 @@ const CLAUDE_RAYS = Array.from({ length: 12 }, (_, idx) => ({
 
 const CODEX_PETALS = [0, 60, 120, 180, 240, 300];
 
-export function LivingAgentBot({
+function LivingAgentBotInner({
   agentId,
   mood,
   artStyle,
@@ -2280,3 +2286,25 @@ export function LivingAgentBot({
     </span>
   );
 }
+
+function areLivingBotPropsEqual(prev: LivingAgentBotProps, next: LivingAgentBotProps): boolean {
+  return (
+    prev.agentId === next.agentId &&
+    prev.mood === next.mood &&
+    prev.artStyle === next.artStyle &&
+    prev.dark === next.dark &&
+    prev.alabaster === next.alabaster &&
+    prev.size === next.size &&
+    prev.eyeTracking === next.eyeTracking &&
+    prev.animOverride === next.animOverride &&
+    prev.noProps === next.noProps &&
+    prev.deepseekPersona === next.deepseekPersona &&
+    prev.customSvg === next.customSvg &&
+    prev.accentColor === next.accentColor &&
+    prev.className === next.className &&
+    (prev.eyeOffset?.x ?? null) === (next.eyeOffset?.x ?? null) &&
+    (prev.eyeOffset?.y ?? null) === (next.eyeOffset?.y ?? null)
+  );
+}
+
+export const LivingAgentBot = memo(LivingAgentBotInner, areLivingBotPropsEqual);

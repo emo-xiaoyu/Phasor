@@ -1,4 +1,5 @@
 import type {
+  MiniHudEdge,
   MiniHudSettings,
   ResolveApprovalInput,
   ResolveUserQuestionInput,
@@ -14,8 +15,11 @@ import {
 } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { api, connectWs } from '../../api';
+import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
+import { formatAttachmentsForPrompt, uploadFilesToDaemon } from '../AttachmentStrip';
 import {
+  extractMiniHudToolTelemetry,
   getLivingBotSpec,
   type MiniHudCollabScene,
   type MiniHudSessionItem,
@@ -23,8 +27,13 @@ import {
   resolveMiniHudCollabScene
 } from './living-bot-meta';
 import { type HudActivityBubble, MiniHudActivityToasts } from './MiniHudActivityToasts';
-import { MiniHudDetailCard, type MiniHudPanelTab } from './MiniHudDetailCard';
+import {
+  MiniHudDetailCard,
+  type MiniHudPanelTab,
+  type MiniHudQuickRunOverrides
+} from './MiniHudDetailCard';
 import { isFlushEdgeForm, MiniHudSurface } from './MiniHudSurface';
+import { buildMiniHudProjectOptions, type DroppedHudPayload } from './mini-hud-drop';
 
 /**
  * Forward-compatible custom event payload for any standalone Agent Chatroom module.
@@ -44,6 +53,7 @@ function cleanSnippet(raw?: string | null, maxLen = 84): string {
   if (!raw) return '';
   const cleaned = raw
     .replace(/```[\s\S]*?```/g, '[code]')
+    .replace(/^\[Attached (?:Image|File): ([^\]]+)\]\s+\S+/gm, '[$1]')
     .replace(/[#>*_`]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -51,12 +61,17 @@ function cleanSnippet(raw?: string | null, maxLen = 84): string {
   return `${cleaned.slice(0, maxLen).trim()}…`;
 }
 
+const DELTA_BUBBLE_THROTTLE_MS = 140;
+const EXTERNAL_ROOM_TTL_MS = 45_000;
+
 export function MiniHudWindowApp() {
+  const { t } = useI18n();
   const {
     agents,
     tasks,
     runsByTask,
     nodesByTask,
+    hydratedTaskIds,
     approvals,
     questions,
     quotas,
@@ -64,6 +79,7 @@ export function MiniHudWindowApp() {
     settings,
     locale,
     bootstrap,
+    hydrateTasks,
     applyWsEvent,
     setConnected,
     saveSettings
@@ -73,6 +89,7 @@ export function MiniHudWindowApp() {
       tasks: s.tasks,
       runsByTask: s.runsByTask,
       nodesByTask: s.nodesByTask,
+      hydratedTaskIds: s.hydratedTaskIds,
       approvals: s.approvals,
       questions: s.questions,
       quotas: s.quotas,
@@ -80,6 +97,7 @@ export function MiniHudWindowApp() {
       settings: s.settings,
       locale: s.locale,
       bootstrap: s.bootstrap,
+      hydrateTasks: s.hydrateTasks,
       applyWsEvent: s.applyWsEvent,
       setConnected: s.setConnected,
       saveSettings: s.saveSettings
@@ -91,23 +109,34 @@ export function MiniHudWindowApp() {
   const [multiSelectedAgentIds, setMultiSelectedAgentIds] = useState<string[]>([]);
   const [panelTab, setPanelTab] = useState<'closed' | MiniHudPanelTab>('closed');
   const [closingPanel, setClosingPanel] = useState(false);
+  const [focusPromptNonce, setFocusPromptNonce] = useState(0);
   const [warpKey, setWarpKey] = useState<number>(0);
   const [activityBubbles, setActivityBubbles] = useState<HudActivityBubble[]>([]);
   const [externalRoomScene, setExternalRoomScene] = useState<MiniHudCollabScene | null>(null);
   const [hoveringToasts, setHoveringToasts] = useState(false);
+  const [hudPaused, setHudPaused] = useState<boolean>(false);
+  const [dragPreview, setDragPreview] = useState<{
+    edge: MiniHudEdge;
+    offset: number;
+  } | null>(null);
   const [prefersDark, setPrefersDark] = useState<boolean>(() =>
     typeof window !== 'undefined'
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
       : false
   );
+
   const ignoreMouseRef = useRef<boolean>(true);
   const dragActiveRef = useRef<boolean>(false);
   const dismissedRunningRef = useRef<Set<string>>(new Set());
   const closeTimerRef = useRef<number | null>(null);
+  const externalRoomTimerRef = useRef<number | null>(null);
+  const pendingDeltaBubblesRef = useRef<Map<string, HudActivityBubble>>(new Map());
+  const deltaFlushTimerRef = useRef<number | null>(null);
 
   const smoothClosePanel = useCallback(() => {
     if (panelTab === 'closed' || closingPanel) return;
     setClosingPanel(true);
+    window.phasorDesktop?.miniHudSetFocusable?.(false);
     if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
     closeTimerRef.current = window.setTimeout(() => {
       setPanelTab('closed');
@@ -140,10 +169,56 @@ export function MiniHudWindowApp() {
     });
   }, []);
 
+  const queueDeltaBubble = useCallback((next: HudActivityBubble) => {
+    pendingDeltaBubblesRef.current.set(next.id, next);
+    if (deltaFlushTimerRef.current !== null) return;
+    deltaFlushTimerRef.current = window.setTimeout(() => {
+      deltaFlushTimerRef.current = null;
+      const queued = Array.from(pendingDeltaBubblesRef.current.values());
+      pendingDeltaBubblesRef.current.clear();
+      if (queued.length === 0) return;
+      setActivityBubbles((prev) => {
+        let merged = prev;
+        for (const item of queued) {
+          merged = [item, ...merged.filter((b) => b.id !== item.id)].slice(0, 3);
+        }
+        return merged;
+      });
+    }, DELTA_BUBBLE_THROTTLE_MS);
+  }, []);
+
+  // Clean up pending timers on unmount
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+      if (externalRoomTimerRef.current) window.clearTimeout(externalRoomTimerRef.current);
+      if (deltaFlushTimerRef.current) window.clearTimeout(deltaFlushTimerRef.current);
+    };
+  }, []);
+
+  // Pause CSS/SVG animations and eye-tracking when window is hidden by Electron or OS
+  useEffect(() => {
+    const onDocVisibility = () => {
+      if (document.hidden) {
+        setHudPaused(true);
+      } else {
+        setHudPaused(false);
+      }
+    };
+    document.addEventListener('visibilitychange', onDocVisibility);
+    const unsubElectron = window.phasorDesktop?.onMiniHudVisibility?.((visible) => {
+      setHudPaused(!visible);
+    });
+    return () => {
+      document.removeEventListener('visibilitychange', onDocVisibility);
+      unsubElectron?.();
+    };
+  }, []);
+
   const handleWsActivity = useCallback(
     (evt: WsEvent) => {
       const store = usePhasorStore.getState();
-      const getTask = (taskId: string) => store.tasks.find((t) => t.id === taskId);
+      const getTask = (taskId: string) => store.tasks.find((item) => item.id === taskId);
       const getTaskTitle = (taskId: string) =>
         getTask(taskId)?.title || (store.locale === 'zh' ? '会话任务' : 'Session');
 
@@ -151,9 +226,11 @@ export function MiniHudWindowApp() {
         const run = evt.payload;
         const task = getTask(run.taskId);
         const taskTitle = getTaskTitle(run.taskId);
+        const nodes = store.nodesByTask[run.taskId] ?? [];
+        const telemetry = extractMiniHudToolTelemetry(nodes, new Set([run.id]));
+
         if (run.status === 'running') {
           if (dismissedRunningRef.current.has(run.id)) return;
-          const nodes = store.nodesByTask[run.taskId] ?? [];
           const last = nodes[nodes.length - 1];
           const detail =
             cleanSnippet(last?.title || last?.content) ||
@@ -165,6 +242,8 @@ export function MiniHudWindowApp() {
             phase: last?.type === 'thought' ? 'thinking' : 'running',
             taskTitle: task?.parentTaskId ? `⑂ ${taskTitle}` : taskTitle,
             detailText: detail,
+            additions: telemetry?.additions ?? 0,
+            deletions: telemetry?.deletions ?? 0,
             updatedAt: Date.now()
           });
           return;
@@ -175,7 +254,6 @@ export function MiniHudWindowApp() {
           run.status === 'rate_limited'
         ) {
           dismissedRunningRef.current.delete(run.id);
-          const nodes = store.nodesByTask[run.taskId] ?? [];
           const latestReply = [...nodes]
             .reverse()
             .find((n) => n.type === 'message' || n.type === 'status');
@@ -202,6 +280,8 @@ export function MiniHudWindowApp() {
             taskTitle: task?.parentTaskId ? `⑂ ${taskTitle}` : taskTitle,
             detailText: cleanSnippet(latestReply?.content || latestReply?.title) || fallbackDetail,
             durationSec: durSec,
+            additions: telemetry?.additions ?? 0,
+            deletions: telemetry?.deletions ?? 0,
             subTopicMergeTaskId:
               run.status === 'completed' && task?.parentTaskId ? run.taskId : null,
             updatedAt: Date.now()
@@ -213,7 +293,6 @@ export function MiniHudWindowApp() {
         }
       } else if (evt.event === 'node.appended') {
         const node = evt.payload;
-        // Live Inline Delegation (`@agent`) or Handover popup!
         if (node.type === 'delegation' || node.type === 'handover') {
           const targetId =
             (typeof node.meta?.targetAgentId === 'string' && node.meta.targetAgentId) ||
@@ -242,6 +321,10 @@ export function MiniHudWindowApp() {
         const detail = cleanSnippet(node.title || node.content);
         if (!detail) return;
         const task = getTask(node.taskId);
+        const telemetry = extractMiniHudToolTelemetry(
+          store.nodesByTask[node.taskId] ?? [],
+          new Set([activeRun.id])
+        );
         upsertBubble({
           id: activeRun.id,
           taskId: node.taskId,
@@ -251,6 +334,8 @@ export function MiniHudWindowApp() {
             ? `⑂ ${getTaskTitle(node.taskId)}`
             : getTaskTitle(node.taskId),
           detailText: detail,
+          additions: telemetry?.additions ?? 0,
+          deletions: telemetry?.deletions ?? 0,
           updatedAt: Date.now()
         });
       } else if (evt.event === 'node.delta') {
@@ -259,11 +344,12 @@ export function MiniHudWindowApp() {
         const runs = store.runsByTask[taskId] ?? [];
         const activeRun = runs.find((r) => r.status === 'running');
         if (!activeRun || dismissedRunningRef.current.has(activeRun.id)) return;
-        const node = (store.nodesByTask[taskId] ?? []).find((n) => n.id === nodeId);
+        const nodes = store.nodesByTask[taskId] ?? [];
+        const node = nodes.find((n) => n.id === nodeId);
         const detail = cleanSnippet((node?.content ?? '') + delta);
         if (!detail) return;
         const task = getTask(taskId);
-        upsertBubble({
+        queueDeltaBubble({
           id: activeRun.id,
           taskId,
           agentId: activeRun.agentId,
@@ -273,7 +359,6 @@ export function MiniHudWindowApp() {
           updatedAt: Date.now()
         });
       } else if (evt.event === 'bot.message') {
-        // Live Bot Group / Agent Chatroom message!
         const msg = evt.payload;
         if (msg.channelKind !== 'group' || !msg.content.trim()) return;
         const grp = store.botState.groups.find((g) => g.id === msg.channelId);
@@ -300,7 +385,7 @@ export function MiniHudWindowApp() {
         const agentId = existingMsg?.engineId || prof?.agentId || 'claude';
         const fullText = cleanSnippet((existingMsg?.content ?? '') + delta, 72);
         if (!fullText) return;
-        upsertBubble({
+        queueDeltaBubble({
           id: `room:${channelId}`,
           taskId: '',
           roomId: channelId,
@@ -341,10 +426,10 @@ export function MiniHudWindowApp() {
         setActivityBubbles((prev) => prev.filter((b) => b.id !== `q:${req.id}`));
       }
     },
-    [upsertBubble]
+    [upsertBubble, queueDeltaBubble]
   );
 
-  // Listen for future standalone Agent Chatroom custom events as well
+  // Listen for standalone Agent Chatroom custom events with automatic TTL expiry
   useEffect(() => {
     const onExternalChatroom = (e: Event) => {
       const detail = (e as CustomEvent<ExternalAgentChatroomEventDetail>).detail;
@@ -368,6 +453,12 @@ export function MiniHudWindowApp() {
           }
         ]
       });
+      if (externalRoomTimerRef.current) window.clearTimeout(externalRoomTimerRef.current);
+      externalRoomTimerRef.current = window.setTimeout(() => {
+        setExternalRoomScene(null);
+        externalRoomTimerRef.current = null;
+      }, EXTERNAL_ROOM_TTL_MS);
+
       upsertBubble({
         id: `room:${detail.roomId}`,
         taskId: '',
@@ -448,10 +539,11 @@ export function MiniHudWindowApp() {
     for (const [taskId, runs] of Object.entries(runsByTask)) {
       const running = runs.find((r) => r.status === 'running');
       if (!running || dismissedRunningRef.current.has(running.id)) continue;
-      const task = tasks.find((t) => t.id === taskId);
+      const task = tasks.find((item) => item.id === taskId);
       const taskTitle = task?.title || taskId;
       const nodes = nodesByTask[taskId] ?? [];
       const last = nodes[nodes.length - 1];
+      const telemetry = extractMiniHudToolTelemetry(nodes, new Set([running.id]));
       setActivityBubbles((prev) => {
         if (prev.some((b) => b.id === running.id)) return prev;
         return [
@@ -466,6 +558,8 @@ export function MiniHudWindowApp() {
             detailText:
               cleanSnippet(last?.title || last?.content) ||
               (locale === 'zh' ? '正在执行任务...' : 'Running task...'),
+            additions: telemetry?.additions ?? 0,
+            deletions: telemetry?.deletions ?? 0,
             updatedAt: Date.now()
           },
           ...prev
@@ -474,14 +568,14 @@ export function MiniHudWindowApp() {
     }
   }, [runsByTask, tasks, nodesByTask, locale]);
 
-  // Dynamic pointer hit-testing for transparent Electron click-through
+  // Dynamic rAF-throttled pointer hit-testing for transparent Electron click-through
   useEffect(() => {
     const desktop = window.phasorDesktop;
     if (!desktop?.miniHudSetIgnoreMouseEvents) return;
 
-    const isTypingInInput = () => {
+    const isInteractingWithFormControl = () => {
       const tag = document.activeElement?.tagName;
-      return tag === 'INPUT' || tag === 'TEXTAREA';
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
     };
 
     const setIgnore = (ignore: boolean) => {
@@ -493,26 +587,43 @@ export function MiniHudWindowApp() {
     desktop.miniHudSetIgnoreMouseEvents(true, true);
     ignoreMouseRef.current = true;
 
-    const onPointerMove = (e: MouseEvent) => {
+    let rafId = 0;
+    let lastClientX = 0;
+    let lastClientY = 0;
+
+    const evaluateHit = () => {
+      rafId = 0;
       if (dragActiveRef.current) {
         setIgnore(false);
         return;
       }
-      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const el = document.elementFromPoint(lastClientX, lastClientY);
       const hit = Boolean(el?.closest('[data-hud-interactive="true"]'));
-      if (!hit && isTypingInInput()) {
+      if (!hit && isInteractingWithFormControl()) {
         return;
       }
       setIgnore(!hit);
     };
 
+    const onPointerMove = (e: MouseEvent) => {
+      if (dragActiveRef.current) {
+        setIgnore(false);
+        return;
+      }
+      lastClientX = e.clientX;
+      lastClientY = e.clientY;
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(evaluateHit);
+      }
+    };
+
     const onMouseLeave = () => {
-      if (dragActiveRef.current || isTypingInInput()) return;
+      if (dragActiveRef.current || isInteractingWithFormControl()) return;
       setIgnore(true);
     };
 
     const onWindowBlur = () => {
-      if (isTypingInInput()) {
+      if (isInteractingWithFormControl()) {
         (document.activeElement as HTMLElement | null)?.blur();
       }
       desktop.miniHudSetFocusable?.(false);
@@ -526,6 +637,7 @@ export function MiniHudWindowApp() {
     document.addEventListener('mouseleave', onMouseLeave);
     window.addEventListener('blur', onWindowBlur);
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
       window.removeEventListener('mousemove', onPointerMove);
       window.removeEventListener('dragover', onPointerMove);
       document.removeEventListener('mouseleave', onMouseLeave);
@@ -552,12 +664,68 @@ export function MiniHudWindowApp() {
     [miniHud, agents, tasks, runsByTask, nodesByTask, approvals, questions, quotas, botState]
   );
 
+  // Global Hotkey summon handler + Esc / Alt+1..3 keyboard navigation
+  useEffect(() => {
+    const unsubHotkey = window.phasorDesktop?.onMiniHudHotkey?.(() => {
+      if (panelTab === 'closed' || closingPanel) {
+        const preferred =
+          snapshots.find((s) => s.mood === 'approval') ??
+          snapshots.find((s) => s.mood === 'working' || s.mood === 'thinking') ??
+          snapshots[0] ??
+          null;
+        smoothOpenPanel('agent', preferred?.agentId ?? null);
+        setFocusPromptNonce((n) => n + 1);
+      } else {
+        smoothClosePanel();
+      }
+    });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (multiSelectedAgentIds.length > 0) {
+          e.preventDefault();
+          setMultiSelectedAgentIds([]);
+          return;
+        }
+        if (panelTab !== 'closed') {
+          e.preventDefault();
+          smoothClosePanel();
+        }
+        return;
+      }
+      if (e.altKey && panelTab !== 'closed') {
+        if (e.key === '1') {
+          e.preventDefault();
+          smoothOpenPanel('agent');
+        } else if (e.key === '2') {
+          e.preventDefault();
+          smoothOpenPanel('sessions');
+        } else if (e.key === '3') {
+          e.preventDefault();
+          smoothOpenPanel('quotas');
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      unsubHotkey?.();
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [
+    panelTab,
+    closingPanel,
+    multiSelectedAgentIds.length,
+    snapshots,
+    smoothOpenPanel,
+    smoothClosePanel
+  ]);
+
   const collabScene = useMemo(
     () => externalRoomScene ?? resolveMiniHudCollabScene(snapshots, tasks, botState, nodesByTask),
     [externalRoomScene, snapshots, tasks, botState, nodesByTask]
   );
 
-  // Active Bot Group / Agent Chatroom available for desk-side chime-in
   const activeRoom = useMemo(() => {
     if (collabScene.roomId && collabScene.roomName) {
       return { id: collabScene.roomId, name: collabScene.roomName };
@@ -578,15 +746,20 @@ export function MiniHudWindowApp() {
     [questions]
   );
 
+  const projectOptions = useMemo(
+    () => buildMiniHudProjectOptions(settings.projects, tasks),
+    [settings.projects, tasks]
+  );
+
   const allSessions = useMemo<MiniHudSessionItem[]>(() => {
     const apTaskIds = new Set(pendingApprovals.map((a) => a.taskId));
     const qTaskIds = new Set(pendingQuestions.map((q) => q.taskId));
     return tasks
-      .filter((t) => !t.archived)
-      .map((t) => {
-        const taskRuns = runsByTask[t.id] ?? [];
+      .filter((item) => !item.archived)
+      .map((item) => {
+        const taskRuns = runsByTask[item.id] ?? [];
         const runningRun = taskRuns.find((r) => r.status === 'running') ?? null;
-        const tNodes = nodesByTask[t.id] ?? [];
+        const tNodes = nodesByTask[item.id] ?? [];
         const latestNode = [...tNodes]
           .reverse()
           .find(
@@ -596,21 +769,25 @@ export function MiniHudWindowApp() {
               n.type === 'thought' ||
               n.type === 'status'
           );
+        const telemetry = runningRun
+          ? extractMiniHudToolTelemetry(tNodes, new Set([runningRun.id]))
+          : null;
         return {
-          taskId: t.id,
-          agentId: t.activeAgentId,
-          title: t.title || t.id,
-          status: runningRun ? 'running' : t.status,
-          kind: t.kind,
-          subTopicKind: t.subTopicKind ?? null,
-          activeModel: runningRun?.model ?? t.activeModel ?? null,
+          taskId: item.id,
+          agentId: item.activeAgentId,
+          title: item.title || item.id,
+          status: runningRun ? 'running' : item.status,
+          kind: item.kind,
+          subTopicKind: item.subTopicKind ?? null,
+          activeModel: runningRun?.model ?? item.activeModel ?? null,
           runningRunId: runningRun?.id ?? null,
-          updatedAt: t.updatedAt,
-          parentTaskId: t.parentTaskId ?? null,
-          hasPendingApproval: apTaskIds.has(t.id),
-          hasPendingQuestion: qTaskIds.has(t.id),
+          updatedAt: item.updatedAt,
+          parentTaskId: item.parentTaskId ?? null,
+          hasPendingApproval: apTaskIds.has(item.id),
+          hasPendingQuestion: qTaskIds.has(item.id),
           previewText:
-            cleanSnippet(latestNode?.content || latestNode?.title || t.description) || null
+            cleanSnippet(latestNode?.content || latestNode?.title || item.description) || null,
+          telemetry
         };
       })
       .sort((a, b) => {
@@ -630,40 +807,89 @@ export function MiniHudWindowApp() {
     return snapshots[0] ?? null;
   }, [selectedAgentId, snapshots]);
 
+  // Smooth rAF-throttled multi-monitor 4-edge magnetic snap drag
   const handleDragStart = (e: ReactPointerEvent<HTMLElement>) => {
     e.preventDefault();
     dragActiveRef.current = true;
     window.phasorDesktop?.miniHudSetIgnoreMouseEvents?.(false, true);
+
     const startY = e.screenY;
     const startX = e.screenX;
     const startOffset = miniHud.edgeOffsetPercent;
-    const isVertical = miniHud.edge === 'left' || miniHud.edge === 'right';
-    const screenSpan = isVertical
+    const startEdge = miniHud.edge;
+    const startDisplayId = miniHud.displayId ?? null;
+    const isVerticalStart = startEdge === 'left' || startEdge === 'right';
+    const screenSpan = isVerticalStart
       ? Math.max(400, window.screen.availHeight)
       : Math.max(600, window.screen.availWidth);
-    let latestOffset = startOffset;
 
-    const onMove = (ev: PointerEvent) => {
-      const delta = isVertical ? ev.screenY - startY : ev.screenX - startX;
+    let latestEdge: MiniHudEdge = startEdge;
+    let latestOffset = startOffset;
+    let latestDisplayId: number | null = startDisplayId;
+    let rafId = 0;
+    let pendingScreenX = startX;
+    let pendingScreenY = startY;
+    let inFlightIpc = false;
+
+    const flushMove = () => {
+      rafId = 0;
+      const desktop = window.phasorDesktop;
+      if (desktop?.miniHudDragTo) {
+        if (inFlightIpc) return;
+        inFlightIpc = true;
+        void desktop
+          .miniHudDragTo(pendingScreenX, pendingScreenY)
+          .then((snapped) => {
+            if (!snapped) return;
+            latestEdge = snapped.edge;
+            latestOffset = snapped.edgeOffsetPercent;
+            latestDisplayId = snapped.displayId;
+            setDragPreview({ edge: snapped.edge, offset: snapped.edgeOffsetPercent });
+          })
+          .finally(() => {
+            inFlightIpc = false;
+          });
+        return;
+      }
+
+      const delta = isVerticalStart ? pendingScreenY - startY : pendingScreenX - startX;
       latestOffset = Math.max(
         8,
         Math.min(92, Math.round(startOffset + (delta / screenSpan) * 100))
       );
-      void window.phasorDesktop?.syncMiniHudConfig?.({
-        visibility: miniHud.visibility,
-        edge: miniHud.edge,
-        edgeOffsetPercent: latestOffset,
-        formFactor: miniHud.formFactor
-      });
+      setDragPreview({ edge: latestEdge, offset: latestOffset });
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      pendingScreenX = ev.screenX;
+      pendingScreenY = ev.screenY;
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(flushMove);
+      }
     };
 
     const onUp = () => {
       dragActiveRef.current = false;
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      setDragPreview(null);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      if (latestOffset !== startOffset) {
+
+      const changed =
+        latestEdge !== startEdge ||
+        latestOffset !== startOffset ||
+        latestDisplayId !== startDisplayId;
+      if (changed) {
         void saveSettings({
-          miniHud: { ...miniHud, edgeOffsetPercent: latestOffset }
+          miniHud: {
+            ...miniHud,
+            edge: latestEdge,
+            edgeOffsetPercent: latestOffset,
+            displayId: latestDisplayId
+          }
         });
       }
     };
@@ -708,36 +934,47 @@ export function MiniHudWindowApp() {
     await api.answerQuestion(questionId, payload);
   };
 
-  const handleQuickSend = async (taskId: string, agentId: string, prompt: string) => {
-    const targetTask = tasks.find((t) => t.id === taskId);
+  const resolveRepoPath = (preferred?: string): string => {
+    if (preferred?.trim()) return preferred.trim();
+    return projectOptions[0]?.repoPath ?? '';
+  };
+
+  const handleQuickSend = async (
+    taskId: string,
+    agentId: string,
+    prompt: string,
+    overrides?: MiniHudQuickRunOverrides
+  ) => {
+    const targetTask = tasks.find((item) => item.id === taskId);
+    const chosenModel = overrides?.model ?? targetTask?.activeModel ?? null;
+    const chosenMode = overrides?.executionMode ?? targetTask?.executionMode;
     await api.startRun(taskId, {
       prompt,
       agentId,
       profileId: targetTask?.activeProfileId ?? null,
-      model: targetTask?.activeModel ?? null,
-      ...(targetTask?.executionMode ? { executionMode: targetTask.executionMode } : {}),
+      model: chosenModel,
+      ...(chosenMode ? { executionMode: chosenMode } : {}),
       ...(targetTask?.reasoningEffort ? { reasoningEffort: targetTask.reasoningEffort } : {}),
       activeTurnBehavior: 'queue'
     });
   };
 
-  const resolveDefaultRepoPath = () =>
-    tasks.find((t) => !t.archived && t.repoPath)?.repoPath ||
-    settings.projects[0]?.repoPath ||
-    'D:\\Phasor';
-
   const handleCreateQuickSession = async (
     agentId: string,
-    initialPrompt?: string
+    initialPrompt?: string,
+    overrides?: MiniHudQuickRunOverrides
   ): Promise<string | null> => {
-    const repoPath = resolveDefaultRepoPath();
+    const repoPath = resolveRepoPath(overrides?.repoPath);
     const det = agents.find((a) => a.id === agentId);
     const defaultProfile =
       quotas.find((q) => q.agentId === agentId && q.isDefault) ??
       quotas.find((q) => q.agentId === agentId) ??
       null;
+    const chosenModel = overrides?.model || det?.defaultModel || null;
+    const chosenMode =
+      overrides?.executionMode ?? settings.permissions.defaultExecutionMode ?? 'full-auto';
     const title = initialPrompt
-      ? initialPrompt.replace(/\s+/g, ' ').trim().slice(0, 32)
+      ? cleanSnippet(initialPrompt, 32) || (locale === 'zh' ? '快捷会话' : 'Quick Session')
       : locale === 'zh'
         ? '快捷会话'
         : 'Quick Session';
@@ -748,8 +985,8 @@ export function MiniHudWindowApp() {
       useWorktree: false,
       activeAgentId: agentId,
       activeProfileId: defaultProfile?.id ?? null,
-      activeModel: det?.defaultModel ?? null,
-      executionMode: settings.permissions.defaultExecutionMode ?? 'full-auto',
+      activeModel: chosenModel,
+      executionMode: chosenMode,
       reasoningEffort: 'medium',
       previewUrl: null,
       kind: 'session'
@@ -758,6 +995,8 @@ export function MiniHudWindowApp() {
       await api.startRun(created.id, {
         prompt: initialPrompt.trim(),
         agentId,
+        model: chosenModel,
+        executionMode: chosenMode,
         activeTurnBehavior: 'queue'
       });
     }
@@ -766,11 +1005,24 @@ export function MiniHudWindowApp() {
 
   const handleDropPayload = async (
     targetAgentId: string,
-    payloadText: string,
+    payload: DroppedHudPayload,
     delegateMode: boolean
   ) => {
-    const trimmed = payloadText.trim();
-    if (!trimmed) return;
+    let attachmentPrefix = '';
+    if (payload.files.length > 0) {
+      try {
+        const uploaded = await uploadFilesToDaemon(payload.files);
+        attachmentPrefix = formatAttachmentsForPrompt(uploaded);
+      } catch {
+        // Fallback to filename note if upload fails
+        attachmentPrefix = `${payload.files.map((f) => `[Attachment: ${f.name}]`).join('\n')}\n\n`;
+      }
+    }
+
+    const body = payload.text.trim() || (attachmentPrefix ? t.miniHud.dropAttachmentFallback : '');
+    const fullPrompt = `${attachmentPrefix}${body}`.trim();
+    if (!fullPrompt) return;
+
     const activeParent =
       allSessions.find((s) => s.status === 'running' && !s.parentTaskId) ??
       allSessions.find((s) => !s.parentTaskId) ??
@@ -780,7 +1032,7 @@ export function MiniHudWindowApp() {
       await handleQuickSend(
         activeParent.taskId,
         activeParent.agentId,
-        `@${targetAgentId} ${trimmed}`
+        `@${targetAgentId} ${fullPrompt}`
       );
       upsertBubble({
         id: `drop:${Date.now()}`,
@@ -788,24 +1040,21 @@ export function MiniHudWindowApp() {
         agentId: targetAgentId,
         phase: 'delegation',
         taskTitle: `${getLivingBotSpec(activeParent.agentId).name} ✦ @${getLivingBotSpec(targetAgentId).name}`,
-        detailText: cleanSnippet(trimmed, 76),
+        detailText: cleanSnippet(fullPrompt, 76),
         updatedAt: Date.now()
       });
       return;
     }
 
-    const taskId = await handleCreateQuickSession(targetAgentId, trimmed);
+    const taskId = await handleCreateQuickSession(targetAgentId, fullPrompt);
     if (taskId) {
       upsertBubble({
         id: `drop:${taskId}`,
         taskId,
         agentId: targetAgentId,
         phase: 'running',
-        taskTitle: trimmed.replace(/\s+/g, ' ').slice(0, 32),
-        detailText:
-          locale === 'zh'
-            ? '已接收拖拽内容并启动后台执行'
-            : 'Dropped payload dispatched to background run',
+        taskTitle: cleanSnippet(body, 32) || targetAgentId,
+        detailText: t.miniHud.dropSuccessToast,
         updatedAt: Date.now()
       });
     }
@@ -822,13 +1071,21 @@ export function MiniHudWindowApp() {
     });
   };
 
-  const handleDispatchParallel = async (agentIds: string[], prompt: string) => {
-    await Promise.all(agentIds.map((aid) => handleCreateQuickSession(aid, prompt)));
+  const handleDispatchParallel = async (
+    agentIds: string[],
+    prompt: string,
+    overrides?: MiniHudQuickRunOverrides
+  ) => {
+    await Promise.all(agentIds.map((aid) => handleCreateQuickSession(aid, prompt, overrides)));
     setMultiSelectedAgentIds([]);
   };
 
-  const handleLaunchArena = async (agentIds: string[], prompt: string) => {
-    const repoPath = resolveDefaultRepoPath();
+  const handleLaunchArena = async (
+    agentIds: string[],
+    prompt: string,
+    overrides?: MiniHudQuickRunOverrides
+  ) => {
+    const repoPath = resolveRepoPath(overrides?.repoPath);
     await api.createArena({
       title: prompt.replace(/\s+/g, ' ').trim().slice(0, 48) || 'HUD Arena Match',
       prompt,
@@ -873,7 +1130,10 @@ export function MiniHudWindowApp() {
       visibility: next.visibility,
       edge: next.edge,
       edgeOffsetPercent: next.edgeOffsetPercent,
-      formFactor: next.formFactor
+      formFactor: next.formFactor,
+      displayId: next.displayId ?? null,
+      scale: next.scale,
+      agentCount: next.visibleAgents?.length ?? 6
     });
   };
 
@@ -895,15 +1155,36 @@ export function MiniHudWindowApp() {
     handleSummonMain({ botGroupId: roomId });
   };
 
+  const handleHydrateTask = useCallback(
+    (taskId: string) => {
+      void hydrateTasks([taskId]);
+    },
+    [hydrateTasks]
+  );
+
+  const handlePickFolder = useCallback(async () => {
+    if (!window.phasorDesktop?.selectFolder) return null;
+    return window.phasorDesktop.selectFolder(projectOptions[0]?.repoPath);
+  }, [projectOptions]);
+
+  const effectiveEdge: MiniHudEdge = dragPreview?.edge ?? miniHud.edge;
+  const effectiveSettings = useMemo(
+    () =>
+      dragPreview
+        ? { ...miniHud, edge: dragPreview.edge, edgeOffsetPercent: dragPreview.offset }
+        : miniHud,
+    [miniHud, dragPreview]
+  );
+
   const flush = isFlushEdgeForm(miniHud.formFactor);
-  const isVerticalEdge = miniHud.edge === 'left' || miniHud.edge === 'right';
+  const isVerticalEdge = effectiveEdge === 'left' || effectiveEdge === 'right';
   const isAlabasterSkin = !dark && (miniHud.skin === 'alabaster' || miniHud.skin === 'system');
   const layoutClass =
-    miniHud.edge === 'right'
+    effectiveEdge === 'right'
       ? `flex-row-reverse items-center justify-start py-3 pl-3 ${flush ? 'pr-0' : 'pr-3'}`
-      : miniHud.edge === 'left'
+      : effectiveEdge === 'left'
         ? `flex-row items-center justify-start py-3 pr-3 ${flush ? 'pl-0' : 'pl-3'}`
-        : miniHud.edge === 'top'
+        : effectiveEdge === 'top'
           ? `flex-col items-center justify-start px-3 pb-3 ${flush ? 'pt-0' : 'pt-3'}`
           : `flex-col-reverse items-center justify-start px-3 pt-3 ${flush ? 'pb-0' : 'pb-3'}`;
 
@@ -934,8 +1215,18 @@ export function MiniHudWindowApp() {
     );
   }, [activityBubbles, panelTab]);
 
+  const edgeDisplayLabel = (edge: MiniHudEdge) =>
+    edge === 'left'
+      ? t.miniHud.edgeLeft
+      : edge === 'right'
+        ? t.miniHud.edgeRight
+        : edge === 'top'
+          ? t.miniHud.edgeTop
+          : t.miniHud.edgeBottom;
+
   return (
     <div
+      data-hud-paused={hudPaused ? 'true' : 'false'}
       onMouseDown={(e) => {
         const target = e.target as HTMLElement | null;
         if (!target?.closest('[data-hud-interactive="true"]')) {
@@ -966,17 +1257,36 @@ export function MiniHudWindowApp() {
         />
       )}
 
+      {/* Live Magnetic Snap Feedback Pill while dragging across edges or displays */}
+      {dragPreview && (
+        <div
+          className={`pointer-events-none absolute top-3 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full border px-3 py-1 font-mono text-[10.5px] font-semibold shadow-lg backdrop-blur-xl ${
+            dark
+              ? 'border-sky-400/40 bg-[#131722]/95 text-sky-200'
+              : isAlabasterSkin
+                ? 'border-[#D9C3AC] bg-[#FFFDF9]/96 text-[#8B4F1E]'
+                : 'border-sky-200 bg-white/96 text-sky-700'
+          }`}
+        >
+          {t.miniHud.snapDockPrefix}: {edgeDisplayLabel(dragPreview.edge)} · {dragPreview.offset}%
+        </div>
+      )}
+
       <MiniHudSurface
         snapshots={snapshots}
-        settings={miniHud}
+        settings={effectiveSettings}
         collabScene={collabScene}
         dark={dark}
+        paused={hudPaused}
+        suppressFloatingTelemetry={visibleBubbles.length > 0}
         selectedAgentId={panelTab === 'agent' && !closingPanel ? selectedAgentId : null}
         multiSelectedAgentIds={multiSelectedAgentIds}
         panelOpen={panelTab !== 'closed' && !closingPanel}
         onSelectAgent={handleSelectSurfaceAgent}
         onToggleMultiSelectAgent={handleToggleMultiSelectAgent}
-        onDropPayload={(agentId, text, delegate) => void handleDropPayload(agentId, text, delegate)}
+        onDropPayload={(agentId, payload, delegate) =>
+          void handleDropPayload(agentId, payload, delegate)
+        }
         onOpenTask={(taskId) => handleSummonMain({ taskId })}
         onToggleOverview={handleToggleOverview}
         onOpenMainWindow={() => handleSummonMain({ taskId: null })}
@@ -987,7 +1297,7 @@ export function MiniHudWindowApp() {
         <div
           className={`flex shrink-0 gap-2 ${
             isVerticalEdge
-              ? miniHud.edge === 'left'
+              ? effectiveEdge === 'left'
                 ? 'flex-col items-start'
                 : 'flex-col items-end'
               : 'flex-row items-start justify-center'
@@ -996,7 +1306,7 @@ export function MiniHudWindowApp() {
           {visibleBubbles.length > 0 && (
             <MiniHudActivityToasts
               bubbles={visibleBubbles}
-              settings={miniHud}
+              settings={effectiveSettings}
               dark={dark}
               onOpenTask={handleOpenBubbleTask}
               onOpenRoom={handleOpenBubbleRoom}
@@ -1012,13 +1322,19 @@ export function MiniHudWindowApp() {
             <MiniHudDetailCard
               activeTab={panelTab}
               closing={closingPanel}
+              focusPromptNonce={focusPromptNonce}
               onChangeTab={(nextTab) => smoothOpenPanel(nextTab)}
               snapshot={selectedSnapshot}
               snapshots={snapshots}
+              agents={agents}
               allSessions={allSessions}
+              nodesByTask={nodesByTask}
+              hydratedTaskIds={hydratedTaskIds}
+              projectOptions={projectOptions}
+              defaultExecutionMode={settings.permissions.defaultExecutionMode ?? 'full-auto'}
               pendingApprovals={pendingApprovals}
               pendingQuestions={pendingQuestions}
-              settings={miniHud}
+              settings={effectiveSettings}
               collabScene={collabScene}
               activeRoom={activeRoom}
               dark={dark}
@@ -1030,6 +1346,8 @@ export function MiniHudWindowApp() {
               onOpenTask={(taskId) => handleSummonMain({ taskId })}
               onOpenRoom={(roomId) => handleSummonMain({ botGroupId: roomId })}
               onOpenSettings={() => handleSummonMain({ openSettingsTab: 'miniHud' })}
+              onHydrateTask={handleHydrateTask}
+              onPickFolder={window.phasorDesktop?.selectFolder ? handlePickFolder : undefined}
               onResolveApproval={handleResolveApproval}
               onResolveQuestion={handleResolveQuestion}
               onSelectAgent={(id) => setSelectedAgentId(id)}

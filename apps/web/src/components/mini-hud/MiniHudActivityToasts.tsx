@@ -22,6 +22,8 @@ export interface HudActivityBubble {
   taskTitle: string;
   detailText: string;
   durationSec?: number | null;
+  additions?: number;
+  deletions?: number;
   subTopicMergeTaskId?: string | null;
   roomId?: string | null;
   updatedAt: number;
@@ -160,8 +162,18 @@ export function MiniHudActivityToasts({
                 handleBubbleClick();
               }
             }}
-            className={`phb-toast-spring group relative cursor-pointer rounded-2xl border px-3 py-2.5 backdrop-blur-2xl transition-all duration-200 hover:-translate-y-0.5 ${cardCls}`}
+            className={`phb-toast-spring group relative cursor-pointer overflow-hidden rounded-2xl border px-3 py-2.5 backdrop-blur-2xl transition-all duration-200 hover:-translate-y-0.5 ${cardCls}`}
           >
+            {(bubble.phase === 'running' || bubble.phase === 'thinking') && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-current/[0.06]">
+                <div
+                  className="phb-toast-progress h-full w-2/5 rounded-full"
+                  style={{
+                    background: `linear-gradient(90deg, transparent, ${spec.accent}, transparent)`
+                  }}
+                />
+              </div>
+            )}
             <div className="flex items-start gap-2.5">
               <div className="mt-0.5 shrink-0">
                 <LivingAgentBot
@@ -198,6 +210,20 @@ export function MiniHudActivityToasts({
                   {typeof bubble.durationSec === 'number' && bubble.durationSec > 0 && (
                     <span className={`shrink-0 font-mono text-[10px] ${muted}`}>
                       {bubble.durationSec}s
+                    </span>
+                  )}
+                  {((bubble.additions ?? 0) > 0 || (bubble.deletions ?? 0) > 0) && (
+                    <span className="shrink-0 font-mono text-[10px] font-semibold">
+                      {(bubble.additions ?? 0) > 0 && (
+                        <span className="text-emerald-600 dark:text-emerald-400">
+                          +{bubble.additions}
+                        </span>
+                      )}
+                      {(bubble.deletions ?? 0) > 0 && (
+                        <span className="ml-0.5 text-rose-600 dark:text-rose-400">
+                          -{bubble.deletions}
+                        </span>
+                      )}
                     </span>
                   )}
                 </div>

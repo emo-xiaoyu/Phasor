@@ -121,7 +121,42 @@ contextBridge.exposeInMainWorld('phasorDesktop', {
     edge: string;
     edgeOffsetPercent: number;
     formFactor: string;
+    displayId?: number | null;
+    scale?: number;
+    agentCount?: number;
   }): Promise<boolean> => ipcRenderer.invoke('phasor:mini-hud-sync-config', cfg),
+  miniHudDragTo: (
+    screenX: number,
+    screenY: number
+  ): Promise<{
+    displayId: number;
+    edge: 'left' | 'right' | 'top' | 'bottom';
+    edgeOffsetPercent: number;
+  } | null> => ipcRenderer.invoke('phasor:mini-hud-drag-to', { screenX, screenY }),
+  listMiniHudDisplays: (): Promise<
+    Array<{ id: number; label: string; primary: boolean; width: number; height: number }>
+  > => ipcRenderer.invoke('phasor:mini-hud-list-displays'),
+  setMiniHudGlobalHotkey: (
+    enabled: boolean,
+    accelerator: string
+  ): Promise<{ ok: boolean; registered: boolean; accelerator?: string; error?: string }> =>
+    ipcRenderer.invoke('phasor:set-mini-hud-hotkey', { enabled, accelerator }),
+  onMiniHudHotkey: (callback: () => void): (() => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('phasor:mini-hud-hotkey-triggered', listener);
+    return () => {
+      ipcRenderer.removeListener('phasor:mini-hud-hotkey-triggered', listener);
+    };
+  },
+  onMiniHudVisibility: (callback: (visible: boolean) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, visible: unknown) => {
+      callback(Boolean(visible));
+    };
+    ipcRenderer.on('phasor:mini-hud-visibility', listener);
+    return () => {
+      ipcRenderer.removeListener('phasor:mini-hud-visibility', listener);
+    };
+  },
   toggleMiniHudPreview: (show?: boolean): Promise<{ visible: boolean }> =>
     ipcRenderer.invoke('phasor:mini-hud-toggle-preview', show),
   miniHudSetIgnoreMouseEvents: (ignore: boolean, forward = true): void => {

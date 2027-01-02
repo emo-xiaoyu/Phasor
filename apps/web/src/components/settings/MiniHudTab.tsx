@@ -18,10 +18,12 @@ import {
   Check,
   ExternalLink,
   Eye,
+  Keyboard,
+  Monitor,
   MonitorSmartphone,
   Sparkles
 } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useI18n } from '../../i18n';
 import { usePhasorStore } from '../../store';
@@ -226,6 +228,34 @@ export function MiniHudTab() {
   const [collabPreviewMode, setCollabPreviewMode] =
     useState<Exclude<MiniHudCollabMode, 'none'>>('group');
   const [desktopPreviewVisible, setDesktopPreviewVisible] = useState(false);
+  const [displays, setDisplays] = useState<
+    Array<{ id: number; label: string; primary: boolean; width: number; height: number }>
+  >([]);
+  const [hotkeyDraft, setHotkeyDraft] = useState(miniHud.hotkeyAccelerator || 'Alt+Shift+H');
+  const [hotkeyStatus, setHotkeyStatus] = useState<'idle' | 'ok' | 'error'>('idle');
+
+  useEffect(() => {
+    setHotkeyDraft(miniHud.hotkeyAccelerator || 'Alt+Shift+H');
+  }, [miniHud.hotkeyAccelerator]);
+
+  useEffect(() => {
+    const listFn = window.phasorDesktop?.listMiniHudDisplays;
+    if (!listFn) return;
+    void listFn()
+      .then((res) => {
+        if (Array.isArray(res)) setDisplays(res);
+      })
+      .catch(() => {});
+  }, []);
+
+  const applyHotkeySetting = async (enabled: boolean, accelerator: string) => {
+    const cleanAccel = accelerator.trim() || 'Alt+Shift+H';
+    patchMiniHud({ hotkeyEnabled: enabled, hotkeyAccelerator: cleanAccel });
+    if (window.phasorDesktop?.setMiniHudGlobalHotkey) {
+      const res = await window.phasorDesktop.setMiniHudGlobalHotkey(enabled, cleanAccel);
+      setHotkeyStatus(!enabled ? 'idle' : res.ok && res.registered ? 'ok' : 'error');
+    }
+  };
 
   const patchMiniHud = (patch: Partial<MiniHudSettings>) => {
     void saveSettings({
@@ -665,6 +695,77 @@ export function MiniHudTab() {
                 className="w-full accent-sky-500"
               />
             </label>
+          </div>
+
+          {displays.length > 1 && (
+            <div>
+              <div className="mb-1.5 flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                <Monitor className="h-3.5 w-3.5 text-slate-400" />
+                <span>{t.miniHud.displayLabel}</span>
+              </div>
+              <select
+                value={miniHud.displayId === null ? '' : String(miniHud.displayId)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  patchMiniHud({ displayId: val === '' ? null : Number(val) });
+                }}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 outline-none transition focus:border-sky-400 focus:bg-white"
+              >
+                <option value="">{t.miniHud.displayAuto}</option>
+                {displays.map((d) => (
+                  <option key={d.id} value={String(d.id)}>
+                    {d.label} ({d.width}×{d.height}){d.primary ? ` · ${t.miniHud.displayPrimaryTag}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5">
+            <label className="flex cursor-pointer items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+                <Keyboard className="h-3.5 w-3.5 text-sky-600" />
+                <span>{t.miniHud.hotkeyToggle}</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={Boolean(miniHud.hotkeyEnabled)}
+                onChange={(e) => void applyHotkeySetting(e.target.checked, hotkeyDraft)}
+                className="h-4 w-4 rounded accent-sky-500"
+              />
+            </label>
+            {miniHud.hotkeyEnabled && (
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    value={hotkeyDraft}
+                    onChange={(e) => setHotkeyDraft(e.target.value)}
+                    onBlur={() => void applyHotkeySetting(true, hotkeyDraft)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void applyHotkeySetting(true, hotkeyDraft);
+                      }
+                    }}
+                    placeholder="Alt+Shift+H"
+                    className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[10.5px]">
+                  <span className="text-slate-500">{t.miniHud.hotkeyHint}</span>
+                  {hotkeyStatus === 'ok' && (
+                    <span className="shrink-0 font-medium text-emerald-600">
+                      {t.miniHud.hotkeySaved}
+                    </span>
+                  )}
+                  {hotkeyStatus === 'error' && (
+                    <span className="shrink-0 font-medium text-rose-600">
+                      {t.miniHud.hotkeyConflict}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

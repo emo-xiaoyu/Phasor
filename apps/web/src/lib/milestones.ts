@@ -1,10 +1,15 @@
 import type { AgentDetection, BotStateSnapshot, PhasorSettings, Run, Task } from '@phasor/protocol';
 
 export const PHASOR_LINKS = {
+  website: 'https://phasor.asia',
   github: 'https://github.com/emo-xiaoyu/Phasor',
-  docs: 'https://github.com/emo-xiaoyu/Phasor#readme',
+  docs: 'https://phasor.asia/docs/',
   changelog: 'https://github.com/emo-xiaoyu/Phasor/releases',
-  issues: 'https://github.com/emo-xiaoyu/Phasor/issues/new'
+  issues: 'https://github.com/emo-xiaoyu/Phasor/issues/new',
+  mobileDownload: 'https://phasor.asia/#downloads',
+  androidApk: 'https://github.com/emo-xiaoyu/Phasor/releases/latest',
+  iosIpa: 'https://github.com/emo-xiaoyu/Phasor/releases/latest',
+  iosAltStore: 'https://phasor.asia/altstore-source.json'
 } as const;
 
 export const ONBOARDING_COMPLETED_KEY = 'phasor_onboarding_completed_v1';

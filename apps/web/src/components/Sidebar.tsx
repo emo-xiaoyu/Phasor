@@ -109,6 +109,7 @@ export interface SidebarProps {
   onOpenMilestones?: () => void;
   onOpenFeedback?: () => void;
   onOpenOnboarding?: () => void;
+  onOpenMobileDownload?: () => void;
   onUpdateChecked?: (info: AppUpdateCheckInfo, openModalIfAvailable: boolean) => void;
 }
 
@@ -120,6 +121,7 @@ export function Sidebar({
   onOpenMilestones,
   onOpenFeedback,
   onOpenOnboarding,
+  onOpenMobileDownload,
   onUpdateChecked
 }: SidebarProps = {}) {
   const {
@@ -1844,6 +1846,7 @@ export function Sidebar({
               onOpenSettings={() => openSettings()}
               onOpenFeedback={onOpenFeedback}
               onOpenOnboarding={onOpenOnboarding}
+              onOpenMobileDownload={onOpenMobileDownload ?? (() => openSettings('channels'))}
               onUpdateChecked={onUpdateChecked}
             />
             <button

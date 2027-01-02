@@ -139,6 +139,9 @@ const MilestonesModal = lazy(() =>
 const FeedbackModal = lazy(() =>
   import('./components/FeedbackModal').then((m) => ({ default: m.FeedbackModal }))
 );
+const MobileDownloadModal = lazy(() =>
+  import('./components/MobileDownloadModal').then((m) => ({ default: m.MobileDownloadModal }))
+);
 const CommandPaletteModal = lazy(() =>
   import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal }))
 );
@@ -343,6 +346,7 @@ export function App() {
   const [showOnboardingModal, setShowOnboardingModal] = useState(false);
   const [showMilestonesModal, setShowMilestonesModal] = useState(false);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
+  const [showMobileDownloadModal, setShowMobileDownloadModal] = useState(false);
   const [showArenaModal, setShowArenaModal] = useState(false);
   const [milestoneFlags, setMilestoneFlags] = useState<MilestoneLocalFlags>(() =>
     readMilestoneFlags()
@@ -776,14 +780,29 @@ export function App() {
       visibility: settingsMiniHud.visibility,
       edge: settingsMiniHud.edge,
       edgeOffsetPercent: settingsMiniHud.edgeOffsetPercent,
-      formFactor: settingsMiniHud.formFactor
+      formFactor: settingsMiniHud.formFactor,
+      displayId: settingsMiniHud.displayId ?? null,
+      scale: settingsMiniHud.scale,
+      agentCount: settingsMiniHud.visibleAgents?.length ?? 6
     });
   }, [
     settingsMiniHud?.visibility,
     settingsMiniHud?.edge,
     settingsMiniHud?.edgeOffsetPercent,
-    settingsMiniHud?.formFactor
+    settingsMiniHud?.formFactor,
+    settingsMiniHud?.displayId,
+    settingsMiniHud?.scale,
+    settingsMiniHud?.visibleAgents?.length
   ]);
+
+  useEffect(() => {
+    const desktop = window.phasorDesktop;
+    if (!desktop?.setMiniHudGlobalHotkey || !settingsMiniHud) return;
+    void desktop.setMiniHudGlobalHotkey(
+      Boolean(settingsMiniHud.hotkeyEnabled),
+      settingsMiniHud.hotkeyAccelerator || 'Alt+Shift+H'
+    );
+  }, [settingsMiniHud?.hotkeyEnabled, settingsMiniHud?.hotkeyAccelerator]);
 
   const initialBootstrapDoneRef = useRef(false);
   const queuedDeepLinksBeforeBootRef = useRef<string[]>([]);
@@ -798,6 +817,7 @@ export function App() {
     setShowOnboardingModal(false);
     setShowMilestonesModal(false);
     setShowFeedbackModal(false);
+    setShowMobileDownloadModal(false);
     setShowUpdateModal(false);
   }, [closeSettings, closeAuthModal, setShowCreateModal, setShowBotDock]);
 
@@ -1435,6 +1455,7 @@ export function App() {
               onOpenMilestones={() => setShowMilestonesModal(true)}
               onOpenFeedback={() => setShowFeedbackModal(true)}
               onOpenOnboarding={() => setShowOnboardingModal(true)}
+              onOpenMobileDownload={() => setShowMobileDownloadModal(true)}
               onUpdateChecked={handleUpdateCheckedFromMenu}
             />
           </div>
@@ -1474,6 +1495,10 @@ export function App() {
                     onOpenOnboarding={() => {
                       setMobileSidebarOpen(false);
                       setShowOnboardingModal(true);
+                    }}
+                    onOpenMobileDownload={() => {
+                      setMobileSidebarOpen(false);
+                      setShowMobileDownloadModal(true);
                     }}
                     onUpdateChecked={handleUpdateCheckedFromMenu}
                   />
@@ -1987,6 +2012,18 @@ export function App() {
                 key="feedback-modal"
                 appVersion={appUpdateInfo?.currentVersion}
                 onClose={() => setShowFeedbackModal(false)}
+              />
+            )}
+          </AnimatePresence>
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <AnimatePresence>
+            {showMobileDownloadModal && (
+              <MobileDownloadModal
+                key="mobile-download-modal"
+                onClose={() => setShowMobileDownloadModal(false)}
+                onOpenRemotePairing={() => openSettings('channels')}
               />
             )}
           </AnimatePresence>

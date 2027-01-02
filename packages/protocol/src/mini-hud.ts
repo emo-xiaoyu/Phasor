@@ -97,6 +97,14 @@ export const MiniHudSettingsSchema = z.object({
   skin: MiniHudSkinSchema.default('alabaster'),
   edge: MiniHudEdgeSchema.default('right'),
   edgeOffsetPercent: z.number().min(0).max(100).default(50),
+  displayId: z.number().int().nullable().default(null),
+  hotkeyEnabled: z.boolean().default(false),
+  hotkeyAccelerator: z
+    .preprocess(
+      (val) => (typeof val === 'string' && val.trim() ? val.trim().slice(0, 64) : 'Alt+Shift+H'),
+      z.string().min(1).max(64)
+    )
+    .default('Alt+Shift+H'),
   visibleAgents: z.array(AgentIdSchema).default(() => [...DEFAULT_MINI_HUD_AGENTS]),
   displayFilter: MiniHudDisplayFilterSchema.default('pinned'),
   quotaStyle: MiniHudQuotaStyleSchema.default('ring'),

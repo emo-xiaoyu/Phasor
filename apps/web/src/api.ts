@@ -249,7 +249,27 @@ declare global {
         edge: string;
         edgeOffsetPercent: number;
         formFactor: string;
+        displayId?: number | null;
+        scale?: number;
+        agentCount?: number;
       }) => Promise<boolean>;
+      miniHudDragTo?: (
+        screenX: number,
+        screenY: number
+      ) => Promise<{
+        displayId: number;
+        edge: 'left' | 'right' | 'top' | 'bottom';
+        edgeOffsetPercent: number;
+      } | null>;
+      listMiniHudDisplays?: () => Promise<
+        Array<{ id: number; label: string; primary: boolean; width: number; height: number }>
+      >;
+      setMiniHudGlobalHotkey?: (
+        enabled: boolean,
+        accelerator: string
+      ) => Promise<{ ok: boolean; registered: boolean; accelerator?: string; error?: string }>;
+      onMiniHudHotkey?: (callback: () => void) => () => void;
+      onMiniHudVisibility?: (callback: (visible: boolean) => void) => () => void;
       toggleMiniHudPreview?: (show?: boolean) => Promise<{ visible: boolean }>;
       miniHudSetIgnoreMouseEvents?: (ignore: boolean, forward?: boolean) => void;
       miniHudSetFocusable?: (focusable: boolean) => void;

@@ -43,6 +43,7 @@ let isQuitting = false;
 let osKeychainActive = false;
 let protocolRegistered = false;
 let activeVoiceHotkey: string | null = null;
+let activeMiniHudHotkey: string | null = null;
 
 function cancelTrayReclaimTimer(): void {
   if (trayReclaimTimer) {
@@ -303,6 +304,49 @@ function registerIpcHandlers(): void {
       miniHudController.updateConfig(payload as Record<string, unknown>);
     }
     return true;
+  });
+
+  ipcMain.handle('phasor:mini-hud-drag-to', (_event, payload: unknown) => {
+    if (!payload || typeof payload !== 'object') return null;
+    const { screenX, screenY } = payload as { screenX?: unknown; screenY?: unknown };
+    if (typeof screenX !== 'number' || typeof screenY !== 'number') return null;
+    return miniHudController.dragToScreenPoint(screenX, screenY);
+  });
+
+  ipcMain.handle('phasor:mini-hud-list-displays', () => {
+    return miniHudController.listDisplays();
+  });
+
+  ipcMain.handle('phasor:set-mini-hud-hotkey', (_event, payload: unknown) => {
+    const { enabled, accelerator } = (payload ?? {}) as {
+      enabled?: boolean;
+      accelerator?: string;
+    };
+    if (activeMiniHudHotkey) {
+      try {
+        globalShortcut.unregister(activeMiniHudHotkey);
+      } catch {
+        // Ignore unregister error
+      }
+      activeMiniHudHotkey = null;
+    }
+    if (!enabled) {
+      return { ok: true, registered: false };
+    }
+    const accel = (accelerator || 'Alt+Shift+H').trim();
+    try {
+      const ok = globalShortcut.register(accel, () => {
+        void miniHudController.triggerHotkey();
+      });
+      if (ok) activeMiniHudHotkey = accel;
+      return { ok, registered: ok, accelerator: accel };
+    } catch (err) {
+      return {
+        ok: false,
+        registered: false,
+        error: err instanceof Error ? err.message : String(err)
+      };
+    }
   });
 
   ipcMain.handle('phasor:mini-hud-toggle-preview', async (_event, show?: unknown) => {

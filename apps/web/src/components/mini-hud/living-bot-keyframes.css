@@ -1523,6 +1523,23 @@
   animation: phbApprovalNudge 380ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+@keyframes phbToastProgress {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.phb-toast-progress {
+  animation: phbToastProgress 1.65s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+[data-hud-paused="true"] [class*="phb-"] {
+  animation-play-state: paused !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   [class*="phb-"] {
     animation-duration: 0.01ms !important;

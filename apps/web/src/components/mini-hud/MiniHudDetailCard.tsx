@@ -1,26 +1,18 @@
 import type {
+  AgentDetection,
   ApprovalRequest,
-  MiniHudArtStyle,
-  MiniHudFormFactor,
-  MiniHudIdleDisplay,
+  EventNode,
+  ExecutionMode,
   MiniHudSettings,
-  MiniHudSkin,
   ResolveApprovalInput,
   ResolveUserQuestionInput,
   UserQuestionRequest
 } from '@phasor/protocol';
 import {
   ArrowUpRight,
-  Check,
-  CheckCheck,
-  GitMerge,
   GripHorizontal,
   Layers,
-  MessageCircle,
   Plus,
-  Send,
-  Settings2,
-  ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -29,6 +21,7 @@ import {
   Zap
 } from 'lucide-react';
 import {
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   useEffect,
   useMemo,
@@ -38,25 +31,44 @@ import {
 import { useI18n } from '../../i18n';
 import { LivingAgentBot } from './LivingAgentBot';
 import {
-  extractApprovalPeekLines,
   getLivingBotSpec,
-  MINI_HUD_FORM_CATALOG,
   type MiniHudAgentSnapshot,
   type MiniHudCollabScene,
   type MiniHudSessionItem,
   resolveMiniHudSkinTokens
 } from './living-bot-meta';
+import {
+  MiniHudApprovalCard,
+  type MiniHudInputFocusHandlers,
+  MiniHudQuestionCard
+} from './MiniHudApprovalCards';
+import { MiniHudQuickComposer } from './MiniHudQuickComposer';
+import { MiniHudQuotasTab } from './MiniHudQuotasTab';
+import { MiniHudSessionPeek } from './MiniHudSessionPeek';
 import { MultiAgentCollabTheater } from './MultiAgentCollabTheater';
+import type { MiniHudProjectOption } from './mini-hud-drop';
 
 export type MiniHudPanelTab = 'agent' | 'sessions' | 'quotas';
+
+export interface MiniHudQuickRunOverrides {
+  repoPath?: string;
+  model?: string | null;
+  executionMode?: ExecutionMode;
+}
 
 export interface MiniHudDetailCardProps {
   activeTab: MiniHudPanelTab;
   closing?: boolean;
+  focusPromptNonce?: number;
   onChangeTab: (tab: MiniHudPanelTab) => void;
   snapshot: MiniHudAgentSnapshot | null;
   snapshots: MiniHudAgentSnapshot[];
+  agents: AgentDetection[];
   allSessions: MiniHudSessionItem[];
+  nodesByTask: Record<string, EventNode[]>;
+  hydratedTaskIds: Record<string, boolean>;
+  projectOptions: MiniHudProjectOption[];
+  defaultExecutionMode: ExecutionMode;
   pendingApprovals: ApprovalRequest[];
   pendingQuestions: UserQuestionRequest[];
   settings: MiniHudSettings;
@@ -65,20 +77,39 @@ export interface MiniHudDetailCardProps {
   dark: boolean;
   multiSelectedAgentIds?: string[];
   onClearMultiSelect?: () => void;
-  onDispatchParallel?: (agentIds: string[], prompt: string) => Promise<void>;
-  onLaunchArena?: (agentIds: string[], prompt: string) => Promise<void>;
+  onDispatchParallel?: (
+    agentIds: string[],
+    prompt: string,
+    overrides?: MiniHudQuickRunOverrides
+  ) => Promise<void>;
+  onLaunchArena?: (
+    agentIds: string[],
+    prompt: string,
+    overrides?: MiniHudQuickRunOverrides
+  ) => Promise<void>;
   onClose: () => void;
   onOpenTask: (taskId: string | null) => void;
   onOpenRoom?: (roomId: string) => void;
   onOpenSettings: () => void;
+  onHydrateTask?: (taskId: string) => void;
+  onPickFolder?: () => Promise<string | null>;
   onResolveApproval?: (
     approvalId: string,
     decision: ResolveApprovalInput['decision']
   ) => Promise<void>;
   onResolveQuestion?: (questionId: string, payload: ResolveUserQuestionInput) => Promise<void>;
   onSelectAgent: (agentId: string) => void;
-  onQuickSend?: (taskId: string, agentId: string, prompt: string) => Promise<void>;
-  onCreateQuickSession?: (agentId: string, prompt?: string) => Promise<string | null>;
+  onQuickSend?: (
+    taskId: string,
+    agentId: string,
+    prompt: string,
+    overrides?: MiniHudQuickRunOverrides
+  ) => Promise<void>;
+  onCreateQuickSession?: (
+    agentId: string,
+    prompt?: string,
+    overrides?: MiniHudQuickRunOverrides
+  ) => Promise<string | null>;
   onSendRoomMessage?: (roomId: string, message: string) => Promise<void>;
   onMergeSubTopic?: (subTaskId: string) => Promise<void>;
   onCancelRun?: (runId: string) => Promise<void>;
@@ -102,10 +133,16 @@ function formatRelativeShort(iso: string, isZh: boolean): string {
 export function MiniHudDetailCard({
   activeTab,
   closing = false,
+  focusPromptNonce = 0,
   onChangeTab,
   snapshot,
   snapshots,
+  agents,
   allSessions,
+  nodesByTask,
+  hydratedTaskIds,
+  projectOptions,
+  defaultExecutionMode,
   pendingApprovals,
   pendingQuestions,
   settings,
@@ -120,6 +157,8 @@ export function MiniHudDetailCard({
   onOpenTask,
   onOpenRoom,
   onOpenSettings,
+  onHydrateTask,
+  onPickFolder,
   onResolveApproval,
   onResolveQuestion,
   onSelectAgent,
@@ -142,10 +181,13 @@ export function MiniHudDetailCard({
   const alabaster = skinTokens.alabaster;
 
   const currentSnap = snapshot ?? snapshots[0] ?? null;
+  const currentAgentDetection = useMemo(
+    () => (currentSnap ? (agents.find((a) => a.id === currentSnap.agentId) ?? null) : null),
+    [agents, currentSnap]
+  );
+
   const [poked, setPoked] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
-  const [customReply, setCustomReply] = useState('');
-  const [multiQuestionPicks, setMultiQuestionPicks] = useState<Record<string, string[]>>({});
   const [promptDraft, setPromptDraft] = useState('');
   const [multiPromptDraft, setMultiPromptDraft] = useState('');
   const [sendingPrompt, setSendingPrompt] = useState(false);
@@ -156,47 +198,82 @@ export function MiniHudDetailCard({
   const [chimeIntoRoom, setChimeIntoRoom] = useState(false);
   const [mergedSubMap, setMergedSubMap] = useState<Record<string, boolean>>({});
   const [sessionFilter, setSessionFilter] = useState<'all' | 'running' | 'approvals'>('all');
+  const [selectedRepoPath, setSelectedRepoPath] = useState<string>(
+    () => projectOptions[0]?.repoPath ?? ''
+  );
+  const [selectedModel, setSelectedModel] = useState<string>('');
+  const [executionMode, setExecutionMode] = useState<ExecutionMode>(defaultExecutionMode);
+
   const promptInputRef = useRef<HTMLInputElement>(null);
-  const replyInputRef = useRef<HTMLInputElement>(null);
-  const composingRef = useRef(false);
   const blurReleaseTimerRef = useRef<number | null>(null);
   const onInputFocusChangeRef = useRef(onInputFocusChange);
   onInputFocusChangeRef.current = onInputFocusChange;
 
-  const handleInputMouseDown = (e: React.MouseEvent<HTMLInputElement>) => {
-    if (blurReleaseTimerRef.current !== null) {
-      window.clearTimeout(blurReleaseTimerRef.current);
-      blurReleaseTimerRef.current = null;
+  useEffect(() => {
+    if (!selectedRepoPath && projectOptions[0]?.repoPath) {
+      setSelectedRepoPath(projectOptions[0].repoPath);
     }
-    onInputFocusChangeRef.current?.(true);
-    const target = e.currentTarget;
-    if (document.activeElement !== target) {
-      window.requestAnimationFrame(() => {
-        target.focus();
-      });
-    }
-  };
+  }, [projectOptions, selectedRepoPath]);
 
-  const handleInputFocus = () => {
-    if (blurReleaseTimerRef.current !== null) {
-      window.clearTimeout(blurReleaseTimerRef.current);
-      blurReleaseTimerRef.current = null;
+  useEffect(() => {
+    if (!currentAgentDetection) {
+      setSelectedModel('');
+      return;
     }
-    onInputFocusChangeRef.current?.(true);
-  };
+    const validIds = new Set(currentAgentDetection.models.map((m) => m.id));
+    setSelectedModel((prev) => {
+      if (prev && validIds.has(prev)) return prev;
+      return currentAgentDetection.defaultModel && validIds.has(currentAgentDetection.defaultModel)
+        ? currentAgentDetection.defaultModel
+        : '';
+    });
+  }, [currentAgentDetection]);
 
-  const handleInputBlur = () => {
-    if (blurReleaseTimerRef.current !== null) {
-      window.clearTimeout(blurReleaseTimerRef.current);
+  useEffect(() => {
+    if (focusPromptNonce > 0 && activeTab === 'agent' && !closing) {
+      onInputFocusChangeRef.current?.(true);
+      const timer = window.setTimeout(() => {
+        promptInputRef.current?.focus();
+      }, 45);
+      return () => window.clearTimeout(timer);
     }
-    blurReleaseTimerRef.current = window.setTimeout(() => {
-      blurReleaseTimerRef.current = null;
-      const activeTag = document.activeElement?.tagName;
-      if (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
-        onInputFocusChangeRef.current?.(false);
+  }, [focusPromptNonce, activeTab, closing]);
+
+  const inputHandlers = useMemo<MiniHudInputFocusHandlers>(() => {
+    const onMouseDown = (e: ReactMouseEvent<HTMLInputElement>) => {
+      if (blurReleaseTimerRef.current !== null) {
+        window.clearTimeout(blurReleaseTimerRef.current);
+        blurReleaseTimerRef.current = null;
       }
-    }, 0);
-  };
+      onInputFocusChangeRef.current?.(true);
+      const target = e.currentTarget;
+      if (document.activeElement !== target) {
+        window.requestAnimationFrame(() => {
+          target.focus();
+        });
+      }
+    };
+    const onFocus = () => {
+      if (blurReleaseTimerRef.current !== null) {
+        window.clearTimeout(blurReleaseTimerRef.current);
+        blurReleaseTimerRef.current = null;
+      }
+      onInputFocusChangeRef.current?.(true);
+    };
+    const onBlur = () => {
+      if (blurReleaseTimerRef.current !== null) {
+        window.clearTimeout(blurReleaseTimerRef.current);
+      }
+      blurReleaseTimerRef.current = window.setTimeout(() => {
+        blurReleaseTimerRef.current = null;
+        const activeTag = document.activeElement?.tagName;
+        if (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA' && activeTag !== 'SELECT') {
+          onInputFocusChangeRef.current?.(false);
+        }
+      }, 0);
+    };
+    return { onMouseDown, onFocus, onBlur };
+  }, []);
 
   useEffect(() => {
     if (closing) {
@@ -278,34 +355,14 @@ export function MiniHudDetailCard({
     }
   };
 
-  const handleQuestionAnswer = async (question: UserQuestionRequest, values: string[]) => {
-    if (!onResolveQuestion || busyAction || values.length === 0) return;
-    const firstQ = question.questions[0];
-    if (!firstQ) return;
-    const qKey = firstQ.id || firstQ.question;
+  const handleQuestionAnswer = async (questionId: string, payload: ResolveUserQuestionInput) => {
+    if (!onResolveQuestion || busyAction) return;
     setBusyAction(true);
     try {
-      await onResolveQuestion(question.id, {
-        answers: { [qKey]: values },
-        cancelled: false
-      });
-      setCustomReply('');
-      setMultiQuestionPicks((prev) => {
-        const next = { ...prev };
-        delete next[question.id];
-        return next;
-      });
+      await onResolveQuestion(questionId, payload);
     } finally {
       setBusyAction(false);
     }
-  };
-
-  const toggleMultiQuestionPick = (questionId: string, label: string) => {
-    setMultiQuestionPicks((prev) => {
-      const cur = prev[questionId] ?? [];
-      const next = cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label];
-      return { ...prev, [questionId]: next };
-    });
   };
 
   const handleStopRun = async (runId: string) => {
@@ -339,9 +396,18 @@ export function MiniHudDetailCard({
     );
   }, [currentSnap, agentRootSessions, selectedSessionId, creatingNewSession]);
 
-  const handleQuickSubmit = async () => {
-    if (!promptDraft.trim() || sendingPrompt) return;
-    const text = promptDraft.trim();
+  const currentOverrides: MiniHudQuickRunOverrides = useMemo(
+    () => ({
+      repoPath: selectedRepoPath || undefined,
+      model: selectedModel || null,
+      executionMode
+    }),
+    [selectedRepoPath, selectedModel, executionMode]
+  );
+
+  const handleQuickSubmit = async (finalPrompt: string) => {
+    if (!finalPrompt.trim() || sendingPrompt) return;
+    const text = finalPrompt.trim();
     setSendingPrompt(true);
     setSendNotice(null);
     try {
@@ -350,11 +416,11 @@ export function MiniHudDetailCard({
         setPromptDraft('');
         setSendNotice({ ok: true, text: t.miniHud.chimeSentSuccess });
       } else if (currentSnap && selectedSession && onQuickSend) {
-        await onQuickSend(selectedSession.taskId, currentSnap.agentId, text);
+        await onQuickSend(selectedSession.taskId, currentSnap.agentId, text, currentOverrides);
         setPromptDraft('');
         setSendNotice({ ok: true, text: t.miniHud.sentSuccess });
       } else if (currentSnap && onCreateQuickSession) {
-        const createdId = await onCreateQuickSession(currentSnap.agentId, text);
+        const createdId = await onCreateQuickSession(currentSnap.agentId, text, currentOverrides);
         if (createdId) {
           setSelectedSessionId(createdId);
           setCreatingNewSession(false);
@@ -378,11 +444,11 @@ export function MiniHudDetailCard({
     setSendNotice(null);
     try {
       if (kind === 'arena' && onLaunchArena) {
-        await onLaunchArena(multiSelectedAgentIds, text);
+        await onLaunchArena(multiSelectedAgentIds, text, currentOverrides);
         setMultiPromptDraft('');
         setSendNotice({ ok: true, text: t.miniHud.multiSentArena });
       } else if (onDispatchParallel) {
-        await onDispatchParallel(multiSelectedAgentIds, text);
+        await onDispatchParallel(multiSelectedAgentIds, text, currentOverrides);
         setMultiPromptDraft('');
         setSendNotice({ ok: true, text: t.miniHud.multiSentParallel });
       }
@@ -399,7 +465,11 @@ export function MiniHudDetailCard({
     if (!currentSnap || !onCreateQuickSession || busyAction) return;
     setBusyAction(true);
     try {
-      const createdId = await onCreateQuickSession(currentSnap.agentId);
+      const createdId = await onCreateQuickSession(
+        currentSnap.agentId,
+        undefined,
+        currentOverrides
+      );
       if (createdId) {
         setSelectedSessionId(createdId);
         setCreatingNewSession(false);
@@ -424,7 +494,7 @@ export function MiniHudDetailCard({
   }, [allSessions, sessionFilter]);
 
   const isHorizontalDock = settings.edge === 'top' || settings.edge === 'bottom';
-  const maxHeightCls = isHorizontalDock ? 'max-h-[364px]' : 'max-h-[436px]';
+  const maxHeightCls = isHorizontalDock ? 'max-h-[388px]' : 'max-h-[464px]';
   const cardBg = skinTokens.cardBgCls;
   const muted = skinTokens.mutedCls;
   const subSurface = skinTokens.subSurfaceCls;
@@ -461,238 +531,6 @@ export function MiniHudDetailCard({
     );
   };
 
-  // Upgrade #5: Inline Command & +N/-M Unified Diff Peek inside Approval Cards
-  const renderApprovalCard = (approval: ApprovalRequest) => {
-    const peek = extractApprovalPeekLines(approval, 4);
-    return (
-      <div
-        key={approval.id}
-        className="phb-approval-nudge rounded-xl border border-amber-500/35 bg-amber-500/[0.09] p-2"
-      >
-        <div className="flex items-center justify-between gap-1.5">
-          <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] font-semibold text-amber-700 dark:text-amber-300">
-            <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{approval.title || approval.toolName}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => onOpenTask(approval.taskId)}
-            title={t.miniHud.jumpToTask}
-            className="shrink-0 rounded-md p-0.5 text-amber-700/80 transition hover:bg-amber-500/15 dark:text-amber-300"
-          >
-            <ArrowUpRight className="h-3 w-3" />
-          </button>
-        </div>
-
-        {peek && peek.lines.length > 0 && (
-          <div
-            className={`mt-1.5 overflow-hidden rounded-lg border px-2 py-1.5 font-mono text-[10px] leading-relaxed ${
-              dark
-                ? 'border-white/10 bg-black/35 text-slate-200'
-                : alabaster
-                  ? 'border-[#E5DEC9] bg-[#FFFDF9] text-[#2C2824]'
-                  : 'border-slate-200/90 bg-white text-slate-700'
-            }`}
-          >
-            <div className={`mb-0.5 flex items-center justify-between text-[9.5px] ${muted}`}>
-              <span>
-                {peek.kind === 'diff'
-                  ? t.miniHud.approvalDiffPreview
-                  : t.miniHud.approvalCmdPreview}
-              </span>
-              {peek.filePath && <span className="truncate font-semibold">{peek.filePath}</span>}
-            </div>
-            {peek.lines.map((row, rIdx) => (
-              <div
-                key={`${approval.id}-l-${rIdx}`}
-                className={`truncate ${
-                  row.tone === 'add'
-                    ? 'text-emerald-700 dark:text-emerald-300'
-                    : row.tone === 'del'
-                      ? 'text-rose-700 dark:text-rose-300'
-                      : row.tone === 'cmd'
-                        ? 'font-medium'
-                        : muted
-                }`}
-              >
-                {row.text}
-              </div>
-            ))}
-          </div>
-        )}
-
-        <div className="mt-1.5 flex items-center gap-1">
-          <button
-            type="button"
-            disabled={busyAction}
-            onClick={() => void handleApproval(approval.id, 'allow_once')}
-            className={`inline-flex flex-1 items-center justify-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-medium transition disabled:opacity-50 ${
-              dark
-                ? 'border-emerald-400/35 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                : 'border-emerald-300/80 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-            }`}
-          >
-            <Check className="h-3 w-3" />
-            {t.miniHud.allowOnce}
-          </button>
-          <button
-            type="button"
-            disabled={busyAction}
-            onClick={() => void handleApproval(approval.id, 'allow_always')}
-            className="inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[10.5px] font-medium text-emerald-700 transition hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300"
-          >
-            <CheckCheck className="h-3 w-3" />
-            {t.miniHud.allowAlways}
-          </button>
-          <button
-            type="button"
-            disabled={busyAction}
-            onClick={() => void handleApproval(approval.id, 'reject_once')}
-            className="inline-flex items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[10.5px] font-medium text-rose-600 transition hover:bg-rose-500/20 disabled:opacity-50 dark:text-rose-300"
-          >
-            {t.miniHud.deny}
-          </button>
-        </div>
-      </div>
-    );
-  };
-
-  // Upgrade #5b: Recommended Badges + Multi-Select & Custom Reply HITL Question Card
-  const renderQuestionCard = (question: UserQuestionRequest) => {
-    const firstQ = question.questions[0];
-    if (!firstQ) return null;
-    const isMulti = Boolean(firstQ.multiSelect);
-    const currentPicks = multiQuestionPicks[question.id] ?? [];
-
-    return (
-      <div
-        key={question.id}
-        className={`phb-approval-nudge rounded-xl border p-2 ${
-          dark
-            ? 'border-sky-400/35 bg-sky-500/10'
-            : alabaster
-              ? 'border-[#D9C3AC] bg-[#F8EFE5]/70'
-              : 'border-sky-300/60 bg-sky-50/70'
-        }`}
-      >
-        <div className="flex items-start justify-between gap-1.5">
-          <div className="line-clamp-2 text-[11.5px] font-semibold">{firstQ.question}</div>
-          <button
-            type="button"
-            onClick={() => onOpenTask(question.taskId)}
-            className="shrink-0 rounded-md p-0.5 opacity-70 transition hover:opacity-100"
-          >
-            <ArrowUpRight className="h-3 w-3" />
-          </button>
-        </div>
-
-        {firstQ.options.length > 0 && (
-          <div className="mt-1.5 flex flex-wrap gap-1">
-            {firstQ.options.slice(0, 4).map((opt) => {
-              const picked = currentPicks.includes(opt.label);
-              return (
-                <button
-                  key={opt.label}
-                  type="button"
-                  disabled={busyAction}
-                  onClick={() => {
-                    if (isMulti) {
-                      toggleMultiQuestionPick(question.id, opt.label);
-                    } else {
-                      void handleQuestionAnswer(question, [opt.label]);
-                    }
-                  }}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium transition ${
-                    picked
-                      ? skinTokens.accentBtnCls
-                      : dark
-                        ? 'border-white/15 bg-white/10 text-white hover:bg-sky-500/25'
-                        : alabaster
-                          ? 'border-[#E5DEC9] bg-[#FFFDF9] text-[#1F1D1A] hover:border-[#9A5B25]/50'
-                          : 'border-sky-200 bg-white text-slate-800 hover:bg-sky-50'
-                  }`}
-                >
-                  {isMulti && (
-                    <span
-                      className={`inline-flex h-3 w-3 items-center justify-center rounded-xs border text-[8px] ${
-                        picked ? 'border-current bg-current/15' : 'border-current/35'
-                      }`}
-                    >
-                      {picked ? '✓' : ''}
-                    </span>
-                  )}
-                  <span>{opt.label}</span>
-                  {opt.recommended && (
-                    <span
-                      className="rounded px-1 text-[9px] font-semibold"
-                      style={{
-                        backgroundColor: `${skinTokens.accentHex}1F`,
-                        color: skinTokens.accentHex
-                      }}
-                    >
-                      ★ {t.miniHud.recommendedBadge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {isMulti && currentPicks.length > 0 && (
-          <div className="mt-1.5 flex justify-end">
-            <button
-              type="button"
-              disabled={busyAction}
-              onClick={() => void handleQuestionAnswer(question, currentPicks)}
-              className={`rounded-lg border px-2.5 py-0.5 text-[10.5px] font-semibold transition ${skinTokens.accentBtnCls}`}
-            >
-              {t.miniHud.confirmMultiAnswer} ({currentPicks.length})
-            </button>
-          </div>
-        )}
-
-        <form
-          className="mt-1.5 flex items-center gap-1"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (customReply.trim()) void handleQuestionAnswer(question, [customReply.trim()]);
-          }}
-        >
-          <input
-            ref={replyInputRef}
-            value={customReply}
-            onMouseDown={handleInputMouseDown}
-            onFocus={handleInputFocus}
-            onBlur={handleInputBlur}
-            onCompositionStart={() => {
-              composingRef.current = true;
-            }}
-            onCompositionEnd={() => {
-              composingRef.current = false;
-            }}
-            onChange={(e) => setCustomReply(e.target.value)}
-            placeholder={t.miniHud.quickReplyPlaceholder}
-            className={`min-w-0 flex-1 rounded-lg border px-2 py-1 text-[11px] outline-none ${
-              dark
-                ? 'border-white/15 bg-black/30 text-white placeholder:text-slate-500'
-                : alabaster
-                  ? 'border-[#E5DEC9] bg-[#FFFDF9] text-[#1F1D1A] placeholder:text-[#9A9184]'
-                  : 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400'
-            }`}
-          />
-          <button
-            type="submit"
-            disabled={busyAction || !customReply.trim()}
-            className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition disabled:opacity-40 ${skinTokens.accentBtnCls}`}
-          >
-            <Send className="h-3 w-3" />
-          </button>
-        </form>
-      </div>
-    );
-  };
-
   const iconBtnCls = (active = false) =>
     `relative inline-flex h-7 w-7 items-center justify-center rounded-lg border transition ${
       active
@@ -702,17 +540,6 @@ export function MiniHudDetailCard({
           : alabaster
             ? 'border-transparent text-[#7D756A] hover:bg-[#EFECE4] hover:text-[#1F1D1A]'
             : 'border-transparent text-slate-400 hover:bg-slate-100 hover:text-slate-700'
-    }`;
-
-  const pillToggleCls = (active: boolean) =>
-    `rounded-lg border px-1.5 py-1 text-[10px] font-medium transition ${
-      active
-        ? skinTokens.accentBtnCls
-        : dark
-          ? 'border-white/10 bg-white/5 text-slate-300'
-          : alabaster
-            ? 'border-[#E5DEC9] bg-[#FFFDF9] text-[#5C554C] hover:bg-[#EFECE4]/60'
-            : 'border-slate-200 bg-white text-slate-600'
     }`;
 
   const quickPlaceholder =
@@ -752,7 +579,7 @@ export function MiniHudDetailCard({
       />
 
       <div
-        className={`relative flex w-[304px] flex-col overflow-hidden rounded-2xl border backdrop-blur-2xl ${maxHeightCls} ${cardBg}`}
+        className={`relative flex w-[316px] flex-col overflow-hidden rounded-2xl border backdrop-blur-2xl ${maxHeightCls} ${cardBg}`}
       >
         {/* Brand / Warm Bronze Porcelain Hairline */}
         <div
@@ -901,6 +728,7 @@ export function MiniHudDetailCard({
             <button
               type="button"
               onClick={onClose}
+              title={t.miniHud.escCloseHint}
               aria-label="Close"
               className={iconBtnCls(false)}
             >
@@ -909,7 +737,7 @@ export function MiniHudDetailCard({
           </div>
         </div>
 
-        {/* Upgrade #6: Shift+Click Multi-Agent Parallel & AI Arena Dispatch Bar */}
+        {/* Shift+Click Multi-Agent Parallel & AI Arena Dispatch Bar */}
         {multiSelectedAgentIds.length >= 2 && (onDispatchParallel || onLaunchArena) && (
           <div className={`border-b px-2.5 py-2 ${dividerCls} ${subSurface}`}>
             <div className="flex items-center justify-between gap-1.5">
@@ -950,9 +778,9 @@ export function MiniHudDetailCard({
             </div>
             <input
               value={multiPromptDraft}
-              onMouseDown={handleInputMouseDown}
-              onFocus={handleInputFocus}
-              onBlur={handleInputBlur}
+              onMouseDown={inputHandlers.onMouseDown}
+              onFocus={inputHandlers.onFocus}
+              onBlur={inputHandlers.onBlur}
               onChange={(e) => setMultiPromptDraft(e.target.value)}
               placeholder={t.miniHud.multiPromptPlaceholder}
               className={`mt-1.5 w-full rounded-lg border px-2 py-1 text-[11px] outline-none ${
@@ -994,14 +822,31 @@ export function MiniHudDetailCard({
           </div>
         )}
 
-        {/* VIEW 1: Agent Sessions + Collaboration Stage */}
+        {/* VIEW 1: Agent Sessions + Live Transcript Peek + Quick Composer */}
         {activeTab === 'agent' && currentSnap && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2.5 py-2">
-              {currentSnap.pendingApproval && renderApprovalCard(currentSnap.pendingApproval)}
-              {!currentSnap.pendingApproval &&
-                currentSnap.pendingQuestion &&
-                renderQuestionCard(currentSnap.pendingQuestion)}
+              {currentSnap.pendingApproval && (
+                <MiniHudApprovalCard
+                  approval={currentSnap.pendingApproval}
+                  dark={dark}
+                  skinTokens={skinTokens}
+                  busy={busyAction}
+                  onOpenTask={(tid) => onOpenTask(tid)}
+                  onResolve={handleApproval}
+                />
+              )}
+              {!currentSnap.pendingApproval && currentSnap.pendingQuestion && (
+                <MiniHudQuestionCard
+                  question={currentSnap.pendingQuestion}
+                  dark={dark}
+                  skinTokens={skinTokens}
+                  busy={busyAction}
+                  inputHandlers={inputHandlers}
+                  onOpenTask={(tid) => onOpenTask(tid)}
+                  onResolve={handleQuestionAnswer}
+                />
+              )}
 
               <div>
                 <div className="mb-1 flex items-center justify-between px-1">
@@ -1036,7 +881,7 @@ export function MiniHudDetailCard({
                       return (
                         <div
                           key={session.taskId}
-                          style={{ animationDelay: `${idx * 32}ms` }}
+                          style={{ animationDelay: `${idx * 28}ms` }}
                           className={`phb-row-cascade rounded-xl border transition ${
                             isPicked
                               ? dark
@@ -1141,103 +986,26 @@ export function MiniHudDetailCard({
                             data-expanded={isPeeked ? 'true' : 'false'}
                           >
                             <div>
-                              <div className="space-y-1.5 px-2.5 pt-0.5 pb-2">
-                                {session.previewText && (
-                                  <p
-                                    className={`line-clamp-2 text-[11px] leading-relaxed ${muted}`}
-                                  >
-                                    {session.previewText}
-                                  </p>
-                                )}
-
-                                {childTopics.length > 0 && (
-                                  <div className="space-y-1 pt-0.5">
-                                    {childTopics.slice(0, 4).map((sub) => {
-                                      const subSpec = getLivingBotSpec(sub.agentId);
-                                      const canMerge =
-                                        (sub.status === 'done' || sub.status === 'review') &&
-                                        Boolean(onMergeSubTopic);
-                                      return (
-                                        <div
-                                          key={sub.taskId}
-                                          className={`flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[10.5px] ${
-                                            dark
-                                              ? 'border-white/10 bg-white/[0.04]'
-                                              : alabaster
-                                                ? 'border-[#E5DEC9] bg-[#FFFDF9]'
-                                                : 'border-slate-200/80 bg-white/90'
-                                          }`}
-                                        >
-                                          <div className="flex min-w-0 items-center gap-1.5">
-                                            <span className={muted}>↳</span>
-                                            <LivingAgentBot
-                                              agentId={sub.agentId}
-                                              mood={sub.status === 'running' ? 'working' : 'idle'}
-                                              artStyle={settings.artStyle}
-                                              dark={dark}
-                                              alabaster={alabaster}
-                                              size={16}
-                                              deepseekPersona={settings.deepseekPersona}
-                                              accentColor={subSpec.accent}
-                                            />
-                                            <span className="truncate font-medium">
-                                              {sub.title}
-                                            </span>
-                                          </div>
-                                          <div className="flex shrink-0 items-center gap-1">
-                                            {canMerge && (
-                                              <button
-                                                type="button"
-                                                disabled={
-                                                  busyAction || Boolean(mergedSubMap[sub.taskId])
-                                                }
-                                                onClick={(e) => {
-                                                  e.stopPropagation();
-                                                  void handleMergeChild(sub.taskId);
-                                                }}
-                                                className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
-                                                  dark
-                                                    ? 'border-emerald-400/30 bg-emerald-500/18 text-emerald-200'
-                                                    : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                                                }`}
-                                              >
-                                                <GitMerge className="h-2.5 w-2.5" />
-                                                <span>
-                                                  {mergedSubMap[sub.taskId]
-                                                    ? t.miniHud.subTopicMerged
-                                                    : t.miniHud.mergeShort}
-                                                </span>
-                                              </button>
-                                            )}
-                                            <button
-                                              type="button"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                onOpenTask(sub.taskId);
-                                              }}
-                                              className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${skinTokens.accentBtnCls}`}
-                                            >
-                                              <span>{t.miniHud.jumpShort}</span>
-                                              <ArrowUpRight className="h-2.5 w-2.5" />
-                                            </button>
-                                          </div>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-
-                                <div className="flex justify-end pt-0.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpenTask(session.taskId)}
-                                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[10.5px] font-medium shadow-2xs transition ${skinTokens.accentBtnCls}`}
-                                  >
-                                    <span>{t.miniHud.silkySummonSession}</span>
-                                    <ArrowUpRight className="h-3 w-3" />
-                                  </button>
-                                </div>
-                              </div>
+                              {isPeeked && (
+                                <MiniHudSessionPeek
+                                  session={session}
+                                  nodes={nodesByTask[session.taskId]}
+                                  hydrated={Boolean(hydratedTaskIds[session.taskId])}
+                                  childTopics={childTopics}
+                                  mergedSubMap={mergedSubMap}
+                                  settings={settings}
+                                  dark={dark}
+                                  skinTokens={skinTokens}
+                                  busyAction={busyAction}
+                                  onHydrateTask={onHydrateTask}
+                                  onMergeSubTopic={
+                                    onMergeSubTopic
+                                      ? (subId) => void handleMergeChild(subId)
+                                      : undefined
+                                  }
+                                  onOpenTask={(tid) => onOpenTask(tid)}
+                                />
+                              )}
                             </div>
                           </div>
                         </div>
@@ -1275,106 +1043,33 @@ export function MiniHudDetailCard({
               )}
             </div>
 
-            {/* Quick-Send / Agent Chatroom Chime-In Bar */}
-            <form
-              className={`border-t px-2.5 py-2 ${dividerCls} ${
-                dark ? 'bg-black/15' : alabaster ? 'bg-[#F6F4EF]/85' : 'bg-slate-50/65'
-              }`}
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleQuickSubmit();
-              }}
-            >
-              {activeRoom && onSendRoomMessage && (
-                <div className="mb-1.5 flex items-center justify-between text-[10px]">
-                  <button
-                    type="button"
-                    onClick={() => setChimeIntoRoom((v) => !v)}
-                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium transition ${
-                      chimeIntoRoom
-                        ? dark
-                          ? 'border-indigo-400/45 bg-indigo-500/22 text-indigo-200'
-                          : 'border-indigo-200 bg-indigo-50 text-indigo-700'
-                        : dark
-                          ? 'border-white/10 bg-white/5 text-slate-400 hover:text-slate-200'
-                          : alabaster
-                            ? 'border-[#E5DEC9] bg-[#FFFDF9] text-[#6B645B]'
-                            : 'border-slate-200 bg-white text-slate-500'
-                    }`}
-                  >
-                    <MessageCircle className="h-2.5 w-2.5" />
-                    <span>
-                      {chimeIntoRoom
-                        ? `${t.miniHud.chimeModeOn}: ${activeRoom.name}`
-                        : `${t.miniHud.chimeModeToggle}: ${activeRoom.name}`}
-                    </span>
-                  </button>
-                  {onOpenRoom && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenRoom(activeRoom.id)}
-                      className="hover:underline"
-                      style={{ color: skinTokens.accentHex }}
-                    >
-                      {t.miniHud.toastEnterChatroom} ↗
-                    </button>
-                  )}
-                </div>
-              )}
-
-              <div className="flex items-center gap-1.5">
-                <input
-                  ref={promptInputRef}
-                  value={promptDraft}
-                  onMouseDown={handleInputMouseDown}
-                  onFocus={handleInputFocus}
-                  onBlur={handleInputBlur}
-                  onCompositionStart={() => {
-                    composingRef.current = true;
-                  }}
-                  onCompositionEnd={() => {
-                    composingRef.current = false;
-                  }}
-                  onChange={(e) => setPromptDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (
-                      e.key === 'Enter' &&
-                      !e.shiftKey &&
-                      !composingRef.current &&
-                      !e.nativeEvent.isComposing &&
-                      e.keyCode !== 229
-                    ) {
-                      e.preventDefault();
-                      void handleQuickSubmit();
-                    }
-                  }}
-                  placeholder={quickPlaceholder}
-                  className={`min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 text-xs outline-none transition ${
-                    dark
-                      ? 'border-white/14 bg-white/[0.06] text-white placeholder:text-slate-500 focus:border-sky-400/60'
-                      : alabaster
-                        ? 'border-[#E5DEC9] bg-[#FFFDF9] text-[#1F1D1A] placeholder:text-[#9A9184] focus:border-[#9A5B25]/60'
-                        : 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400 focus:border-sky-400'
-                  }`}
-                />
-                <button
-                  type="submit"
-                  disabled={sendingPrompt || !promptDraft.trim()}
-                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition disabled:opacity-45 ${skinTokens.accentBtnCls}`}
-                >
-                  <Send className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              {sendNotice && (
-                <div
-                  className={`mt-1 truncate px-0.5 text-[10.5px] font-medium ${
-                    sendNotice.ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600'
-                  }`}
-                >
-                  {sendNotice.text}
-                </div>
-              )}
-            </form>
+            {/* Modular Quick Composer with Workspace / Model / Mode / Attachments */}
+            <MiniHudQuickComposer
+              promptInputRef={promptInputRef}
+              promptDraft={promptDraft}
+              onChangePrompt={setPromptDraft}
+              placeholder={quickPlaceholder}
+              sending={sendingPrompt}
+              sendNotice={sendNotice}
+              activeRoom={activeRoom}
+              chimeIntoRoom={chimeIntoRoom}
+              onToggleChimeRoom={() => setChimeIntoRoom((v) => !v)}
+              onOpenRoom={onOpenRoom}
+              projectOptions={projectOptions}
+              selectedRepoPath={selectedRepoPath}
+              onChangeRepoPath={setSelectedRepoPath}
+              onPickFolder={onPickFolder}
+              availableModels={currentAgentDetection?.models ?? []}
+              selectedModel={selectedModel}
+              onChangeModel={setSelectedModel}
+              executionMode={executionMode}
+              onChangeExecutionMode={setExecutionMode}
+              supportsMode={Boolean(currentAgentDetection?.capabilities?.supportsMode ?? true)}
+              dark={dark}
+              skinTokens={skinTokens}
+              inputHandlers={inputHandlers}
+              onSubmitPrompt={handleQuickSubmit}
+            />
           </div>
         )}
 
@@ -1406,8 +1101,29 @@ export function MiniHudDetailCard({
 
             {(pendingApprovals.length > 0 || pendingQuestions.length > 0) && (
               <div className="space-y-1.5">
-                {pendingApprovals.map((ap) => renderApprovalCard(ap))}
-                {pendingQuestions.map((q) => renderQuestionCard(q))}
+                {pendingApprovals.map((ap) => (
+                  <MiniHudApprovalCard
+                    key={ap.id}
+                    approval={ap}
+                    dark={dark}
+                    skinTokens={skinTokens}
+                    busy={busyAction}
+                    onOpenTask={(tid) => onOpenTask(tid)}
+                    onResolve={handleApproval}
+                  />
+                ))}
+                {pendingQuestions.map((q) => (
+                  <MiniHudQuestionCard
+                    key={q.id}
+                    question={q}
+                    dark={dark}
+                    skinTokens={skinTokens}
+                    busy={busyAction}
+                    inputHandlers={inputHandlers}
+                    onOpenTask={(tid) => onOpenTask(tid)}
+                    onResolve={handleQuestionAnswer}
+                  />
+                ))}
               </div>
             )}
 
@@ -1456,6 +1172,21 @@ export function MiniHudDetailCard({
                       <span className="min-w-0 flex-1 truncate text-xs font-medium">
                         {session.parentTaskId ? `↳ ${session.title}` : session.title}
                       </span>
+                      {session.telemetry &&
+                        (session.telemetry.additions > 0 || session.telemetry.deletions > 0) && (
+                          <span className="shrink-0 font-mono text-[9.5px] font-semibold">
+                            {session.telemetry.additions > 0 && (
+                              <span className="text-emerald-600 dark:text-emerald-400">
+                                +{session.telemetry.additions}
+                              </span>
+                            )}
+                            {session.telemetry.deletions > 0 && (
+                              <span className="ml-0.5 text-rose-600 dark:text-rose-400">
+                                -{session.telemetry.deletions}
+                              </span>
+                            )}
+                          </span>
+                        )}
                       {statusDot(session)}
                       <span className={`shrink-0 font-mono text-[10px] ${muted}`}>
                         {formatRelativeShort(session.updatedAt, isZh)}
@@ -1469,176 +1200,18 @@ export function MiniHudDetailCard({
           </div>
         )}
 
-        {/* VIEW 3: Quotas + 4 Art Styles + 4 Skins + Zen Edge + 8 Form Factors */}
+        {/* VIEW 3: Quotas + Quick Appearance & Form Factor Switcher */}
         {activeTab === 'quotas' && (
-          <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-2.5 py-2.5">
-            <div className="space-y-1">
-              {snapshots.map((s) => (
-                <div
-                  key={s.agentId}
-                  onClick={() => {
-                    onSelectAgent(s.agentId);
-                    onChangeTab('agent');
-                  }}
-                  className={`flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 transition ${
-                    dark
-                      ? 'hover:bg-white/6'
-                      : alabaster
-                        ? 'hover:bg-[#F6F4EF]'
-                        : 'hover:bg-slate-50'
-                  }`}
-                >
-                  <LivingAgentBot
-                    agentId={s.agentId}
-                    mood={s.mood}
-                    artStyle={settings.artStyle}
-                    dark={dark}
-                    alabaster={alabaster}
-                    size={18}
-                    deepseekPersona={settings.deepseekPersona}
-                    customSvg={s.customSvg}
-                    accentColor={s.spec.accent}
-                  />
-                  <span className="w-20 shrink-0 truncate text-[11px] font-medium">
-                    {s.spec.name}
-                  </span>
-                  <div
-                    className={`h-1.5 flex-1 overflow-hidden rounded-full ${
-                      dark ? 'bg-white/10' : alabaster ? 'bg-[#E5DEC9]/75' : 'bg-slate-200/80'
-                    }`}
-                  >
-                    {s.quotaPercentUsed !== null && (
-                      <div
-                        className="h-full rounded-full"
-                        style={{
-                          width: `${Math.max(5, 100 - s.quotaPercentUsed)}%`,
-                          backgroundColor: s.quotaPercentUsed >= 85 ? '#B42318' : s.spec.accent
-                        }}
-                      />
-                    )}
-                  </div>
-                  <span
-                    className={`w-9 shrink-0 text-right font-mono text-[10.5px] tabular-nums ${muted}`}
-                  >
-                    {s.quotaPercentUsed !== null ? `${100 - s.quotaPercentUsed}%` : '--'}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            {onPatchSettings && (
-              <div className={`space-y-2 rounded-xl border p-2 ${subSurface}`}>
-                {/* 4 Art Styles */}
-                <div className="grid grid-cols-2 gap-1">
-                  {(
-                    [
-                      { id: 'vector', label: t.miniHud.artVector },
-                      { id: 'glyph', label: t.miniHud.artGlyph },
-                      { id: 'pixel', label: t.miniHud.artPixel },
-                      { id: 'logo-only', label: t.miniHud.artLogoOnly }
-                    ] as Array<{ id: MiniHudArtStyle; label: string }>
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onPatchSettings({ artStyle: opt.id })}
-                      className={pillToggleCls(settings.artStyle === opt.id)}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* 4 Skins (including Warm Alabaster) */}
-                <div className="grid grid-cols-2 gap-1">
-                  {(
-                    [
-                      { id: 'alabaster', label: t.miniHud.skinAlabaster },
-                      { id: 'porcelain', label: t.miniHud.skinPorcelain },
-                      { id: 'obsidian', label: t.miniHud.skinObsidian },
-                      { id: 'system', label: t.miniHud.skinSystem }
-                    ] as Array<{ id: MiniHudSkin; label: string }>
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onPatchSettings({ skin: opt.id })}
-                      className={pillToggleCls(settings.skin === opt.id)}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Idle display & 4px Zen Edge Line quick toggles */}
-                <div className="grid grid-cols-2 gap-1">
-                  {(
-                    [
-                      { id: 'sleeping-bot', label: t.miniHud.idleDisplayBot },
-                      { id: 'logo', label: t.miniHud.idleDisplayLogo }
-                    ] as Array<{ id: MiniHudIdleDisplay; label: string }>
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onPatchSettings({ idleDisplay: opt.id })}
-                      className={pillToggleCls(settings.idleDisplay === opt.id)}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => onPatchSettings({ autoFoldIdle: !settings.autoFoldIdle })}
-                  className={`flex w-full items-center justify-between rounded-lg border px-2 py-1 text-[10px] font-medium transition ${
-                    settings.autoFoldIdle
-                      ? skinTokens.accentBtnCls
-                      : dark
-                        ? 'border-white/10 bg-white/5 text-slate-300'
-                        : alabaster
-                          ? 'border-[#E5DEC9] bg-[#FFFDF9] text-[#5C554C]'
-                          : 'border-slate-200 bg-white text-slate-600'
-                  }`}
-                >
-                  <span>{t.miniHud.zenFoldToggle}</span>
-                  <span>{settings.autoFoldIdle ? 'ON' : 'OFF'}</span>
-                </button>
-
-                {/* 8 Form Factors Quick Grid */}
-                <div className="grid grid-cols-2 gap-1 pt-0.5">
-                  {MINI_HUD_FORM_CATALOG.map((form) => {
-                    const active = settings.formFactor === form.id;
-                    return (
-                      <button
-                        key={form.id}
-                        type="button"
-                        onClick={() =>
-                          onPatchSettings({
-                            formFactor: form.id as MiniHudFormFactor,
-                            edge: form.defaultEdge
-                          })
-                        }
-                        className={`truncate text-left ${pillToggleCls(active)}`}
-                      >
-                        {isZh ? form.nameZh : form.nameEn}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className={`inline-flex w-full items-center justify-center gap-1 rounded-lg border py-1 text-[10.5px] font-medium transition ${skinTokens.accentBtnCls}`}
-                >
-                  <Settings2 className="h-3 w-3" />
-                  <span>{t.miniHud.moreSettings}</span>
-                </button>
-              </div>
-            )}
-          </div>
+          <MiniHudQuotasTab
+            snapshots={snapshots}
+            settings={settings}
+            dark={dark}
+            skinTokens={skinTokens}
+            onSelectAgent={onSelectAgent}
+            onSwitchToAgentTab={() => onChangeTab('agent')}
+            onPatchSettings={onPatchSettings}
+            onOpenSettings={onOpenSettings}
+          />
         )}
       </div>
     </div>

@@ -16,6 +16,9 @@ describe('MiniHudSettingsSchema', () => {
     expect(parsed.artStyleDefaultVersion).toBe(2);
     expect(parsed.skin).toBe('alabaster');
     expect(parsed.edge).toBe('right');
+    expect(parsed.displayId).toBeNull();
+    expect(parsed.hotkeyEnabled).toBe(false);
+    expect(parsed.hotkeyAccelerator).toBe('Alt+Shift+H');
     expect(parsed.idleDisplay).toBe('sleeping-bot');
     expect(parsed.idleDisplayDefaultVersion).toBe(2);
     expect(parsed.deepseekPersona).toBe('whale-girl');
