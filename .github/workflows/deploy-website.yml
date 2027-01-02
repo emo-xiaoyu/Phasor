@@ -53,13 +53,18 @@ jobs:
         run: pnpm build:website
 
       - name: Deploy static bundle to server
-        if: ${{ secrets.PHASOR_WEBSITE_HOST != '' && secrets.PHASOR_WEBSITE_SSH_KEY != '' }}
+        id: deploy
         env:
           SSH_HOST: ${{ secrets.PHASOR_WEBSITE_HOST }}
           SSH_USER: ${{ secrets.PHASOR_WEBSITE_USER }}
           SSH_KEY: ${{ secrets.PHASOR_WEBSITE_SSH_KEY }}
         run: |
           set -euo pipefail
+          if [ -z "$SSH_HOST" ] || [ -z "$SSH_KEY" ]; then
+            echo "Website deploy secrets not configured; skipping upload."
+            echo "deployed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           install -d -m 700 ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
@@ -86,9 +91,10 @@ jobs:
               rm -rf /var/www/phasor-old /tmp/phasor-site.tar.gz
             '
           rm -f ~/.ssh/deploy_key /tmp/phasor-site.tar.gz
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
 
       - name: Verify live HTTPS endpoints
-        if: ${{ secrets.PHASOR_WEBSITE_HOST != '' && secrets.PHASOR_WEBSITE_SSH_KEY != '' }}
+        if: steps.deploy.outputs.deployed == 'true'
         run: |
           set -euo pipefail
           for url in "https://phasor.asia/" "https://phasor.asia/docs/" "https://phasor.asia/altstore-source.json"; do
