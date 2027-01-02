@@ -1722,7 +1722,7 @@ export function buildDocsHtml({ appVersion, rootDir, releases = [] }) {
 
       // Live GitHub Releases version auto-sync (cached 10m in sessionStorage)
       function applyLiveTag(tag) {
-        if (!tag || !/^vd+.d+/i.test(tag)) return;
+        if (!tag || !tag.toLowerCase().startsWith('v') || !tag.includes('.')) return;
         document.querySelectorAll('[data-live-version="tag"]').forEach((el) => {
           el.textContent = tag;
         });

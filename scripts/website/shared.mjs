@@ -737,7 +737,14 @@ export async function fetchReleaseHistory(rootDir, appVersion) {
             date: String(r.published_at || r.created_at || '').slice(0, 10),
             url: String(r.html_url || `${GITHUB_REPO}/releases/tag/${tag}`),
             body: String(r.body || '').trim(),
-            prerelease: Boolean(r.prerelease)
+            prerelease: Boolean(r.prerelease),
+            assets: Array.isArray(r.assets)
+              ? r.assets.map((a) => ({
+                  name: String(a.name || ''),
+                  size: Number(a.size || 0),
+                  url: String(a.browser_download_url || '')
+                }))
+              : []
           });
         }
       }
@@ -787,6 +794,45 @@ export async function fetchReleaseHistory(rootDir, appVersion) {
   }
 
   return releases;
+}
+
+export function resolveDirectDownloads(releases, appVersion) {
+  const latestWithAssets =
+    releases.find((r) => Array.isArray(r.assets) && r.assets.length > 0) || null;
+  const tag = latestWithAssets?.tag || `v${appVersion}`;
+  const ver = tag.replace(/^v/i, '') || appVersion;
+  const base = `${GITHUB_REPO}/releases/download/${tag}`;
+  const assets = latestWithAssets?.assets || [];
+
+  const pick = (matcher, fallbackName) => {
+    const hit = assets.find((a) => a.url && matcher(a.name));
+    if (hit) {
+      return {
+        name: hit.name,
+        url: hit.url,
+        sizeMb: hit.size > 0 ? `${(hit.size / (1024 * 1024)).toFixed(1)} MB` : ''
+      };
+    }
+    return {
+      name: fallbackName,
+      url: `${base}/${fallbackName}`,
+      sizeMb: ''
+    };
+  };
+
+  return {
+    tag,
+    winExe: pick(
+      (n) => /win.*setup\.exe$/i.test(n) || /\.exe$/i.test(n),
+      `Phasor-${ver}-win-x64-setup.exe`
+    ),
+    macArm64: pick((n) => /mac.*arm64\.dmg$/i.test(n), `Phasor-${ver}-mac-arm64.dmg`),
+    macX64: pick((n) => /mac.*x64\.dmg$/i.test(n), `Phasor-${ver}-mac-x64.dmg`),
+    linuxAppImage: pick((n) => /\.AppImage$/i.test(n), `Phasor-${ver}-linux-x86_64.AppImage`),
+    linuxDeb: pick((n) => /\.deb$/i.test(n), `Phasor-${ver}-linux-amd64.deb`),
+    androidApk: pick((n) => /\.apk$/i.test(n), `Phasor-${ver}-android.apk`),
+    iosIpa: pick((n) => /\.ipa$/i.test(n), `Phasor-${ver}-ios-unsigned.ipa`)
+  };
 }
 
 export function copyCuratedAssets(rootDir, outDir, assetsOut) {

@@ -3,7 +3,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDocsHtml } from './website/docs-template.mjs';
 import { buildLandingHtml } from './website/landing-template.mjs';
-import { copyCuratedAssets, fetchReleaseHistory } from './website/shared.mjs';
+import {
+  copyCuratedAssets,
+  fetchReleaseHistory,
+  resolveDirectDownloads
+} from './website/shared.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,8 +27,13 @@ async function main() {
 
   const { mediaCount, brandCount } = copyCuratedAssets(ROOT_DIR, OUT_DIR, ASSETS_OUT);
   const releases = await fetchReleaseHistory(ROOT_DIR, APP_VERSION);
+  const downloads = resolveDirectDownloads(releases, APP_VERSION);
 
-  const landingHtml = buildLandingHtml({ appVersion: APP_VERSION, siteOrigin: SITE_ORIGIN });
+  const landingHtml = buildLandingHtml({
+    appVersion: APP_VERSION,
+    siteOrigin: SITE_ORIGIN,
+    downloads
+  });
   const docsHtml = buildDocsHtml({ appVersion: APP_VERSION, rootDir: ROOT_DIR, releases });
 
   fs.writeFileSync(path.join(OUT_DIR, 'index.html'), landingHtml, 'utf8');
