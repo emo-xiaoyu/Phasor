@@ -1,5 +1,5 @@
 import type { WebSearchSettings } from '@phasor/protocol';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   decodeHtmlEntities,
   htmlToReadableText,
@@ -21,6 +21,7 @@ const BASE_SETTINGS: WebSearchSettings = {
   tavilyApiKey: '',
   bochaApiKey: '',
   braveApiKey: '',
+  keenableApiKey: '',
   searxngBaseUrl: ''
 };
 
@@ -105,5 +106,79 @@ describe('Unified Web Search Service', () => {
     );
     // Single-pass decoding avoids double-unescaping
     expect(decodeHtmlEntities('&amp;ensp; &amp;lt;')).toBe('&ensp; &lt;');
+  });
+});
+
+describe('Keenable web search', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const stubFetch = (response: () => Response) => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => response());
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  };
+
+  it('joins auto routing only when a key is configured', () => {
+    expect(resolveAutoProviderOrder(BASE_SETTINGS)).not.toContain('keenable');
+    expect(
+      resolveAutoProviderOrder({
+        ...BASE_SETTINGS,
+        keenableApiKey: 'keen_test',
+        searxngBaseUrl: 'https://searx.example.com'
+      })
+    ).toEqual(['searxng', 'keenable', 'bing', 'duckduckgo']);
+  });
+
+  it('searches the keyless endpoint when selected without a key', async () => {
+    const fetchMock = stubFetch(() =>
+      Response.json({
+        results: [
+          {
+            title: ' TypeScript 5.8 ',
+            url: 'https://example.com/ts',
+            description: '',
+            snippet: 'x'.repeat(600),
+            published_at: '2026-12-01T00:00:00Z'
+          },
+          { title: 'No URL', snippet: 'skipped' }
+        ]
+      })
+    );
+    const res = await runUnifiedWebSearch(BASE_SETTINGS, {
+      query: 'typescript',
+      provider: 'keenable',
+      maxResults: 3
+    });
+    expect(res).toMatchObject({ ok: true, providerUsed: 'keenable' });
+    expect(res.results).toEqual([
+      {
+        title: 'TypeScript 5.8',
+        url: 'https://example.com/ts',
+        snippet: 'x'.repeat(500),
+        source: 'keenable',
+        publishedAt: '2026-12-01T00:00:00Z'
+      }
+    ]);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://api.keenable.ai/v1/search/public');
+    expect(JSON.parse(String(init.body))).toEqual({ query: 'typescript', max_results: 3 });
+    expect(init.headers).not.toHaveProperty('X-API-Key');
+  });
+
+  it('sends a configured key to the keyed endpoint and reports HTTP errors', async () => {
+    const fetchMock = stubFetch(() => new Response('Rate limit exceeded', { status: 429 }));
+    const res = await runUnifiedWebSearch(
+      { ...BASE_SETTINGS, keenableApiKey: ' keen_test ' },
+      { query: 'typescript', provider: 'keenable' }
+    );
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain('Keenable HTTP 429: Rate limit exceeded');
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://api.keenable.ai/v1/search');
+    expect(init.headers).toMatchObject({ 'X-API-Key': 'keen_test' });
   });
 });

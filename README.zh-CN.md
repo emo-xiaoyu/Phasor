@@ -292,7 +292,7 @@ Phasor 启动任何 Agent 时都会在运行期**自动挂载**（零侵入，�
 - **任务与看板 CRUD（10 个）**：`phasor_get_task_context`、`phasor_update_checklist`、`phasor_spawn_subtopic`、`phasor_advance_status`、`phasor_list_tasks`、`phasor_get_task`、`phasor_create_task`、`phasor_update_task_status`、`phasor_start_run`、`phasor_handover_task`
 - **多智能体委派与协作子主题（4 个）**：`phasor_get_orchestration_guide`、`phasor_delegate_agents`、`phasor_spawn_worker`、`phasor_list_workers`
 - **人机协同交互提问 HITL（1 个）**：`phasor_ask_user`（单选/多选/推荐项/自定义输入卡片）
-- **统一实时联网搜索与抓取（2 个）**：`phasor_web_search`、`phasor_web_fetch`（支持 Tavily / Brave / Exa / Serper / Bocha / SearXNG / DuckDuckGo）
+- **统一实时联网搜索与抓取（2 个）**：`phasor_web_search`、`phasor_web_fetch`（支持 Tavily / Brave / Exa / Serper / Bocha / SearXNG / Keenable / DuckDuckGo）
 - **内置浏览器自动化与子代理（33 个）**：独立浏览器子代理（`phasor_browser_subagent`）、原生 CDP 紧凑无障碍快照（穿透 iframe 与 OOPIF）、Set-of-Mark 截图与 PDF 导出（`phasor_browser_pdf`）、Task 隔离后台标签页（`phasor_browser_tabs`）、单帧批处理（`phasor_browser_batch`）、受控 VM 脚本沙箱（`phasor_browser_run`）、人机接力锁（`phasor_browser_handoff`）、网络/控制台日志、设备模拟、存储/下载/剪贴板/历史/查找/缩放、文件上传/弹窗处理/页内 `fetch` 及时间轴录制可复用 QA Recipe（`phasor_browser_recipes`）
 - **计算机桌面控制（12 个）**：Windows UI Automation / macOS Accessibility / Linux AT-SPI 窗口列举、聚焦、控件树、截屏、键鼠与剪贴板控制（带安全白/黑名单护栏与 `Ctrl+Shift+X` 紧急制动）
 - **技能指南、交付物与引擎发现（4 个）**：`phasor_get_skill_guide`、`phasor_list_artifacts`、`phasor_read_artifact`、`phasor_list_agents`
