@@ -871,12 +871,12 @@ export function buildLandingHtml({ appVersion, siteOrigin, downloads }) {
             <div>
               <div class="dl-head">
                 <h3>Windows</h3>
-                <span class="dl-chip" data-dl-size="winExe">x64 · .exe${dl.winExe.sizeMb ? ` · ${escapeHtml(dl.winExe.sizeMb)}` : ''}</span>
+                <span class="dl-chip">x64 · .exe / WinGet</span>
               </div>
-              <p class="dl-desc" data-zh="NSIS 安装程序，内置 Windows 原生 UIA 桌面驱动与独立终端宿主。点击直接下载安装包。" data-en="NSIS installer with native Windows UIA desktop automation and terminal host. Direct instant download.">NSIS 安装程序，内置 Windows 原生 UIA 桌面驱动与独立终端宿主。点击直接下载安装包。</p>
+              <p class="dl-desc" data-zh="NSIS 安装程序，内置 Windows 原生 UIA 桌面驱动与独立终端宿主。" data-en="NSIS installer with native Windows UIA desktop automation and terminal host.">NSIS 安装程序，内置 Windows 原生 UIA 桌面驱动与独立终端宿主。</p>
             </div>
             <div class="dl-actions">
-              <a class="btn btn-primary" href="${escapeHtml(dl.winExe.url)}" download="${escapeHtml(dl.winExe.name)}" data-dl-slot="winExe" data-dl-name="${escapeHtml(dl.winExe.name)}" data-zh="⬇ 直接下载 .exe" data-en="⬇ Download .exe">⬇ 直接下载 .exe</a>
+              <a class="btn btn-primary" href="${escapeHtml(dl.winExe.url)}" download="${escapeHtml(dl.winExe.name)}" data-dl-slot="winExe" data-dl-name="${escapeHtml(dl.winExe.name)}" data-zh="⬇ 下载 Windows 版" data-en="⬇ Download .exe">⬇ 下载 Windows 版</a>
               <button type="button" class="btn" data-copy="winget install Phasor.Phasor">WinGet</button>
             </div>
           </div>
@@ -886,13 +886,12 @@ export function buildLandingHtml({ appVersion, siteOrigin, downloads }) {
             <div>
               <div class="dl-head">
                 <h3>macOS</h3>
-                <span class="dl-chip" data-dl-size="macArm64">arm64 & x64 · .dmg${dl.macArm64.sizeMb ? ` · ${escapeHtml(dl.macArm64.sizeMb)}` : ''}</span>
+                <span class="dl-chip">arm64 & x64 · .dmg</span>
               </div>
-              <p class="dl-desc" data-zh="全面支持 Apple Silicon (M 系列) 与 Intel 芯片，点击直接下载 DMG，或用 Homebrew 一行安装升级。" data-en="Direct DMG installers for Apple Silicon (M-series) and Intel Macs, plus official Homebrew Tap.">全面支持 Apple Silicon (M 系列) 与 Intel 芯片，点击直接下载 DMG，或用 Homebrew 一行安装升级。</p>
+              <p class="dl-desc" data-zh="全面支持 Apple Silicon 与 Intel，推荐官方 Homebrew Tap 一行安装升级。" data-en="Apple Silicon & Intel support via official Homebrew Tap or direct DMG download.">全面支持 Apple Silicon 与 Intel，推荐官方 Homebrew Tap 一行安装升级。</p>
             </div>
             <div class="dl-actions">
-              <a class="btn btn-primary" href="${escapeHtml(dl.macArm64.url)}" download="${escapeHtml(dl.macArm64.name)}" data-dl-slot="macArm64" data-dl-name="${escapeHtml(dl.macArm64.name)}" data-zh="⬇ Apple Silicon" data-en="⬇ Apple Silicon">⬇ Apple Silicon</a>
-              <a class="btn" href="${escapeHtml(dl.macX64.url)}" download="${escapeHtml(dl.macX64.name)}" data-dl-slot="macX64" data-dl-name="${escapeHtml(dl.macX64.name)}" data-zh="⬇ Intel .dmg" data-en="⬇ Intel .dmg">⬇ Intel .dmg</a>
+              <a class="btn btn-primary" href="${escapeHtml(dl.macArm64.url)}" download="${escapeHtml(dl.macArm64.name)}" data-dl-slot="macArm64" data-dl-name="${escapeHtml(dl.macArm64.name)}" data-zh="⬇ 下载 macOS 版" data-en="⬇ Download .dmg">⬇ 下载 macOS 版</a>
               <button type="button" class="btn" data-copy="brew install --cask --no-quarantine emo-xiaoyu/tap/phasor">Homebrew</button>
             </div>
           </div>
@@ -902,13 +901,13 @@ export function buildLandingHtml({ appVersion, siteOrigin, downloads }) {
             <div>
               <div class="dl-head">
                 <h3>Linux</h3>
-                <span class="dl-chip" data-dl-size="linuxAppImage">x64 · AppImage / .deb${dl.linuxDeb.sizeMb ? ` · ${escapeHtml(dl.linuxDeb.sizeMb)}` : ''}</span>
+                <span class="dl-chip">x64 · AppImage / .deb</span>
               </div>
-              <p class="dl-desc" data-zh="已正式收录于 AppImageHub 官方目录，支持直接下载免安装 AppImage 与 Debian / Ubuntu .deb 包。" data-en="Direct downloads for portable AppImage and Debian/Ubuntu .deb packages, also listed on AppImageHub.">已正式收录于 AppImageHub 官方目录，支持直接下载免安装 AppImage 与 Debian / Ubuntu .deb 包。</p>
+              <p class="dl-desc" data-zh="已正式收录于 AppImageHub 官方目录，同时提供 Debian / Ubuntu .deb 包。" data-en="Listed on AppImageHub with standalone AppImage and Debian/Ubuntu .deb packages.">已正式收录于 AppImageHub 官方目录，同时提供 Debian / Ubuntu .deb 包。</p>
             </div>
             <div class="dl-actions">
-              <a class="btn btn-primary" href="${escapeHtml(dl.linuxAppImage.url)}" download="${escapeHtml(dl.linuxAppImage.name)}" data-dl-slot="linuxAppImage" data-dl-name="${escapeHtml(dl.linuxAppImage.name)}" data-zh="⬇ AppImage" data-en="⬇ AppImage">⬇ AppImage</a>
-              <a class="btn" href="${escapeHtml(dl.linuxDeb.url)}" download="${escapeHtml(dl.linuxDeb.name)}" data-dl-slot="linuxDeb" data-dl-name="${escapeHtml(dl.linuxDeb.name)}" data-zh="⬇ .deb 安装包" data-en="⬇ .deb">⬇ .deb 安装包</a>
+              <a class="btn btn-primary" href="${escapeHtml(dl.linuxAppImage.url)}" download="${escapeHtml(dl.linuxAppImage.name)}" data-dl-slot="linuxAppImage" data-dl-name="${escapeHtml(dl.linuxAppImage.name)}" data-zh="⬇ 下载 Linux 版" data-en="⬇ Download Linux">⬇ 下载 Linux 版</a>
+              <a class="btn" href="https://appimage.github.io/Phasor/" target="_blank" rel="noopener noreferrer">AppImageHub</a>
             </div>
           </div>
 
@@ -917,12 +916,12 @@ export function buildLandingHtml({ appVersion, siteOrigin, downloads }) {
             <div>
               <div class="dl-head">
                 <h3 data-zh="Android 原生伴侣" data-en="Android Native App">Android 原生伴侣</h3>
-                <span class="dl-chip" data-dl-size="androidApk">Kotlin · .apk${dl.androidApk.sizeMb ? ` · ${escapeHtml(dl.androidApk.sizeMb)}` : ''}</span>
+                <span class="dl-chip">Kotlin · M3 .apk</span>
               </div>
-              <p class="dl-desc" data-zh="Jetpack Compose Material 3 正式签名通用 APK，点击直下安装，支持应用内直装升级与原生扫码配对。" data-en="Signed universal Material 3 Expressive APK with direct instant download, in-app upgrades, and QR scanner.">Jetpack Compose Material 3 正式签名通用 APK，点击直下安装，支持应用内直装升级与原生扫码配对。</p>
+              <p class="dl-desc" data-zh="Jetpack Compose Material 3 正式签名通用 APK，支持应用内直装升级、硬件 Keystore 加密与原生扫码配对。" data-en="Signed universal Material 3 Expressive APK with in-app upgrades, Keystore encryption, and QR scanner.">Jetpack Compose Material 3 正式签名通用 APK，支持应用内直装升级、硬件 Keystore 加密与原生扫码配对。</p>
             </div>
             <div class="dl-actions">
-              <a class="btn btn-primary" href="${escapeHtml(dl.androidApk.url)}" download="${escapeHtml(dl.androidApk.name)}" data-dl-slot="androidApk" data-dl-name="${escapeHtml(dl.androidApk.name)}" data-zh="⬇ 直接下载 APK" data-en="⬇ Download APK">⬇ 直接下载 APK</a>
+              <a class="btn btn-primary" href="${escapeHtml(dl.androidApk.url)}" download="${escapeHtml(dl.androidApk.name)}" data-dl-slot="androidApk" data-dl-name="${escapeHtml(dl.androidApk.name)}" data-zh="⬇ 下载 Android APK" data-en="⬇ Download APK">⬇ 下载 Android APK</a>
               <a class="btn" href="./docs/#mobile" data-zh="安装指南" data-en="Guide">安装指南</a>
             </div>
           </div>
@@ -932,13 +931,13 @@ export function buildLandingHtml({ appVersion, siteOrigin, downloads }) {
             <div>
               <div class="dl-head">
                 <h3 data-zh="iOS 原生伴侣" data-en="iOS Native App">iOS 原生伴侣</h3>
-                <span class="dl-chip" data-dl-size="iosIpa">SwiftUI · .ipa${dl.iosIpa.sizeMb ? ` · ${escapeHtml(dl.iosIpa.sizeMb)}` : ''}</span>
+                <span class="dl-chip">SwiftUI · iOS 17+</span>
               </div>
-              <p class="dl-desc" data-zh="SwiftUI 液态玻璃原生体验，支持 Face ID 应用锁与语音输入。一键复制官方 AltStore 订阅源或直接下载 IPA。" data-en="Native SwiftUI Liquid Glass app with Face ID lock and voice input via AltStore/SideStore source or direct IPA.">SwiftUI 液态玻璃原生体验，支持 Face ID 应用锁与语音输入。一键复制官方 AltStore 订阅源或直接下载 IPA。</p>
+              <p class="dl-desc" data-zh="SwiftUI 液态玻璃原生体验，支持 Face ID 应用锁与语音输入。一键复制官方 AltStore / SideStore 订阅源。" data-en="Native SwiftUI Liquid Glass app with Face ID lock and voice input via AltStore/SideStore source or IPA.">SwiftUI 液态玻璃原生体验，支持 Face ID 应用锁与语音输入。一键复制官方 AltStore / SideStore 订阅源。</p>
             </div>
             <div class="dl-actions">
               <button type="button" class="btn btn-primary" data-copy="${escapeHtml(altstoreSiteUrl)}" data-zh="复制 AltStore 源" data-en="Copy AltStore Source">复制 AltStore 源</button>
-              <a class="btn" href="${escapeHtml(dl.iosIpa.url)}" download="${escapeHtml(dl.iosIpa.name)}" data-dl-slot="iosIpa" data-dl-name="${escapeHtml(dl.iosIpa.name)}" data-zh="⬇ 直接下载 IPA" data-en="⬇ Download .ipa">⬇ 直接下载 IPA</a>
+              <a class="btn" href="${escapeHtml(dl.iosIpa.url)}" download="${escapeHtml(dl.iosIpa.name)}" data-dl-slot="iosIpa" data-dl-name="${escapeHtml(dl.iosIpa.name)}" data-zh="下载 IPA" data-en="Get .ipa">下载 IPA</a>
             </div>
           </div>
 
@@ -952,7 +951,6 @@ export function buildLandingHtml({ appVersion, siteOrigin, downloads }) {
             </div>
             <div class="dl-actions">
               <a class="btn btn-soft" href="./docs/#mobile" data-zh="查看配对教程 →" data-en="Pairing Guide →">查看配对教程 →</a>
-              <a class="btn" href="${GITHUB_RELEASES}" target="_blank" rel="noopener noreferrer" data-zh="全部产物 ↗" data-en="All Artifacts ↗">全部产物 ↗</a>
             </div>
           </div>
         </div>
@@ -963,13 +961,13 @@ export function buildLandingHtml({ appVersion, siteOrigin, downloads }) {
             <h3 style="margin:2px 0 8px;font-size:20px;letter-spacing:-0.02em;" data-zh="正在电脑上浏览？拿手机直接扫码安装移动端" data-en="Browsing on Desktop? Scan Straight on Your Phone">
               正在电脑上浏览？拿手机直接扫码安装移动端
             </h3>
-            <p style="margin:0;font-size:13.5px;color:var(--muted);line-height:1.68;" data-zh="左码手机扫码直接触发 Android .apk 下载（无需打开 GitHub 页面）；右码为本域名托管的 iOS AltStore / SideStore 订阅源（${escapeHtml(altstoreSiteUrl)}）。" data-en="Scan left on Android to download the latest .apk immediately, or scan right for our CDN-hosted iOS AltStore / SideStore source feed (${escapeHtml(altstoreSiteUrl)}).">
-              左码手机扫码直接触发 Android .apk 下载（无需打开 GitHub 页面）；右码为本域名托管的 iOS AltStore / SideStore 订阅源（${escapeHtml(altstoreSiteUrl)}）。
+            <p style="margin:0;font-size:13.5px;color:var(--muted);line-height:1.68;" data-zh="左码直达 GitHub Releases 最新版下载 Android .apk / iOS .ipa；右码为本域名加速托管的 iOS AltStore / SideStore 订阅源（${escapeHtml(altstoreSiteUrl)}）。" data-en="Scan left for latest GitHub Releases (Android .apk / iOS .ipa), or right for our fast CDN-backed iOS AltStore / SideStore source feed (${escapeHtml(altstoreSiteUrl)}).">
+              左码直达 GitHub Releases 最新版下载 Android .apk / iOS .ipa；右码为本域名加速托管的 iOS AltStore / SideStore 订阅源（${escapeHtml(altstoreSiteUrl)}）。
             </p>
           </div>
           <div class="qr-box">
             ${androidApkQr}
-            <span data-zh="Android APK 扫码直下" data-en="Direct Android APK">Android APK 扫码直下</span>
+            <span data-zh="Android / iOS 最新版" data-en="Latest Releases">Android / iOS 最新版</span>
           </div>
           <div class="qr-box">
             ${altstoreQr}
